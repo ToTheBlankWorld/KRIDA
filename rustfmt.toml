@@ -1,0 +1,7 @@
+# Stable-only formatting options. Nightly options are intentionally omitted so
+# that `cargo fmt --check` behaves identically on every toolchain.
+edition = "2024"
+max_width = 100
+hard_tabs = false
+tab_spaces = 4
+newline_style = "Unix"

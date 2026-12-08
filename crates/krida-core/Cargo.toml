@@ -1,0 +1,16 @@
+[package]
+name = "krida-core"
+description = "Shared domain model, protocol contracts and errors for KRIDA"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# Stage 00 keeps this crate dependency-free on purpose: the shared foundation
+# must not acquire transitive weight before the contract it expresses exists.
+[dependencies]
+
+[lints]
+workspace = true

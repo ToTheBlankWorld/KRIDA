@@ -1,0 +1,6 @@
+# Pinned toolchain. Every contributor and CI uses exactly this version so that
+# formatting, lint output and diagnostics are reproducible.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
