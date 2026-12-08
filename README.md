@@ -1,0 +1,136 @@
+<div align="center">
+
+# KRIDA
+
+**LAN-first gaming centre infrastructure monitoring, peripheral asset protection and management.**
+
+[![CI](https://github.com/ToTheBlankWorld/KRIDA/actions/workflows/ci.yml/badge.svg)](https://github.com/ToTheBlankWorld/KRIDA/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-proprietary-lightgrey.svg)](LICENSE)
+
+</div>
+
+---
+
+## What KRIDA is
+
+KRIDA is an on-premises monitoring and asset-protection platform for gaming centres, internet cafés and e-sports venues that operate between roughly 30 and 100+ shared gaming PCs.
+
+Gaming centres rent equipment with every PC: gaming mice, keyboards, headsets, controllers and USB accessories. That equipment is frequently unplugged — sometimes to move it, sometimes by accident, and sometimes to steal it. KRIDA makes every one of those events visible in real time and turns the ones that matter into actionable, auditable security alerts.
+
+Everything runs on the venue's own local network. No internet connection, no cloud account and no outbound telemetry are required for the core product to function.
+
+### The problem KRIDA solves
+
+| Risk | KRIDA response |
+| --- | --- |
+| A registered peripheral is unplugged and carried out of the venue | Event-driven device monitoring produces an immediate, attributed alert while the customer is still on the premises |
+| A customer swaps the centre's mouse for an identical-looking one | Device identity is tracked by hardware identity (instance ID, VID/PID, serial where available), not by appearance |
+| An unknown USB device is plugged in | Unknown-device detection reports the arrival for owner review |
+| A PC goes down or the agent stops reporting | Liveness tracking flags silent PCs instead of silently ignoring them |
+| Peripherals vanish with no record of when | A full, filterable event history and audit trail survive restarts |
+| The server or network drops out | The agent keeps a bounded local queue and drains it after reconnection |
+
+### The design principle that keeps it honest
+
+A device disappearing is **not** proof of theft. Dongles get reseated, hubs lose power, drivers reset, machines reboot, and laptops suspend. KRIDA classifies each disconnection against context — parent hub, session state, verification window, correlated system events — and only escalates what is genuinely unexplained. The owner gets signal, not noise.
+
+---
+
+## Architecture at a glance
+
+```text
+┌────────────────────────────  GAMING CENTRE LAN  ─────────────────────────────┐
+│                                                                              │
+│   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐                     │
+│   │  Gaming PC   │   │  Gaming PC   │   │  Gaming PC   │   ... 30-100+       │
+│   │              │   │              │   │              │                     │
+│   │ KRIDA Agent  │   │ KRIDA Agent  │   │ KRIDA Agent  │                     │
+│   └──────┬───────┘   └──────┬───────┘   └──────┬───────┘                     │
+│          │  mutual TLS + per-agent credentials │                             │
+│          └──────────────────┼──────────────────┘                             │
+│                             ▼                                                │
+│                    ┌─────────────────┐          ┌──────────────────┐         │
+│                    │  KRIDA Server   │◄────────►│   PostgreSQL     │         │
+│                    │  (Axum + Tokio) │          │  (persistence)   │         │
+│                    └────────┬────────┘          └──────────────────┘         │
+│                             │ HTTPS + WebSocket                              │
+│                             ▼                                                │
+│                    ┌─────────────────┐                                       │
+│                    │  Owner Browser  │   KRIDA Dashboard (React + TS)        │
+│                    └─────────────────┘                                       │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Component | Language | Responsibility |
+| --- | --- | --- |
+| **KRIDA Agent** | Rust (Windows service) | Native device notifications, peripheral inventory, PC health, bounded offline event queue |
+| **KRIDA Server** | Rust (Tokio + Axum) | Agent authentication, event ingestion, alert engine, sessions, RBAC, audit, REST + WebSocket API |
+| **KRIDA Dashboard** | React + TypeScript | Fleet overview, live monitoring, inventory, alerts, event history, administration |
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and [`docs/DECISIONS.md`](docs/DECISIONS.md) for the reasoning behind each architectural choice.
+
+---
+
+## Repository layout
+
+```text
+KRIDA/
+├── Cargo.toml              Rust workspace manifest
+├── crates/
+│   ├── krida-core/         Domain model, protocol contracts, shared errors (no I/O)
+│   ├── krida-agent/        Windows service agent                    (planned)
+│   ├── krida-server/       Central server binary                    (planned)
+│   └── krida-cli/          Operator CLI for provisioning            (planned)
+├── web/                    React dashboard                          (planned)
+├── docs/                   Architecture, security, roadmap, testing
+├── deploy/                 Packaging and deployment assets          (planned)
+└── scripts/                Developer and release automation
+```
+
+Components marked *(planned)* are introduced by their roadmap stage; they are listed here so the layout is stable and predictable from the start.
+
+---
+
+## Project status
+
+KRIDA is under active development and is **not yet production-ready**. The authoritative, always-current record of what is built, tested and outstanding is [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+
+The delivery plan is defined in [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md). Work proceeds one verified stage at a time; a stage is only marked complete when its functional, security and regression tests actually pass on real hardware.
+
+---
+
+## Documentation
+
+| Document | Purpose |
+| --- | --- |
+| [Project Roadmap](docs/PROJECT_ROADMAP.md) | Stages, acceptance criteria and commit strategy |
+| [Architecture](docs/ARCHITECTURE.md) | System design, data model, protocol and deployment topology |
+| [Security](docs/SECURITY.md) | Threat model, controls, credential lifecycle, disclosure policy |
+| [Development](docs/DEVELOPMENT.md) | Toolchain, build, test and Git workflow |
+| [Testing Strategy](docs/TESTING_STRATEGY.md) | Test pyramid, security matrix, performance methodology |
+| [Decisions](docs/DECISIONS.md) | Architecture decision records and trade-offs |
+| [Project Status](docs/PROJECT_STATUS.md) | Current state, test results, known limitations |
+| [AGENTS.md](AGENTS.md) | Engineering rules for contributors and AI agents |
+
+---
+
+## Security
+
+KRIDA handles authentication credentials, device fingerprints and a complete history of who did what in the venue. It is treated as security-sensitive infrastructure software:
+
+- every agent has a unique credential — no shared secret is ever embedded in a binary;
+- agent provisioning is token-based, single-use and expires;
+- communication is encrypted with TLS, including on the local network;
+- authorization is enforced server-side on every request;
+- administrative actions are written to an append-only audit trail.
+
+**KRIDA does not implement stealth installation, hidden surveillance, keystroke logging, screen capture, credential collection or unauthorised remote control.** The venue owner installs and authorises the agent explicitly. Any request to add such capability is out of scope for this project.
+
+To report a vulnerability, follow [docs/SECURITY.md](docs/SECURITY.md#vulnerability-disclosure). Please do not open a public issue for a security defect.
+
+---
+
+## License
+
+Proprietary. Copyright (c) 2025 KRIDA. All rights reserved. See [LICENSE](LICENSE).

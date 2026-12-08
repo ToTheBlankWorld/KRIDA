@@ -1,0 +1,57 @@
+# --- Rust -----------------------------------------------------------------
+/target/
+**/target/
+*.pdb
+*.ilk
+*.exp
+
+# --- Node / frontend -------------------------------------------------------
+node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+
+# --- Local configuration and secrets --------------------------------------
+# Never commit real configuration: it may contain credentials or PSKs.
+.env
+.env.*
+!.env.example
+config/local.toml
+*.local.toml
+secrets/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# --- Runtime state ---------------------------------------------------------
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+logs/
+
+# --- Tooling and editors ---------------------------------------------------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.vs/
+*.swp
+*.swo
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- Coverage and profiling ------------------------------------------------
+/coverage/
+lcov.info
+*.profraw
+*.profdata
+perf.data*

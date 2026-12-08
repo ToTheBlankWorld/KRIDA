@@ -1,0 +1,30 @@
+# Normalise line endings: LF in the repository and in the working tree on every platform.
+* text=auto eol=lf
+
+# Binary assets must never be line-ending converted.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.pfx  binary
+*.p12  binary
+*.cer  binary
+*.der  binary
+
+# Windows batch/PowerShell wrappers keep CRLF so that cmd.exe parses them reliably.
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# Machine-generated lockfiles are reviewed but not diffed line by line.
+Cargo.lock     -diff
+pnpm-lock.yaml -diff
+
+# Never export archives or local editor data.
+*.zip  export-ignore
+.github/ export-ignore

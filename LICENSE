@@ -1,0 +1,37 @@
+KRIDA — Proprietary Software License
+
+Copyright (c) 2025 KRIDA. All rights reserved.
+
+This software and its accompanying documentation, configuration, schema,
+design assets and related materials (together, "the Software") are
+proprietary and confidential.
+
+1. Ownership
+   The Software is owned exclusively by the copyright holder. No title,
+   ownership, intellectual property right or interest in the Software is
+   transferred to any other party.
+
+2. Permitted use
+   Use, reproduction, modification, distribution and sublicensing of the
+   Software require prior written authorisation from the copyright holder
+   under a separate agreement. Nothing in this file grants such
+   authorisation by implication or otherwise.
+
+3. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   The Software is security-sensitive infrastructure software; it must be
+   evaluated and deployed under an agreement that defines the applicable
+   warranty, support and liability terms.
+
+4. Limitation of liability
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES
+   OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+   ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+   OTHER DEALINGS IN THE SOFTWARE.
+
+5. Third-party components
+   The Software incorporates open-source dependencies that remain governed
+   by their own licenses. Those licenses are recorded by the dependency
+   audit configuration (deny.toml) and the generated dependency inventory.
