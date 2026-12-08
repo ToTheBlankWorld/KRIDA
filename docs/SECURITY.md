@@ -1,0 +1,315 @@
+# KRIDA — Security Architecture
+
+| Field | Value |
+| --- | --- |
+| Status | Baseline established at Stage 00. Controls are implemented by the stages named in §6.3. |
+| Classification | Internal — engineering and customer-facing security material |
+| Related | [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md) |
+
+---
+
+## 1. Security principles
+
+KRIDA is infrastructure software installed inside a business that employs staff, serves the public, and physically holds valuable equipment. Compromise has three distinct consequences: a customer's machine could be abused, the venue's operational data could be lost, or the theft-detection function itself could be defeated. All three are treated as real.
+
+1. **Deny by default.** A route without an explicit authorisation requirement must not exist. A port not required must not be opened.
+2. **The client is not trusted.** Every authorisation decision is made server-side. Hiding a button is a usability affordance, never a control.
+3. **Identity is established, never asserted.** An agent's identity comes from its credential; a user's identity comes from a server-side session. Neither is accepted from a request body.
+4. **Least privilege, everywhere.** Database roles, service accounts and user roles each get the minimum required.
+5. **Secrets never live in artefacts.** No shared secret ships in a binary; no credential is committed; no secret is logged.
+6. **Fail safe, not open.** Missing configuration, unknown protocol versions or malformed evidence must reject or quarantine, never silently permit.
+7. **Evidence over conjecture.** Security decisions record why they were made, so an operator can audit them and a reviewer can challenge them.
+8. **Security is verifiable.** A control without a test is a claim, not a control.
+
+---
+
+## 2. Assets and impact
+
+| Asset | Confidentiality | Integrity | Availability | Impact of failure |
+| --- | --- | --- | --- | --- |
+| Agent credential | High | High | Medium | Impersonate a PC; fabricate absence of theft events |
+| User credentials and sessions | High | High | High | Full venue control |
+| Device identity and assignment | Medium | High | Medium | Misattribute assets; defeat theft detection |
+| Event and alert history | Medium | High | Medium | Undetectable equipment loss; loss of evidence |
+| Audit trail | Medium | High | Medium | Administrative abuse becomes invisible |
+| Venue configuration/policy | Low | High | High | Severity manipulation, alert suppression |
+| Customer session data | Medium | Medium | Medium | Privacy exposure of who used which PC |
+| Server and agent binaries | Medium | High | High | Supply-chain compromise |
+
+**Privacy note.** KRIDA deliberately does not collect customer personal data. Session records are operational (which PC, from when to when). The system does not capture keystrokes, screen contents, browsing activity, clipboard data or device file contents. This restraint is a design commitment: it reduces both the legal exposure of the venue and the attractiveness of KRIDA as an attack target.
+
+---
+
+## 3. Actors and capabilities
+
+| Actor | Access | Realistic capability |
+| --- | --- | --- |
+| Venue customer | Physical access to one gaming PC and its peripherals | Unplug devices, plug in own USB devices, attempt software tampering if not locked down, observe the screen |
+| Malicious or careless staff | Authenticated dashboard access at some role | Abuse granted permissions, share credentials, tamper with inventory |
+| Network intruder on the venue LAN | Network adjacency (shared Wi-Fi, compromised PC) | ARP spoof, traffic capture, port scanning, attempt agent impersonation |
+| Compromised gaming PC | Any code on one agent host | Read the DPAPI-protected secret if running as SYSTEM/LocalService-ish privilege; forge events for its own PC |
+| Malicious insider with server access | OS access to the server host | Full compromise — outside the application threat model, mitigated by host hardening |
+| Unauthenticated internet attacker | None — no internet exposure by design | Relevant only if the venue misconfigures port forwarding, which is documented against |
+
+### 3.1 Deliberate exclusion verdicts
+
+KRIDA cannot defend against an attacker with administrative access to the gaming PC: at that privilege level, any user-mode agent can be stopped or its local data read. This is an accepted limitation of all user-mode endpoint agents, and it is documented honestly rather than obscured. The product's value is that tampering with the agent is itself visible (a stopped agent becomes an immediate `agent_unresponsive` alert), so a physical theft still leaves a signal even if the software is disabled at the moment of removal.
+
+---
+
+## 4. Trust boundaries and attack surface
+
+```text
+  boundary A: customer → PC        boundary B: agent → server
+  ┌───────────────┐                ┌──────────────────────────┐
+  │ Customer      │                │ Agent (per PC)           │
+  │ physical      │                │  credential · DPAPI      │
+  └───────┬───────┘                └────────┬─────────────────┘
+          │ A                               │ B  HTTPS/TLS
+          ▼                                 ▼
+  ┌───────────────┐                ┌──────────────────────────┐
+  │ Gaming PC     │                │ KRIDA Server             │
+  │ agent process │                │  :8443 TLS               │
+  └───────────────┘                └────────┬─────────────────┘
+          boundary C: browser → server      │ D
+          ┌───────────────┐                  │
+          │ Owner browser │                  │
+          └───────┬───────┘                  │
+                  │ C HTTPS + WSS            │
+                  └──────────────►           ▼
+                                    ┌──────────────────────┐
+                                    │ PostgreSQL (loopback)│
+                                    └──────────────────────┘
+```
+
+| Boundary | Exposed surface | Primary controls |
+| --- | --- | --- |
+| **A** Customer ↔ PC | Local Windows objects, the agent's local files | Agent runs as a low-privilege service; DPAPI protects the secret from the interactive user; no local listening socket; tamper is visible |
+| **B** Agent ↔ Server | `/api/v1/agent/*` | TLS with CA pinning, per-agent bearer credential, per-PC scoping, body limits, rate limits, idempotency |
+| **C** Browser ↔ Server | `/api/v1/*`, `/api/v1/ws`, static assets | Session cookie (HttpOnly, Secure, SameSite=Strict), CSRF defence, RBAC extractors, CSP, rate limits |
+| **D** Server ↔ Database | TCP 5432 loopback only | Dedicated least-privilege role, parameterised queries, no dynamic SQL construction |
+
+**Listening surfaces:** exactly one LAN-facing TCP port (8443). PostgreSQL and the health probe bind to loopback. The agent listens on no port at all.
+
+---
+
+## 5. Threat model
+
+Each row states the threat, the control that mitigates it and the stage that makes it real. `Sxx` refers to the roadmap stage.
+
+### 5.1 Agent and device trust
+
+| ID | Threat | Control | Stage |
+| --- | --- | --- | --- |
+| T-01 | Attacker fabricates an agent and injects false events (for example, to mask a real theft) | Per-agent credential bound to a PC; unenrolled identities rejected; events attributed from the credential only | S05 |
+| T-02 | Agent A submits events attributed to PC B | PC identity derived from credential lookup; body-supplied PC IDs are ignored | S05 |
+| T-03 | A device removal is misreported as a theft, causing operator distrust | Verification window, hub correlation, shutdown awareness, evidence attached to every event | S02, S06 |
+| T-04 | Customer stops the agent to hide a theft | Service restart policy plus `agent_unresponsive` alert after heartbeat lapse | S03, S06 |
+| T-05 | Stolen agent credential replayed from another host | Credential is bearer-only; detection relies on export/revocation. Mitigation: revocation, credential rotation, anomaly in source IP surfaced (not enforced) | S05, S11 |
+
+### 5.2 Network
+
+| ID | Threat | Control | Stage |
+| --- | --- | --- | --- |
+| T-06 | LAN attacker intercepts traffic | TLS 1.3 only; certificate pinning to the venue CA | S05 |
+| T-07 | LAN attacker presents a forged certificate | Pin to a specific CA/SPKI; reject any other chain | S05 |
+| T-08 | Request replay against agent endpoints | Transport-level protection from TLS; application-level idempotency by event ID makes replay inert | S05 |
+| T-09 | Resource exhaustion by flooding | Body size caps, request timeout, per-credential and per-IP rate limits, bounded queues and channels | S04, S05 |
+| T-10 | Cross-site request forgery against the dashboard | `SameSite=Strict` cookie, `Origin`/`Referer` validation, custom header requirement on mutations | S04 |
+| T-11 | Cross-site WebSocket hijacking | Single-use ticket auth on the socket, `Origin` validation | S07 |
+
+### 5.3 Application and data
+
+| ID | Threat | Control | Stage |
+| --- | --- | --- | --- |
+| T-12 | SQL injection | Parameterised queries exclusively; no string-built SQL; injection tests per filter | S04, S11 |
+| T-13 | Broken access control (horizontal or vertical) | Permission extractors; authorisation matrix test covering every route and role | S04, S11 |
+| T-14 | Session hijacking | HttpOnly + Secure + SameSite cookies; server-side session records; rotation on login; absolute and idle expiry | S04 |
+| T-15 | Credential stuffing / brute force | Argon2id, per-account lockout with backoff, rate limiting, uniform error messages, constant-time verification | S04 |
+| T-16 | Privilege escalation through mass assignment | Explicit DTOs with allow-listed fields; no generic model binding into domain entities | S04 |
+| T-17 | Audit trail tampering | Append-only grant model; application role has no UPDATE/DELETE on `audit_log` | S04 |
+| T-18 | Sensitive data in logs | Structured fields with redaction allow-list; secrets never logged; verified by test | S03, S11 |
+| T-19 | Error responses leaking internals | RFC 9457 problem responses with stable codes; internal detail logged server-side only | S01, S04 |
+| T-20 | XSS through device names, hostnames or notes | React escaping by default; `dangerouslySetInnerHTML` prohibited by lint; CSP with no `unsafe-inline` for scripts | S07, S11 |
+
+### 5.4 Supply chain and operations
+
+| ID | Threat | Control | Stage |
+| --- | --- | --- | --- |
+| T-21 | Malicious or vulnerable dependency | Minimal dependency set; `cargo-audit` and `cargo-deny` in CI; lockfile committed; licence and advisory review | S00 onward |
+| T-22 | Compromised update delivered to agents | Updates are signed and verified; architecture defined in S13, not assumed to exist before then | S13 |
+| T-23 | Secrets committed to the repository | `.gitignore` coverage, pre-commit pattern scan, CI secret scan | S00 onward |
+| T-24 | Unauthorised remote command execution | The command surface does not exist. Agent endpoints accept telemetry and configuration reads only | design |
+| T-25 | Database exposed to the LAN | Loopback binding, firewall guidance, least-privilege role | S04, S13 |
+
+---
+
+## 6. Control catalogue
+
+### 6.1 Required controls and where they are realised
+
+| # | Requirement | Design | Stage |
+| --- | --- | --- | --- |
+| 1 | Authenticated agent registration | One-time enrollment token, bound to a PC, single-use, short TTL | S05 |
+| 2 | Unique credentials per agent | 256-bit CSPRNG secret per agent, minted at enrollment | S05 |
+| 3 | Secure device identity | Evidence-tiered identity keys, not instance IDs alone | S02 |
+| 4 | Encrypted communication | TLS 1.3 with venue CA pinning on all LAN traffic | S05 |
+| 5 | Role-based access control | Four roles, permission matrix enforced by extractors | S04 |
+| 6 | Secure password storage | Argon2id, per-user salt, tuned parameters recorded | S04 |
+| 7 | Input validation | Typed extractors, bounded lengths, explicit validation at the boundary | S01, S04 |
+| 8 | Request size limits | 1 MiB agent, 64 KiB dashboard mutations, enforced in middleware | S04 |
+| 9 | Rate limiting | Per-IP and per-credential token buckets with documented limits | S04, S05 |
+| 10 | Secure session management | Server-side session records, rotation, idle and absolute expiry, revocation | S04 |
+| 11 | Audit logging | Append-only administrative trail with actor, action, target, metadata | S04 |
+| 12 | Replay protection | TLS plus application-level idempotency keys on ingestion | S05 |
+| 13 | Anti-impersonation | Credential-derived identity; cross-PC write tests | S05, S11 |
+| 14 | Secure configuration handling | Layered config, validated at startup, secrets excluded from files | S01, S03, S04 |
+| 15 | Safe error responses | Stable codes, no internals in responses | S01, S04 |
+| 16 | Database access control | Dedicated role, loopback binding, least privileges | S04, S13 |
+| 17 | Secure secret storage | Server: file permissions + environment; Agent: DPAPI machine scope | S03, S05 |
+| 18 | Dependency vulnerability auditing | `cargo-audit` and `cargo-deny` gates in CI | S00 onward |
+| 19 | Secure update architecture | Signed artefacts and verification; designed in S13 | S13 |
+| 20 | No unauthorised remote commands | No command surface exists; explicitly out of scope | design |
+
+### 6.2 Cryptographic specification
+
+| Purpose | Primitive | Parameters / notes |
+| --- | --- | --- |
+| Transport | TLS 1.3 (rustls) | Server certificate issued by the venue CA; AEAD suites only; no TLS 1.0/1.1 |
+| Password hashing | Argon2id | Per-user random salt, ≥ 19 MiB memory, 2 iterations, parallelism 1 — revalidated in S11 |
+| Agent credential | 256-bit CSPRNG | Stored as SHA-256 of the secret; lookup by agent ID, verified with a constant-time comparison |
+| Enrollment token | 256-bit CSPRNG | Stored hashed, single-use, 15-minute default TTL, bound to one PC |
+| Session token | 256-bit CSPRNG | Stored hashed; never in logs; rotated at login |
+| WebSocket ticket | 128-bit CSPRNG | Single-use, 30-second TTL |
+| Randomness | OS CSPRNG | `getrandom` / `rand::rngs::OsRng`; no user-space seedable PRNG for security values |
+
+**Rationale — why hash rather than Argon2 for high-entropy tokens.** A 256-bit random token has no guessable distribution; the slow hashing that protects low-entropy passwords adds nothing but latency for a token that cannot be brute-forced, and it would prevent indexed lookup. Where secrets are human-chosen (passwords), Argon2id is mandatory.
+
+### 6.3 Explicitly rejected shortcuts
+
+- **A shared API key compiled into the agent.** Rejected outright: extraction of one binary would compromise the entire fleet, and revocation would be impossible without reissuing every agent.
+- **Storing agent secrets recoverable on the server.** Rejected: a database disclosure would then allow agent impersonation. Only the hash is stored.
+- **Trusting a `pc_id` supplied by the agent.** Rejected: identity is derived from the credential.
+- **Disabling TLS "because it is only a LAN".** Rejected: a venue LAN is shared with customers and staff devices and is not a trusted medium.
+- **JWT sessions with client-side role claims.** Rejected for v1 in favour of server-side sessions, which are revocable immediately — see DECISIONS D-007.
+
+---
+
+## 7. Credential lifecycle
+
+| Event | Behaviour |
+| --- | --- |
+| **Issuance** | Token minted; raw value shown once in the UI and never retrievable again |
+| **Consumption** | Token marked used inside the same transaction that mints the agent secret |
+| **Expiry** | Unused tokens expire after the TTL and are rejected |
+| **Rotation** | Agent requests a new secret over its authenticated channel; both remain valid for a short overlap, then the old is revoked |
+| **Revocation** | Immediate; the next request returns `401 credential_revoked`; the agent stops transmitting and logs a clear local error |
+| **Compromise** | Revoke, re-enrol, review the audit trail and the affected PC's event history |
+
+User credentials follow the same discipline: password change invalidates all other sessions; role change invalidates sessions so the new permissions apply immediately.
+
+---
+
+## 8. Network policy
+
+| Port | Bind | Protocol | Purpose | Exposure |
+| --- | --- | --- | --- | --- |
+| 8443 | LAN interface | HTTPS + WSS | Dashboard and agent API | Required |
+| 8081 | `127.0.0.1` | HTTP | Health/readiness probe | Loopback only |
+| 5432 | `127.0.0.1` | PostgreSQL | Database | Loopback only |
+| — | none | — | Agent listeners | None — outbound only |
+
+No inbound port is opened by the agent. The server never binds `0.0.0.0` for the database. A firewall guidance document ships with the deployment guide (S13) and the port set is verified by enumeration during that stage.
+
+---
+
+## 9. Authorisation model
+
+| Capability | Owner | Manager | Technician | Viewer |
+| --- | --- | --- | --- | --- |
+| View fleet, devices, events | yes | yes | yes | yes |
+| View alerts | yes | yes | yes | yes |
+| Acknowledge / resolve alerts | yes | yes | yes | no |
+| Register / reassign devices | yes | yes | yes | no |
+| Manage sessions | yes | yes | no | no |
+| Register PCs / manage agents | yes | yes | no | no |
+| Manage users | yes | no | no | no |
+| Change security policy and severity | yes | no | no | no |
+| View audit log | yes | no | no | no |
+| Revoke agent credentials | yes | yes | no | no |
+
+Owner is unique-role-protected: the last owner account cannot be deleted or demoted, preventing an unrecoverable lockout.
+
+---
+
+## 10. Logging, privacy and retention
+
+- Logs are structured (JSON) and carry a request ID that links the HTTP response to the server log entry.
+- **Never logged**: passwords, agent secrets, session tokens, enrollment tokens, full request bodies containing credentials, database connection strings.
+- **Logged**: actor ID, action, target ID, outcome, source IP, user agent, duration.
+- Event evidence (device instance IDs, hardware IDs) is operational metadata, not customer personal data.
+- Retention: heartbeat samples default 30 days, device events default 365 days, alerts and audit permanent. The retention worker enforces this; the UI states what is retained.
+- The agent's local outbox is capped and purged on a documented schedule so a gaming PC does not accumulate years of stale data.
+
+---
+
+## 11. Supply chain
+
+- `Cargo.lock` and the frontend lockfile are committed and reviewed.
+- `cargo-audit` runs against the RustSec advisory database in CI.
+- `cargo-deny` enforces an allow-list of licences and bans duplicate or unwanted crate versions.
+- Dependency additions require justification in the commit message; unmaintained crates are rejected.
+- Release artefacts are built from a clean checkout of a tagged commit, and checksums are published alongside them (S13/S15).
+
+---
+
+## 12. Security testing
+
+Security testing is part of every stage (see the stage sections of the roadmap) and is consolidated into an explicit attack pass in Stage 11:
+
+- Authorisation matrix across all routes and all roles.
+- Agent impersonation: missing, malformed, revoked and cross-PC credentials.
+- Replay of enrollment tokens, event batches and WebSocket tickets.
+- Input fuzzing of device identity parsing and all filter parameters.
+- Rate-limit and size-limit enforcement.
+- TLS verification: wrong CA, expired certificate, hostname mismatch.
+- Log review for leaked secrets.
+- Dependency and licence audit.
+
+---
+
+## 13. Incident response
+
+| Scenario | Immediate action | Follow-up |
+| --- | --- | --- |
+| Agent credential suspected compromised | Revoke the credential in the dashboard | Re-enrol; review that PC's events and the audit trail |
+| Staff account compromised | Disable the account; revoke all its sessions | Review audit trail for actions taken under the account |
+| Server host compromised | Isolate the host; preserve evidence | Treat all agent credentials as compromised; rotate the CA and re-enrol the fleet |
+| Vulnerability discovered | Assess exposure, prepare a fix | Follow the disclosure process below |
+
+Every administrative security action is recorded in the audit log, which is the primary forensic record for the venue.
+
+---
+
+## 14. Vulnerability disclosure
+
+KRIDA does not yet have a production release, so no version is currently supported for production use.
+
+**Do not open a public issue for a security defect.** Report privately via GitHub Security Advisories:
+
+    https://github.com/ToTheBlankWorld/KRIDA/security/advisories/new
+
+Include the affected component and version, reproduction steps, and your impact assessment. Acknowledgement and triage targets will be published with the first supported release; until then, every report is acknowledged and investigated as capacity allows.
+
+---
+
+## 15. Accepted risks (current)
+
+These are known and explicitly accepted for the current stage. They are re-examined at Stage 11.
+
+| Risk | Rationale | Revisit |
+| --- | --- | --- |
+| Administrative access to a gaming PC allows stopping the agent | Inherent to user-mode endpoint agents; tampering becomes an `agent_unresponsive` signal | S03, S11 |
+| Single-venue data model | Matches the product; multi-tenant isolation is not assumed | S15 |
+| Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery | S13 |
+| No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S11 |
