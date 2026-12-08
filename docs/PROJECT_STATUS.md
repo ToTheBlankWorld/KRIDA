@@ -5,7 +5,7 @@
 | As of | 2026-12-08 |
 | Current stage | **Stage 00 — complete**, awaiting review and authorisation for Stage 01 |
 | Product readiness | Not production-ready. No component is functional yet. |
-| Latest commit | `main` HEAD; verify with `git log -1 --format="%H %s"`. Stage 00 spans the initial repository, documentation and workspace commits. |
+| Latest commit | `0a254b8` on `main` — verify with `git log -1 --format="%H %s"` |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
 ---
@@ -64,10 +64,11 @@ Executed locally on the reference environment (Windows 11 build 10.0.26300, Rust
 | Dependency advisories | `cargo audit` | **Passed** — 0 vulnerabilities |
 | Dependency policy | `cargo deny check` | see §3.1 |
 | Secret pattern scan | repository scan for private keys and provider tokens | **Passed** — no matches |
-| CI workflow | GitHub Actions | **Pending** — runs on push |
+| CI workflow | GitHub Actions | **Blocked** — see §3.1 |
 
 ### 3.1 Known verification gaps in Stage 00
 
+- **Continuous integration is not running.** The workflow definition is complete and committed locally, but it is not on `main`: the GitHub credential used for the push carries `repo`, `gist`, `read:org` and `delete_repo`, not `workflow`, and GitHub refuses to create a file under `.github/workflows/` without it. Resolve with `gh auth refresh -h github.com -s workflow` and push the pending commit. Until then the quality gate has run only locally — which it has, and it passed.
 - **Windows device detection:** not started. No claim is made about Win32 behaviour anywhere in this repository.
 - **Frontend:** not started; no `web/` package exists and CI has no frontend job yet.
 - **Performance:** not measured — there is no runtime component to measure. No performance figure is reported in this document.
