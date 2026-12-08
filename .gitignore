@@ -55,3 +55,4 @@ lcov.info
 *.profraw
 *.profdata
 perf.data*
+.git-msg.tmp

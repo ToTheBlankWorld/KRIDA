@@ -8,9 +8,14 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-# Stage 00 keeps this crate dependency-free on purpose: the shared foundation
-# must not acquire transitive weight before the contract it expresses exists.
 [dependencies]
+serde = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

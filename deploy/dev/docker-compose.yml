@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: krida-postgres-dev
+    environment:
+      POSTGRES_DB: krida
+      POSTGRES_USER: krida
+      POSTGRES_PASSWORD: krida_dev_only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - krida_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U krida -d krida"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  krida_pgdata:

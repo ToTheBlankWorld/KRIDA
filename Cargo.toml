@@ -1,6 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["crates/krida-core"]
+members = [
+    "crates/krida-core",
+]
+
+# Versions are declared once here. A crate opts in with { workspace = true },
+# so upgrading a dependency is one edit rather than one per manifest.
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.11", features = ["v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2.0"
 
 [workspace.package]
 version = "0.1.0"
