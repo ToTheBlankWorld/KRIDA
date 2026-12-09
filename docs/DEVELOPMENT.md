@@ -60,10 +60,14 @@ cargo test --workspace
 | Build all crates | `cargo build --workspace` |
 | Build for release | `cargo build --workspace --release` |
 | Run all tests | `cargo test --workspace` |
+| Run all tests including database-backed ones | `cargo test --workspace --features krida-server/integration` (see §4.2) |
 | Run one crate's tests | `cargo test -p krida-core` |
 | Check formatting | `cargo fmt --all -- --check` |
 | Apply formatting | `cargo fmt --all` |
-| Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
+| Lint | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` |
+| End-to-end smoke run against a live server | `powershell -File scripts/smoke/functional-smoke.ps1` |
+| Security probes against a live server | `powershell -File scripts/smoke/security-probes.ps1` |
+
 | Generate docs | `cargo doc --workspace --no-deps --document-private-items` |
 | Dependency advisories | `cargo audit` |
 | Licence and dependency policy | `cargo deny check` |
@@ -82,7 +86,31 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+Database-backed tests are part of the gate, not an optional extra — see §4.2:
+
+```powershell
+$env:KRIDA_TEST_DATABASE_URL = "postgres://krida:krida_dev_only@127.0.0.1:5432/krida"
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings
+cargo test --workspace --features krida-server/integration
+```
+
 For frontend-affecting changes, additionally run the typecheck, lint and production build.
+
+### 3.2 Tools that live outside the workspace
+
+Two pieces of tooling are deliberately not workspace members, so that `cargo build --workspace` never
+pulls a load generator into a release build:
+
+| Path | What it is |
+| --- | --- |
+| `scripts/perf-load/` | Standalone Rust load generator (own `[workspace]` table). See [TESTING_STRATEGY.md §5](TESTING_STRATEGY.md). |
+| `scripts/smoke/` | PowerShell scripts that drive a running server end to end. |
+
+```powershell
+cargo build --release --manifest-path scripts/perf-load/Cargo.toml --target-dir target/perf-load
+target\perf-load\release\krida-perf-load.exe --scenario healthz --requests 20000 --concurrency 16
+```
 
 ---
 
@@ -121,20 +149,104 @@ $env:DATABASE_URL = "postgres://krida:krida_dev_only@127.0.0.1:5432/krida"
 - If Docker is unavailable, a native PostgreSQL 16 installation works equally well; the connection string is the only difference.
 - A leftover PostgreSQL 16 data directory exists on the reference machine without matching binaries. It is **not** used by this project; the container is authoritative.
 
+### 4.1 Running the server
+
+The server reads its configuration from the environment, validates it once, and refuses to start on a
+value it cannot honour. There is no configuration file yet; stage 04 deliberately kept this small.
+
+```powershell
+docker compose -f deploy/dev/docker-compose.yml up -d
+
+$env:KRIDA_DATABASE_URL = "postgres://krida:krida_dev_only@127.0.0.1:5432/krida"
+$env:KRIDA_BIND         = "127.0.0.1:8080"
+$env:KRIDA_COOKIE_SECURE = "false"   # loopback over plain HTTP only
+$env:RUST_LOG           = "krida_server=info,tower_http=info"
+
+cargo run -p krida-server            # debug
+cargo run -p krida-server --release  # what the measurements use
+```
+
+Migrations run automatically before the listener binds. A schema that cannot be migrated is a startup
+failure, because serving requests against a half-migrated database produces failures that look like
+application bugs.
+
+**The first owner account.** There is deliberately no HTTP registration endpoint — a LAN-exposed
+`POST /signup` that mints an owner is how these deployments get taken over. The owner is created by a
+local one-shot binary that must be run on the host, once:
+
+```powershell
+cargo run -p krida-server --bin krida-bootstrap -- owner@krida.local "<a long passphrase>" "Owner Name"
+```
+
+It refuses to run if any owner already exists, so it cannot be used to add a second backdoor account.
+
+### 4.2 The integration test suite
+
+Server tests that touch PostgreSQL are behind the `integration` feature and read
+`KRIDA_TEST_DATABASE_URL`. Without it they **skip silently**, which is convenient locally and dangerous
+in a gate — a green run that proved nothing looks identical to a green run that proved everything.
+Always set the variable when you claim database coverage:
+
+```powershell
+$env:KRIDA_TEST_DATABASE_URL = "postgres://krida:krida_dev_only@127.0.0.1:5432/krida"
+cargo test --workspace --features krida-server/integration
+```
+
+When the variable is missing, each affected test binary prints `skipped: KRIDA_TEST_DATABASE_URL is
+not set, nothing was verified` instead of saying nothing at all. A pool that cannot reach the
+database fails immediately with a named error rather than timing out after 30 seconds.
+
+Each test creates its own schema (`it_<uuid>` or `eng_<uuid>`), runs the migrations into it via
+`options=-c search_path=...`, and drops it afterwards (ADR D-016). Nothing is left behind and tests
+can run in parallel.
+
+### 4.3 Operator scripts
+
+`scripts/smoke/` holds the live checks that run against a started server: functional behaviour,
+security probes, and the load-fixture setup. They take the owner credentials from the environment,
+never from the file — a script that carries a working password is a credential in the repository.
+
+```powershell
+$env:KRIDA_OWNER_EMAIL    = 'owner@krida.local'
+$env:KRIDA_OWNER_PASSWORD = '<the password you gave krida-bootstrap>'
+
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/functional-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/security-probes.ps1
+```
+
+Without those variables the scripts print `SKIPPED` and exit with code 2, so a runner can tell
+`not tested` from `passed`.
+
+Two interactions are worth knowing. The login throttle is per email, so a script that fails logins on
+the owner account blocks the owner for 15 minutes — `security-probes.ps1` therefore probes a
+disposable account. And the smoke script's event ids embed the current time to the second, so two
+runs inside the same second collide and the second is correctly reported as a duplicate.
+
 ---
 
 ## 5. Configuration
 
-Configuration is layered, later sources winning:
+Configuration is environment-only at present, later sources winning:
 
 1. Compiled-in defaults
-2. Configuration file (`krida.toml`, location depends on component)
-3. Environment variables prefixed `KRIDA_`
-4. Command-line flags for one-off overrides
+2. Environment variables prefixed `KRIDA_`
+
+A configuration file is planned but does not exist; treat this list as the current truth rather than
+the target.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KRIDA_DATABASE_URL` | *(required)* | PostgreSQL connection string, `postgres://` or `postgresql://` |
+| `KRIDA_BIND` | `127.0.0.1:8080` | Listener address. Loopback by default, on purpose |
+| `KRIDA_SESSION_TTL_HOURS` | `12` | Dashboard session lifetime, 1–720 |
+| `KRIDA_HEARTBEAT_SECS` | `15` | Interval advertised to agents, 5–3600 |
+| `KRIDA_OFFLINE_AFTER_SECS` | `45` | Silence before a PC is offline; must be ≥ the heartbeat interval |
+| `KRIDA_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie |
+| `RUST_LOG` | `info` | Tracing filter |
 
 ```powershell
-$env:KRIDA_SERVER__LISTEN_ADDR = "0.0.0.0:8443"
-$env:KRIDA_DATABASE__URL = "postgres://krida@127.0.0.1:5432/krida"
+$env:KRIDA_DATABASE_URL = "postgres://krida@127.0.0.1:5432/krida"
+$env:KRIDA_BIND = "0.0.0.0:8443"
 $env:RUST_LOG = "krida_server=debug,tower_http=info"
 ```
 

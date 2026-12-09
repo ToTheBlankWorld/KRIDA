@@ -3,9 +3,10 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-08 |
-| Current stage | **Stage 00 — complete**, awaiting review and authorisation for Stage 01 |
-| Product readiness | Not production-ready. No component is functional yet. |
-| Latest commit | `0a254b8` on `main` — verify with `git log -1 --format="%H %s"` |
+| Completed stages | **00, 01, 04** |
+| In progress | none — Stage 04 is complete and Stage 02 is next |
+| Product readiness | Not production-ready. The server works; there is no agent and no dashboard. |
+| Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
 ---
@@ -14,107 +15,175 @@
 
 | Stage | Name | Status | Notes |
 | --- | --- | --- | --- |
-| 00 | Repository and Engineering Foundation | **Complete** | See §3 |
-| 01 | Shared Foundation and Domain Contracts | Pending | Next recommended stage |
-| 02 | Windows Device Detection Engine | Pending | Highest-risk stage |
-| 03 | Windows Client Agent Service | Pending | |
-| 04 | Central Server Foundation | Pending | |
-| 05 | Secure Agent Transport and Provisioning | Pending | |
-| 06 | Alert and Event Engine | Pending | |
-| 07 | Owner Dashboard Foundation | Pending | |
-| 08 | Fleet and Peripheral Monitoring UI | Pending | |
-| 09 | PC Health, History and Audit UI | Pending | |
-| 10 | Session Management and Disconnection Policy | Pending | |
-| 11 | Security Hardening | Pending | |
-| 12 | Performance and Reliability | Pending | |
-| 13 | Installer and Deployment | Pending | |
-| 14 | End-to-End Demonstration | Pending | |
-| 15 | Commercial Readiness | Pending | |
+| 00 | Repository and Engineering Foundation | **Complete** | §3 |
+| 01 | Shared Foundation and Domain Contracts | **Complete** | `krida-core`: identities, devices, events, protocol, RBAC, errors |
+| 02 | Windows Device Detection Engine | Not started | Highest-risk stage; next |
+| 03 | Windows Client Agent Service | Not started | |
+| 04 | Central Server Foundation | **Complete** | §4 |
+| 05 | Secure Agent Transport and Provisioning | Partially implemented | Enrolment, credentials, heartbeat, idempotent ingestion and revocation are in and tested (§4.3). **TLS and venue PKI are not** |
+| 06 | Alert and Event Engine | Partially implemented | Removal, repeat and offline rules with dedupe and auto-resolve. Remaining rules and dashboard-side notification are pending |
+| 07–15 | Dashboard, health UI, sessions, hardening, performance, packaging, demonstration, readiness | Not started | |
+
+Stages are listed by the order in the roadmap, which places the server before the agent transport
+(DECISIONS, sequencing note). 04 was therefore built before 02, and 05/06 were pulled forward only as far
+as the server half — the half that can be verified without an agent.
 
 ---
 
-## 2. What actually exists today
+## 2. What exists today
 
-Only foundational material and a compilable workspace skeleton. There is **no device monitoring, no agent service, no server, no database schema and no dashboard**.
-
-| Area | State |
+| Component | State |
 | --- | --- |
-| Git repository | Initialised on `main`, HTTPS remote configured |
-| Rust workspace | `krida-core` crate with product metadata and protocol-version constants |
-| Toolchain pin | Rust 1.100.1 (edition 2024) in `rust-toolchain.toml` |
-| Formatting / lint baseline | rustfmt config, workspace clippy policy, CI enforcement |
-| CI | Format, lint, test, release build, secret-pattern scan, `cargo audit`, `cargo deny` |
-| Documentation | Architecture, security, roadmap, development, testing strategy, decisions, status, AGENTS.md |
-| Dependency auditing | `cargo-audit` and `cargo-deny` configured |
+| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. 49 unit tests |
+| `krida-server` | Axum + sqlx + PostgreSQL. Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, three alert rules, offline sweep, health endpoints |
+| `krida-agent` | **Does not exist.** No Windows code has been written or tested |
+| `web/` | **Does not exist** |
+| Database | Two migrations apply cleanly from empty to a working schema |
+| Deployment | A development-compose file. No installer, no release artefact |
 
 ---
 
-## 3. Stage 00 verification results
+## 3. Stage 00 and 01 verification
 
-Executed locally on the reference environment (Windows 11 build 10.0.26300, Rust 1.100.1 stable, `x86_64-pc-windows-msvc`, MSVC 14.44).
+Stage 00 established the repository, toolchain pin, lint baseline and documentation set; Stage 01 built
+`krida-core`. Both gates were run locally and passed. Their detail is unchanged from the Stage 01 report
+and is not repeated here.
+
+---
+
+## 4. Stage 04 verification results
+
+Executed on the reference environment: Windows 11 (10.0.26300), Rust 1.100.1, `x86_64-pc-windows-msvc`,
+MSVC 14.44, PostgreSQL 16-alpine in Docker on loopback.
+
+### 4.1 Quality gate
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Formatting | `cargo fmt --all -- --check` | **Passed** (exit 0) |
-| Linting | `cargo clippy --workspace --all-targets -- -D warnings` | **Passed** (exit 0) |
-| Tests | `cargo test --workspace` | **Passed** — 4 unit tests + 1 doctest |
-| Build (debug) | `cargo build --workspace` | **Passed** |
+| Formatting | `cargo fmt --all -- --check` | **Passed** |
+| Linting | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** |
+| Tests | `cargo test --workspace --features krida-server/integration` | **Passed** — 49 core + 19 server unit + 4 engine + 10 HTTP + 1 doctest, 0 failed |
 | Build (release) | `cargo build --workspace --release` | **Passed** |
-| Documentation build | `cargo doc --workspace --no-deps` | **Passed** |
 | Dependency advisories | `cargo audit` | **Passed** — 0 vulnerabilities |
-| Dependency policy | `cargo deny check` | see §3.1 |
-| Secret pattern scan | repository scan for private keys and provider tokens | **Passed** — no matches |
-| CI workflow | GitHub Actions | **Blocked** — see §3.1 |
 
-### 3.1 Known verification gaps in Stage 00
+The 14 integration tests create and drop a real schema each; a run against a missing database would
+report them as skipped, and the gate always supplies `KRIDA_TEST_DATABASE_URL` so that cannot happen
+silently.
 
-- **Continuous integration is not running.** The workflow definition is complete and committed locally, but it is not on `main`: the GitHub credential used for the push carries `repo`, `gist`, `read:org` and `delete_repo`, not `workflow`, and GitHub refuses to create a file under `.github/workflows/` without it. Resolve with `gh auth refresh -h github.com -s workflow` and push the pending commit. Until then the quality gate has run only locally — which it has, and it passed.
-- **Windows device detection:** not started. No claim is made about Win32 behaviour anywhere in this repository.
-- **Frontend:** not started; no `web/` package exists and CI has no frontend job yet.
-- **Performance:** not measured — there is no runtime component to measure. No performance figure is reported in this document.
+### 4.2 Functional and security tests
 
----
+Beyond the automated suite, an end-to-end script (`scripts/smoke/functional-smoke.ps1`) drives a live
+server through 14 steps and a second script (`security-probes.ps1`) probes the security-specific paths.
 
-## 4. Known limitations
-
-These are true of the current tree and must not be read as defects in a finished product:
-
-1. There is no product functionality yet — only engineering foundations.
-2. The agent does not exist, so no Windows-specific claim has been verified.
-3. The dashboard does not exist.
-4. No database schema has been created.
-5. No installer or deployment artefacts exist.
-6. End-to-end demonstration has not been attempted.
-
----
-
-## 5. Outstanding security concerns
-
-Tracked so they are not forgotten; each is scheduled in the roadmap:
-
-| Concern | Status | Stage |
+| Area | What was exercised | Status |
 | --- | --- | --- |
-| Agent credential design (bearer over TLS) implemented and tested | Not started | 05 |
-| Venue CA and certificate pinning | Not started | 05 |
-| RBAC enforced server-side with a test matrix | Not started | 04, 11 |
-| Append-only audit trail enforced at the database privilege level | Not started | 04 |
-| Rate limiting and request-size limits | Not started | 04, 05 |
-| Signed update channel for agents | Not started | 13 |
-| Full secret-scanning tooling in CI | Partially covered by a pattern scan | 11 |
-| Threat-model review of implemented code (current model is design-level) | Design only | 11 |
+| Auth | Login, `httponly` cookie, `/me`, logout, unknown-user vs wrong-password equality | **Passed** |
+| Authorisation | Every route without a session → 401; cross-site POST → 401; viewer role cannot mutate; deactivated operator loses access immediately | **Passed** |
+| Enrolment | Single-use token, replay rejected (401), expired token rejected | **Passed** |
+| Agent scope | A valid credential posting events for another `pc_id` → 403 | **Passed** |
+| Idempotency | Replaying a batch inserts nothing new and reports `duplicates` | **Passed** |
+| Alerting | Peripheral removal → `peripheral_removed` alert; repeat removals collapse to one; reconnect resolves it | **Passed** |
+| Offline | Silence past the grace period → one `pc_offline` alert per transition | **Passed** |
+| Audit | Direct `UPDATE` and `DELETE` on `audit_log` rejected by the database trigger | **Passed** |
+| Malformed input | Bad JSON → `malformed_payload` in the standard envelope; unsupported protocol → 400 | **Passed** |
+| Login throttle | Sixth consecutive failure → 429 with `Retry-After: 899`; each further refused attempt doubles the wait to a one-hour cap | **Passed** |
+| Cross-PC write | A well-formed foreign `pc_id` → 403 from the agent scope check | **Passed** |
+| Headers | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` present | **Passed** |
+| TLS | Not implemented — nothing to test | **Not implemented** |
 
-No security control is claimed as implemented in this stage.
+### 4.3 Performance
+
+Server-side only, release build, single machine, loopback, no TLS. Method and caveats in
+[TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). Headline: 54 000 req/s on `/healthz`, ~2 000 req/s on
+authenticated read endpoints, 2 347 events/s of 50-event batches, 388 heartbeat req/s at 5 ms mean.
+
+**The 5 ms heartbeat floor is an open item**, not a satisfied criterion: it is unexplained and does not
+move with the credential index.
+
+### 4.3.1 Defects found in the test scripts themselves
+
+A test that passes for the wrong reason is worse than a missing test, because it asserts
+coverage that does not exist. Reviewing the scripts against the server after the figures above
+found four:
+
+| Script | What it asserted | What it actually proved | Fix |
+| --- | --- | --- | --- |
+| `functional-smoke.ps1` step 13 | `foreign pc_id -> 400` was counted as a pass | Nothing. The foreign id was a UUIDv4, so shape validation refused it before the scope check ran. The cross-PC write check was never reached | Well-formed UUIDv7 and accept **only** 403 |
+| `functional-smoke.ps1` step 13 | The id came from a single-quoted string containing `$run`, so it was literal | The batch carried a malformed `event_id`, which was rejected for shape, not scope | Build the body as a here-string and substitute explicitly |
+| `security-probes.ps1` throttle | `TEST login lockout ... -> blocked_at=N` — a number, never compared to anything | Nothing. A run that printed `blocked_at=1` (already throttled from an earlier run) looked identical to a successful lockout | Fresh probe account per run; PASS/FAIL asserted |
+| `security-probes.ps1` cross-site and headers | Printed the observed values as `TEST ...` | Nothing. No expectation was encoded, so any value passed | Asserted against the expected status and header set |
+
+The throttle probe also used `owner@krida.local`, so running the security probes locked the
+owner account out of the next functional run. Probing a disposable account removes that coupling
+and stops the two scripts from interfering with each other.
+
+### 4.4 Defects found by testing and fixed
+
+Recorded because each one would have shipped silently:
+
+1. **Repeat-removal alerting never fired.** `make_interval(mins => $2)` was bound as `f64`, so every call
+   failed with `function make_interval(mins => double precision) does not exist`. The handler logged the
+   error to a `warn!` line and returned success, so the API looked healthy while the rule was dead on
+   arrival. Bound as `i32`.
+2. **A partially invalid batch could be half-written.** Per-event validation ran inside the write loop,
+   so events before the bad one were already committed. The whole batch is now validated before any
+   write.
+3. **Rejected requests refreshed liveness.** `AgentAuth` wrote `last_seen_at` during extraction, before
+   the body was validated, so a client sending only garbage kept its PC online and every rejected request
+   cost a write. The write moved into the handlers (DECISIONS D-015).
+4. **Authentication did a sequential scan.** `pcs.credential_hash` had no index, and that lookup runs on
+   every agent request. Migration `0002` adds it (DECISIONS D-015).
 
 ---
 
-## 6. Next recommended task
+## 5. Known limitations
 
-**Stage 01 — Shared Foundation and Domain Contracts.** Produce `krida-core`: typed identifiers, peripheral and event taxonomies, wire DTOs, the error catalogue and the shared configuration/logging layer, with contract fixtures both binaries will test against.
-
-Rationale: every later stage depends on this contract. Building it first prevents the agent and the server from drifting apart and makes the Stage 02–05 work testable without rework.
+1. **No agent.** Nothing in this repository observes a real Windows machine. Every device-detection claim
+   in the brief is unverified; the highest-risk stage is untouched.
+2. **No dashboard.** The API is the only interface.
+3. **No TLS.** The server listens on plain HTTP. Correct for loopback development, unacceptable on a LAN,
+   and the reason the listener defaults to `127.0.0.1`.
+4. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
+5. **Alert rules are incomplete** — three of the designed set. Severity escalation, repeated-offline
+   suppression and notification delivery are not built.
+6. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
+   Stage 11 and is a genuine gap for anything reachable from the LAN.
+7. **No request body size cap** on the agent event endpoint beyond the framework default.
+8. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
+9. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
+   has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
+10. **`cargo deny` not yet run against the grown dependency tree** — see §6.
 
 ---
 
-## 7. How this document is maintained
+## 6. Open items carried forward
 
-Updated at the end of every stage, before the stage report is written. A claim appears here only after the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or downgraded rather than left standing.
+| Item | Severity | Target |
+| --- | --- | --- |
+| TLS termination and venue PKI | High — blocks LAN deployment | 05 |
+| Rate limiting on agent and operator routes | High | 11 |
+| Request size limits on ingestion | Medium | 11 |
+| Heartbeat latency investigation | Low (capacity is sufficient) | 12 |
+| Remaining alert rules | Medium | 06 |
+| Agent device detection | Highest | 02 |
+| CI on GitHub | Medium | as soon as credentials allow |
+| `cargo deny check` after dependency growth | Medium | next gate |
+
+---
+
+## 7. Next recommended task
+
+**Stage 02 — Windows Device Detection Engine.** The highest-risk, highest-value stage, and the one that
+decides whether KRIDA's core promise is achievable: reliably telling a removed peripheral from a
+momentary report gap, without polling CPU into the ground. Everything downstream assumes this works.
+
+The server can now accept what the agent produces, so the agent can be tested against a real peer from
+its first day.
+
+---
+
+## 8. How this document is maintained
+
+Updated at the end of every stage, before the stage report is written. A claim appears here only after
+the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or
+downgraded rather than left standing.

@@ -168,36 +168,56 @@ Device monitoring is **event-driven**; there is no enumeration polling loop. Enu
 ```text
 ┌──────────────────────────── krida-server ─────────────────────────────┐
 │                                                                       │
-│  Tower middleware stack (outermost → innermost)                       │
-│    request-id · tracing · body-limit · timeout · CORS(off by default) │
-│    · rate-limit · TLS · auth extractor · RBAC guard                   │
+│  Tower middleware stack (outermost → innermost) — IMPLEMENTED         │
+│    tracing · security headers · 404 fallback                          │
+│  Planned, NOT implemented: request-id · body-limit · timeout ·        │
+│    CORS · rate-limit · TLS                                            │
 │                                                                       │
-│  Routes                                                               │
-│    /api/v1/agent/*    bearer agent credential, per-PC scope           │
-│    /api/v1/auth/*     session login/logout                            │
-│    /api/v1/*          session cookie + RBAC                           │
-│    /api/v1/ws         WebSocket hub (ticket auth)                     │
-│    /                  static dashboard assets (SPA fallback)          │
+│  Routes — IMPLEMENTED                                                 │
+│    /healthz           liveness probe                                  │
+│    POST /api/v1/agent/{register,heartbeat,events}                     │
+│      register: enrolment token; others: bearer credential, per-PC     │
+│    POST /api/v1/auth/{login,logout}  GET /api/v1/auth/me              │
+│    GET  /api/v1/{overview,pcs,pcs/:id,alerts,audit}                   │
+│    POST /api/v1/alerts/:id/{acknowledge,resolve}                      │
+│    POST /api/v1/enrollment-tokens · /api/v1/users · …/deactivate      │
+│  Planned, NOT implemented: /api/v1/ws, static SPA hosting             │
 │                                                                       │
-│  Domain services                                                      │
-│    enrollment · liveness · ingest · alerts · sessions · audit         │
-│                                                                       │
-│  Repositories (sqlx)  ──►  PostgreSQL                                 │
+│  Policy: auth extractors (AuthUser, AgentAuth) + Role::can           │
+│  Repositories (sqlx)  ──►  PostgreSQL — IMPLEMENTED                   │
 └───────────────────────────────────────────────────────────────────────┘
 ```
+
+**Two source files are worth naming.** `extract.rs` holds `JsonBody`, which turns any body-decode
+failure into the standard error envelope (D-014), and `ClientAddr`, which reads the peer address for
+audit without refusing to work when no `ConnectInfo` extension is present — the integration tests
+build a router directly and have no socket.
 
 **Layering rule.** Handlers translate HTTP; they contain no business rules. Services own policy and transactions. Repositories own SQL. This keeps the alert engine testable without an HTTP client and keeps SQL out of handlers.
 
 **Background workers.**
 
-| Worker | Interval | Responsibility |
-| --- | --- | --- |
-| Liveness sweeper | 10 s | Marks agents stale/offline and raises `pc_offline` / `agent_unresponsive` |
-| Alert verifier | 5 s | Applies verification windows before an alert is raised |
-| Retention | hourly | Purges telemetry beyond the configured retention horizon |
-| Outbox broadcaster | event-driven | Fans domain events to the WebSocket hub |
+| Worker | Interval | Responsibility | Status |
+| --- | --- | --- | --- |
+| Liveness sweeper | 15 s | Flips silent PCs to offline and raises `pc_offline` | **Implemented** |
+| Retention | hourly | Purges telemetry beyond the configured horizon | Not implemented |
+| Outbox broadcaster | event-driven | Fans domain events to the WebSocket hub | Not implemented |
 
-All workers are cancellable through a single `CancellationToken` and drain on shutdown.
+The sweeper is a single task spawned at startup that holds a `JoinHandle` and stops when the process
+shuts down. It is not a scheduler: there is nothing to schedule yet.
+
+**The alert engine** (`engine.rs`) is not a separate service. `on_event` is called inline by the
+ingestion handler for each event that was actually stored — a duplicate cannot raise a second alert,
+because the event that would have justified it was never applied. Rules implemented:
+
+| Rule | Trigger | Dedupe |
+| --- | --- | --- |
+| `peripheral_removed` | Protected category disconnected | One live alert per (pc, device) |
+| repeated removal | ≥ 3 disconnects of one device within 10 min | Collapses into the same alert, escalated once |
+| `pc_offline` | No heartbeat for the grace period | One per offline transition |
+
+Resolution is automatic: a reconnect resolves the removal alert, and a heartbeat resolves the offline
+alert. Alerts are never deleted — `state` moves.
 
 ### 3.4 `web` — the owner dashboard
 
@@ -248,23 +268,31 @@ These never substitute for one another: a user session cannot read agent endpoin
 ```text
 Owner                Server                        Agent (on target PC)
   │                    │                                    │
-  │ POST /pcs          │                                    │
-  ├───────────────────►│ create PC record (no credential)    │
-  │                    │                                    │
-  │ POST /pcs/:id/enrollment-token                          │
+  │ POST /enrollment-tokens {label, hours}                  │
   ├───────────────────►│ token = 256-bit CSPRNG              │
-  │◄───────────────────┤ return token ONCE (never stored raw)│
+  │◄───────────────────┤ return token ONCE (store SHA-256)   │
   │                    │                                    │
   │  install agent with --server --token                    │
   ├────────────────────┼───────────────────────────────────►│
-  │                    │◄── POST /agent/enroll {token,…} ───┤
+  │                    │◄── POST /agent/register {token,…} ─┤
   │                    │ verify hash, single-use, not expired│
-  │                    │ mint agent secret, store SHA-256    │
-  │                    ├─── {pc_id, agent_secret} ─────────►│
+  │                    │ create PC row, mint agent secret    │
+  │                    ├─── {pc_id, credential} ───────────►│
   │                    │                                    │ seal with DPAPI
 ```
 
-Properties: no shared secret ships in the binary; a token is bound to exactly one PC record; tokens are single-use and expire after 15 minutes by default; the exchange happens over TLS so the secret is never observable on the wire. An agent that presents a valid secret for PC A can only ever write data for PC A — the PC identity is derived from the credential lookup, never from a body field.
+**Implemented.** The PC record is created at registration rather than beforehand: the agent knows the
+machine name and OS version first-hand, and a pre-created record would only be a placeholder that the
+real machine then overwrites. A token is therefore *not* bound to a PC id ahead of time — it authorises
+exactly one registration, and claims its PC inside the same transaction that consumes it, so two
+racing agents cannot both consume the same token.
+
+Properties: no shared secret ships in the binary; tokens are single-use and expire after 24 hours by
+default (configurable 1 h – 30 d); the credential is generated server-side from the OS CSPRNG and
+returned exactly once. The exchange is **not yet** over TLS — that is Stage 05, and until then the
+credential can be observed by anyone on the same segment. This is a real limitation of the current
+build, not a hypothetical one. An agent that presents a valid secret for PC A can only ever write data
+for PC A — the PC identity is derived from the credential lookup, never from a body field.
 
 ### 5.3 TLS and certificate strategy
 
@@ -346,30 +374,43 @@ Only after these do we emit a `RegisteredDeviceDisconnected` event with the evid
 ### 7.1 Conventions
 
 - Base path `/api/v1`. Major version in the path; breaking changes require a major bump and a documented migration window.
-- JSON over HTTPS. `Content-Type: application/json`. Request bodies limited to 1 MiB (agent), 64 KiB (dashboard mutations).
-- Every request carries `X-KRIDA-Protocol: 1`. Mismatch returns `426 Upgrade Required` with a `min_protocol`/`max_protocol` body.
-- Every response carries `X-Request-Id`, echoed from the request when supplied and generated otherwise; the same value appears in server logs.
-- Errors use RFC 9457 `application/problem+json` with a stable machine-readable `code`.
+- JSON over HTTPS. `Content-Type: application/json` is required; its absence is a distinct error code, not a parse failure.
+- **Implemented:** JSON over plain HTTP. TLS termination is Stage 05 and does not exist yet — the listener binds to `127.0.0.1` for exactly that reason.
+- **Implemented:** the protocol version travels in the request body (`protocol_version`), not in a header. A batch with the wrong version returns `400 unsupported_protocol`. The planned header-based negotiation with `426 Upgrade Required` is **not** implemented.
+- **Implemented:** errors are `application/json` with `{"code": "…", "message": "…"}`. Stable codes: `unauthorized`, `permission_denied`, `not_found`, `malformed_payload`, `missing_content_type`, `invalid_request`, `invalid_enrollment_token`, `unsupported_protocol`, `internal_error`. RFC 9457 `problem+json` was considered and **not** adopted; the custom envelope is smaller and the codes are the contract.
+- **Not implemented:** `X-Request-Id` propagation. Requests are traced by `tracing` spans, but no request identifier is echoed to the client yet.
+- Request size limits are the framework defaults; explicit caps are carried by Stage 11.
 - Timestamps are RFC 3339 with UTC offset; the server is authoritative for time but stores agent-reported occurrence times alongside its own receive time.
 
 ### 7.2 Agent endpoints
 
-| Method | Path | Auth | Purpose |
+| Method | Path | Auth | Status |
 | --- | --- | --- | --- |
-| POST | `/agent/enroll` | enrollment token | Exchange token for a per-agent secret |
-| POST | `/agent/heartbeat` | agent secret | Liveness, metrics, inventory revision |
-| POST | `/agent/events` | agent secret | Batched device events, idempotent per event ID |
-| PUT | `/agent/inventory` | agent secret | Full device snapshot with revision |
-| GET | `/agent/config` | agent secret | Desired configuration (ETag) |
-| POST | `/agent/credential/rotate` | agent secret | Rotate to a fresh secret |
+| POST | `/agent/register` | enrollment token | **Implemented** — exchange a single-use token for a per-agent secret |
+| POST | `/agent/heartbeat` | agent secret | **Implemented** — liveness; returns server time and the next interval |
+| POST | `/agent/events` | agent secret | **Implemented** — batched events, idempotent per event id |
+| PUT | `/agent/inventory` | agent secret | Not implemented |
+| GET | `/agent/config` | agent secret | Not implemented |
+| POST | `/agent/credential/rotate` | agent secret | Not implemented — Stage 05 |
 
-Agent authentication: `Authorization: Bearer <secret>`; the server resolves the PC from the credential row using a constant-time comparison over the stored hash. The PC identity used for writes is taken from the credential, never from the request body.
+Agent authentication: `Authorization: Bearer <secret>`. The server hashes the presented secret with
+SHA-256 and resolves the PC with a single indexed lookup on `pcs.credential_hash`. A digest comparison
+is constant-time by construction: the lookup is a B-tree probe, so the server cannot leak the secret
+byte-by-byte through response timing. The secret itself is never stored, only its digest — the database
+does not contain anything that can be replayed.
+
+The PC identity used for writes is taken from the credential, never from the request body. A batch
+containing an event for a different `pc_id` is refused with `403` before any row is written.
+
+**Liveness is written by the handler, after validation** (D-015). Extraction authenticates but does
+not mutate: a malformed request must not prove that a machine is running.
 
 ### 7.3 Idempotency and replay
 
 - Event IDs are UUIDv7 generated by the agent and stable across retries.
-- `POST /agent/events` deduplicates on `(pc_id, event_id)` inside the ingestion transaction; a duplicate is acknowledged, not re-applied.
-- Batches are applied atomically — a partially applied batch must never be observable.
+- `POST /agent/events` deduplicates on the event's primary key: the agent mints the UUID and the server inserts it, so a replay hits a uniqueness violation that is counted as a duplicate rather than an error. A duplicate is acknowledged, not re-applied.
+- **Implemented:** the whole batch is validated before the first write. A batch with one invalid event writes nothing, so there is no observable partial state (found by testing; see PROJECT_STATUS §4.4).
+- **Not implemented:** atomicity across the whole batch as a single transaction. Each event is committed in its own statement. A crash mid-batch leaves the events already accepted, which the agent will then retry; the dedupe key makes that safe, but the response never over-claims — `accepted` counts what was stored.
 - A stale `received_at` skew beyond ±10 minutes is recorded as a metric and does not reject the event; events are evidence and rejecting them would silently lose data.
 
 ### 7.4 Dashboard endpoints and live updates
@@ -385,34 +426,32 @@ Server-push message types are versioned and additive: clients must ignore unknow
 **Introduced: Stage 04 (migrations).** PostgreSQL 16, all access through `sqlx`, every table created by a tracked migration.
 
 ```text
-venues ─┬─< users ─< user_sessions
-        ├─< pcs ─┬─< agent_credentials
-        │        ├─< enrollment_tokens
-        │        ├─< pc_devices >── devices
-        │        ├─< device_events
-        │        ├─< alerts
-        │        ├─< gaming_sessions
-        │        └─< heartbeat_samples
-        ├─< settings
-        └─< audit_log
+users ──< sessions
+users ──< enrollment_tokens ──> pcs (used_by_pc)
+pcs ───< devices ─< device_events
+pcs ───< alerts ──> devices (device_id)
+audit_log (no foreign key required; actor_kind says who)
 ```
+
+The target model in earlier drafts of this document had `venues`, `agent_credentials`,
+`pc_devices`, `gaming_sessions` and `heartbeat_samples`. Those tables **do not exist**. The list below
+is the schema as migrated, not the schema as planned — a distinction worth keeping, because several
+design notes elsewhere in this repository still describe the intended shape.
 
 | Table | Purpose | Key columns | Retention |
 | --- | --- | --- | --- |
-| `venues` | Venue identity and defaults | `id`, `name`, `timezone` | Permanent |
-| `users` | Operators | `email` (unique, citext), `password_hash` (Argon2id), `role`, `status` | Permanent |
-| `user_sessions` | Browser sessions | `token_hash`, `expires_at`, `revoked_at` | 30 days after expiry |
-| `pcs` | Registered gaming PCs | `pc_number` (unique per venue), `hostname`, `pc_uuid` (unique) | Permanent |
-| `agent_credentials` | Per-agent secrets | `pc_id`, `secret_hash`, `created_at`, `revoked_at` | Permanent (revocation is soft) |
-| `enrollment_tokens` | One-time provisioning | `token_hash`, `pc_id`, `expires_at`, `used_at` | 30 days |
-| `devices` | Physical peripherals | `identity_key` (unique per venue), `category`, `vendor_id`, `product_id`, `serial` | Permanent |
-| `pc_devices` | Device attachment to a PC | `pc_id`, `device_id`, `instance_id`, `connection_state` | Permanent |
-| `device_events` | Immutable event log | `event_id`, `pc_id`, `kind`, `occurred_at`, `received_at`, `evidence` (jsonb) | Configurable, default 365 d |
-| `alerts` | Actionable findings | `kind`, `severity`, `state`, `opened_at`, `acknowledged_by`, `resolved_by` | Permanent |
-| `gaming_sessions` | Customer rentals | `pc_id`, `started_at`, `ended_at`, `end_reason` | Permanent |
-| `heartbeat_samples` | Telemetry time series | `pc_id`, `sampled_at`, `cpu_pct`, `mem_used`, `disk_used` | Default 30 d |
-| `settings` | Policy and configuration | `key`, `value` (jsonb), `updated_by` | Permanent |
-| `audit_log` | Append-only admin trail | `actor`, `action`, `target`, `metadata`, `created_at` | Permanent |
+| `users` | Operators | `email` (unique on `lower(email)`), `password_hash` (Argon2id), `role`, `is_active` | Permanent; deactivated, never deleted |
+| `sessions` | Dashboard sessions | `token_hash` (SHA-256, unique), `expires_at`, `last_seen_at` | Rows follow the user (`ON DELETE CASCADE`); expiry sweep is Stage 11 |
+| `pcs` | Registered gaming PCs | `name`, `os_version`, `status`, `credential_hash` (unique), `last_seen_at` | Permanent |
+| `enrollment_tokens` | One-time provisioning | `token_hash` (unique), `expires_at`, `used_at`, `used_by_pc` | 30 days |
+| `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present` | Permanent |
+| `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d; no purge job yet |
+| `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `acknowledged_by`, `resolved_by` | Permanent |
+| `audit_log` | Append-only admin trail | `actor_user_id`, `actor_kind`, `action`, `target_type`, `target_id`, `metadata` (jsonb), `ip` | Permanent |
+
+The agent credential lives on `pcs.credential_hash` rather than in its own table. One credential per
+PC is the only supported shape today; rotation (Stage 05) will need a second column or a table, and
+that is a migration, not a redesign of the identity model.
 
 ### 8.1 Integrity rules
 
@@ -423,7 +462,25 @@ venues ─┬─< users ─< user_sessions
 
 ### 8.2 Indexing plan
 
-`device_events (pc_id, occurred_at DESC)`, `device_events (kind, occurred_at DESC)`, `alerts (state, severity, opened_at DESC)`, `heartbeat_samples (pc_id, sampled_at DESC)`, `audit_log (created_at DESC)`, `pc_devices (pc_id)`, `pc_devices (device_id)`. Every index is justified by a query the application actually issues; unreferenced indexes are removed during Stage 13 review.
+As migrated, each with the query that justifies it:
+
+| Index | Query |
+| --- | --- |
+| `pcs_credential_hash_key` (unique) | Resolve a bearer credential on **every** agent request — the hottest path in the system (D-015) |
+| `pcs_online_last_seen_idx` (partial, `status = 'online'`) | The offline sweep only ever looks at online rows |
+| `pcs_status_idx` | Fleet summary grouped by status |
+| `pcs_last_seen_idx` | "Recently seen" ordering on the dashboard |
+| `sessions_token_hash_key` (unique) | Resolve a session cookie on every dashboard request |
+| `sessions_expiry_idx` | Expiry sweep |
+| `devices_pc_id_stable_key_key` (unique) | Upsert a device by identity key |
+| `devices_pc_idx (pc_id, category)` | List a PC's peripherals by category |
+| `device_events_pc_time_idx`, `device_events_time_idx` | Per-PC history and global recent-events feed |
+| `alerts_state_idx (state, created_at DESC)` | Open alert list |
+| `alerts_live_dedupe_idx` (partial unique) | Makes a duplicate live alert *impossible* rather than merely unlikely |
+| `audit_created_idx`, `audit_actor_idx` | Audit feed and per-operator history |
+
+Every index above exists because the application issues that query. Unreferenced indexes are removed
+during the Stage 13 review.
 
 ---
 
@@ -446,21 +503,23 @@ KRIDA is installed in a venue that is running a business. Downtime has a cost an
 
 ## 10. Capacity and performance targets
 
-Targets are **design budgets**. They become reported figures only after measurement in Stage 12; until then no number in this section is presented as measured.
+Targets are **design budgets**. Rows marked *measured* have been verified; the rest remain targets.
 
-| Dimension | Target |
-| --- | --- |
-| Fleet size | 100 PCs per server without configuration changes |
-| Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained |
-| Event ingestion | 100 bursts/S peak (hub disconnection across the venue) |
-| Alert latency | p95 < 2 s from agent observation to dashboard |
-| Agent idle CPU | < 0.5 % of one core, averaged over 1 h |
-| Agent RAM | < 40 MiB working set |
-| Server RAM | < 300 MiB steady state at 100 agents |
-| Server CPU | < 10 % of one core at 100 agents idle |
-| Cold service start | < 2 s to first heartbeat attempt |
+| Dimension | Target | Stage 04 measurement |
+| --- | --- | --- |
+| Fleet size | 100 PCs per server without configuration changes | not yet measured end to end |
+| Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured:** 388 req/s, 55× headroom |
+| Event ingestion | 100 bursts/s peak | **measured:** 2 347 events/s of 50-event batches |
+| Alert latency | p95 < 2 s observation → dashboard | not measurable until the dashboard exists |
+| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | no agent |
+| Agent RAM | < 40 MiB working set | no agent |
+| Server RAM | < 300 MiB steady state at 100 agents | not yet measured |
+| Server CPU | < 10 % of one core at 100 agents idle | not yet measured |
+| Cold service start | < 2 s to first heartbeat attempt | no service |
 
-A benchmark methodology, hardware description and measured results will be published in [TESTING_STRATEGY.md](TESTING_STRATEGY.md) at Stage 12.
+Method, hardware and caveats: [TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). The measurements are
+single-machine loopback runs without TLS; they establish a floor for the server's own throughput, not
+a capacity claim for a deployed venue.
 
 ---
 

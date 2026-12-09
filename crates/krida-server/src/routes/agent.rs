@@ -1,0 +1,176 @@
+//! Agent-facing endpoints.
+//!
+//! These are the only routes reachable without an operator session, so they are
+//! written defensively: every field is validated, the credential is never echoed
+//! back, and an event claiming to belong to another PC is refused.
+
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use chrono::Utc;
+use krida_core::event::validate_batch;
+use krida_core::protocol::{
+    EventBatchRequest, EventBatchResponse, HeartbeatRequest, HeartbeatResponse, RegisterRequest,
+    RegisterResponse,
+};
+use tracing::{info, warn};
+
+use crate::auth::{AgentAuth, digest_of, generate_secret};
+use crate::error::{ApiError, ApiResult};
+use crate::extract::JsonBody;
+use crate::state::AppState;
+use crate::store::{self, Actor, AuditTarget};
+
+/// Routes for this module.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/agent/register", post(register))
+        .route("/agent/heartbeat", post(heartbeat))
+        .route("/agent/events", post(ingest))
+}
+
+async fn register(
+    State(state): State<AppState>,
+    JsonBody(body): JsonBody<RegisterRequest>,
+) -> ApiResult<Json<RegisterResponse>> {
+    body.validate()
+        .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
+
+    let (credential, credential_digest) = generate_secret().map_err(ApiError::Internal)?;
+    let token_digest = digest_of(body.enrollment_token.trim());
+
+    let pc_id = store::enroll_pc(
+        &state.db,
+        &token_digest,
+        body.machine_name.trim(),
+        body.os_version.trim(),
+        body.agent_version.trim(),
+        &credential_digest,
+    )
+    .await
+    .map_err(ApiError::Internal)?
+    .ok_or_else(|| ApiError::Denied {
+        code: "invalid_enrollment_token",
+        message: "The enrolment token is unknown, expired or already used.".to_owned(),
+    })?;
+
+    info!(%pc_id, machine = %body.machine_name, "agent enrolled");
+
+    store::record_audit(
+        &state.db,
+        Actor::Anonymous,
+        "agent.enroll",
+        Some(AuditTarget {
+            kind: "pc",
+            id: &pc_id.to_string(),
+        }),
+        &serde_json::json!({ "machine_name": body.machine_name }),
+        None,
+    )
+    .await
+    .map_err(ApiError::Internal)?;
+
+    Ok(Json(RegisterResponse {
+        pc_id,
+        credential,
+        protocol_version: krida_core::meta::PROTOCOL_VERSION,
+        heartbeat_interval_secs: state.config.heartbeat_interval_secs,
+    }))
+}
+
+async fn heartbeat(
+    State(state): State<AppState>,
+    agent: AgentAuth,
+    JsonBody(body): JsonBody<HeartbeatRequest>,
+) -> ApiResult<Json<HeartbeatResponse>> {
+    body.validate()
+        .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
+
+    store::touch_pc(&state.db, agent.pc_id, body.agent_version.trim())
+        .await
+        .map_err(ApiError::Internal)?;
+
+    Ok(Json(HeartbeatResponse {
+        server_time: Utc::now(),
+        next_heartbeat_secs: state.config.heartbeat_interval_secs,
+    }))
+}
+
+async fn ingest(
+    State(state): State<AppState>,
+    agent: AgentAuth,
+    JsonBody(body): JsonBody<EventBatchRequest>,
+) -> ApiResult<Json<EventBatchResponse>> {
+    if body.protocol_version != krida_core::meta::PROTOCOL_VERSION {
+        return Err(ApiError::invalid(
+            "unsupported_protocol",
+            "The server does not accept this protocol version.",
+        ));
+    }
+
+    validate_batch(&body.events)
+        .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
+
+    // Every event is checked before anything is written, so a batch that fails
+    // part-way leaves no partial history behind.
+    for event in &body.events {
+        event
+            .validate()
+            .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
+    }
+
+    // An agent may only write about itself. Without this check, a compromised
+    // PC could inject events into another machine's history.
+    if body.events.iter().any(|event| event.pc_id != agent.pc_id) {
+        warn!(%agent.pc_id, "event batch contained a foreign pc_id");
+        return Err(ApiError::Forbidden {
+            permission: "agent:pc_scope",
+        });
+    }
+
+    // A validated batch proves the agent is alive; liveness is written once per
+    // batch rather than once per request.
+    store::mark_seen(&state.db, agent.pc_id)
+        .await
+        .map_err(ApiError::Internal)?;
+
+    let mut accepted = 0usize;
+    let mut duplicates = 0usize;
+
+    for event in &body.events {
+        let device_id = match &event.device {
+            Some(snapshot) => {
+                let id = store::upsert_device(&state.db, agent.pc_id, snapshot)
+                    .await
+                    .map_err(ApiError::Internal)?;
+                let present = event.kind != krida_core::event::EventKind::DeviceDisconnected;
+                store::set_device_presence(&state.db, id, present)
+                    .await
+                    .map_err(ApiError::Internal)?;
+                Some(id)
+            }
+            None => None,
+        };
+
+        let payload =
+            serde_json::to_value(event).map_err(|error| ApiError::Internal(error.into()))?;
+        let inserted = store::insert_event(&state.db, event, device_id, &payload)
+            .await
+            .map_err(ApiError::Internal)?;
+
+        if inserted {
+            accepted += 1;
+            if let Err(error) = crate::engine::on_event(&state, event, device_id).await {
+                warn!(error = %error, "alert rule failed");
+            }
+        } else {
+            duplicates += 1;
+        }
+    }
+
+    Ok(Json(EventBatchResponse {
+        accepted,
+        duplicates,
+        rejected: 0,
+    }))
+}

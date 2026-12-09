@@ -1,0 +1,569 @@
+//! End-to-end tests against a real PostgreSQL database.
+//!
+//! These are gated behind the `integration` feature because they need a live
+//! server database. They exercise the HTTP surface exactly as a client would,
+//! which is the only way to catch wiring mistakes such as a route that exists
+//! but is missing from the permission table.
+#![cfg(feature = "integration")]
+// A skipped test must say so; suppressing output is what makes a silent skip
+// possible in the first place.
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use krida_core::rbac::Role;
+use krida_server::auth::hash_password;
+use krida_server::{AppState, Config, build_router, db, store};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+/// Owner password used by the tests. Never a real credential.
+const PASSWORD: &str = "integration-test-password";
+
+struct Harness {
+    state: AppState,
+    pool: PgPool,
+    schema: String,
+}
+
+impl Harness {
+    async fn new(base_url: &str) -> Self {
+        let schema = format!("it_{}", uuid::Uuid::now_v7().simple());
+        let admin = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect(base_url)
+            .await
+            .unwrap_or_else(|error| {
+                panic!("cannot reach KRIDA_TEST_DATABASE_URL ({error}); is PostgreSQL running?")
+            });
+        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+            .execute(&admin)
+            .await
+            .expect("create schema");
+
+        // The pool must see only its own schema, so search_path is set on every
+        // connection at open time rather than once per session.
+        let url = format!("{base_url}?options=-c%20search_path%3D{schema}");
+        let pool = db::connect(&url).await.expect("connect with migrations");
+
+        let config = Config {
+            database_url: url,
+            bind_addr: "127.0.0.1:0".parse().expect("addr"),
+            session_ttl: std::time::Duration::from_secs(3600),
+            heartbeat_interval_secs: 15,
+            offline_after: std::time::Duration::from_secs(45),
+            cookie_secure: false,
+        };
+
+        let state = AppState::new(pool.clone(), config);
+        admin.close().await;
+
+        let hash = hash_password(PASSWORD).expect("hash");
+        store::create_user(&pool, "owner@test.local", "Owner", &hash, Role::Owner)
+            .await
+            .expect("owner");
+
+        Self {
+            state,
+            pool,
+            schema,
+        }
+    }
+
+    fn router(&self) -> axum::Router {
+        build_router(self.state.clone())
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        let schema = self.schema.clone();
+        let url = self.state.config.database_url.clone();
+        // Dropping the schema keeps repeated runs from accumulating state. The
+        // runtime is created here because Drop cannot await.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Ok(pool) = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(1)
+                    .connect(&url)
+                    .await
+                {
+                    let _ = sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+                        .execute(&pool)
+                        .await;
+                    pool.close().await;
+                }
+            });
+        }
+    }
+}
+
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value, Option<String>) {
+    send_with(
+        app,
+        method,
+        uri,
+        cookie.map(|c| (header::COOKIE.as_str(), c)),
+        body,
+    )
+    .await
+}
+
+/// Sends a request carrying an agent bearer credential.
+async fn send_agent(
+    app: &axum::Router,
+    credential: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value, Option<String>) {
+    let value = format!("Bearer {credential}");
+    send_with(
+        app,
+        "POST",
+        "/api/v1/agent/events",
+        Some((header::AUTHORIZATION.as_str(), value.as_str())),
+        body,
+    )
+    .await
+}
+
+async fn send_with(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    extra: Option<(&str, &str)>,
+    body: Option<Value>,
+) -> (StatusCode, Value, Option<String>) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some((name, value)) = extra {
+        builder = builder.header(name, value);
+    }
+
+    let request = if let Some(body) = body {
+        builder.body(Body::from(body.to_string())).expect("request")
+    } else {
+        builder.body(Body::empty()).expect("request")
+    };
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let set_cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().to_owned());
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value, set_cookie)
+}
+
+async fn owner_cookie(app: &axum::Router) -> String {
+    let (status, _, cookie) = send(
+        app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "owner@test.local", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner login must succeed");
+    cookie.expect("session cookie")
+}
+
+async fn enrol(app: &axum::Router, cookie: &str, name: &str) -> (String, String, String) {
+    let (status, body, _) = send(
+        app,
+        "POST",
+        "/api/v1/enrollment-tokens",
+        Some(cookie),
+        Some(json!({ "label": name, "hours": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "token creation failed: {body}");
+    let token = body["token"].as_str().expect("token").to_owned();
+
+    let (status, body, _) = send(
+        app,
+        "POST",
+        "/api/v1/agent/register",
+        None,
+        Some(json!({
+            "enrollment_token": token,
+            "machine_name": name,
+            "os_version": "Windows 11 Pro",
+            "agent_version": "0.1.0",
+            "protocol_version": 1
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "enrolment failed: {body}");
+    (
+        body["pc_id"].as_str().expect("pc id").to_owned(),
+        body["credential"].as_str().expect("credential").to_owned(),
+        token,
+    )
+}
+
+fn device_event(event_id: &str, pc_id: &str, kind: &str) -> Value {
+    json!({
+        "event_id": event_id,
+        "pc_id": pc_id,
+        "occurred_at": "2026-01-01T00:00:00Z",
+        "kind": kind,
+        "device": {
+            "key": "serial:KB-001",
+            "tier": "serial",
+            "category": "keyboard",
+            "name": "Test Keyboard",
+            "vendor_id": 1133,
+            "product_id": 50076,
+            "port": "USB 1"
+        }
+    })
+}
+
+fn event_id(n: u128) -> String {
+    format!("01920000-0000-7000-8000-{n:012}")
+}
+
+/// Reads the test database URL, or skips the test while saying so.
+///
+/// A test that returns early without a word is indistinguishable from a test
+/// that passed. The message costs one line of output and prevents a green run
+/// that proved nothing.
+fn require_database() -> Option<String> {
+    match std::env::var("KRIDA_TEST_DATABASE_URL") {
+        Ok(url) => Some(url),
+        Err(_) => {
+            println!("skipped: KRIDA_TEST_DATABASE_URL is not set, nothing was verified");
+            None
+        }
+    }
+}
+
+#[tokio::test]
+async fn unauthenticated_requests_are_refused() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    for path in [
+        "/api/v1/pcs",
+        "/api/v1/alerts",
+        "/api/v1/overview",
+        "/api/v1/audit",
+        "/api/v1/users",
+        "/api/v1/auth/me",
+    ] {
+        let (status, _, _) = send(&app, "GET", path, None, None).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{path} must require a session"
+        );
+    }
+}
+
+#[tokio::test]
+async fn forged_session_cookie_is_rejected() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    let forged = format!("krida_session={}", "0".repeat(64));
+    let (status, _, _) = send(&app, "GET", "/api/v1/pcs", Some(&forged), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn enrolment_tokens_are_single_use() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (_, _, token) = enrol(&app, &cookie, "PC-1").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/agent/register",
+        None,
+        Some(json!({
+            "enrollment_token": token,
+            "machine_name": "PC-2",
+            "os_version": "Windows 11 Pro",
+            "agent_version": "0.1.0",
+            "protocol_version": 1
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "invalid_enrollment_token");
+}
+
+#[tokio::test]
+async fn an_agent_cannot_post_events_for_another_pc() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (_, credential, _) = enrol(&app, &cookie, "PC-1").await;
+    let (other, _, _) = enrol(&app, &cookie, "PC-2").await;
+
+    let (status, _, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({
+            "protocol_version": 1,
+            "events": [device_event(&event_id(1), &other, "device_connected")]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ingestion_is_idempotent() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-1").await;
+
+    let batch = json!({
+        "protocol_version": 1,
+        "events": [device_event(&event_id(2), &pc_id, "device_connected")]
+    });
+
+    let (status, body, _) = send_agent(&app, &credential, Some(batch.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accepted"], 1);
+
+    let (status, body, _) = send_agent(&app, &credential, Some(batch)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accepted"], 0);
+    assert_eq!(body["duplicates"], 1);
+
+    let events = store::recent_events(&harness.pool, pc_id.parse().expect("pc id"), 50)
+        .await
+        .expect("events");
+    assert_eq!(
+        events.len(),
+        1,
+        "the replay must not have stored a second row"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_protected_peripheral_raises_an_alert() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-1").await;
+
+    let connected = json!({
+        "protocol_version": 1,
+        "events": [device_event(&event_id(3), &pc_id, "device_connected")]
+    });
+    send_agent(&app, &credential, Some(connected)).await;
+
+    let removed = json!({
+        "protocol_version": 1,
+        "events": [device_event(&event_id(4), &pc_id, "device_disconnected")]
+    });
+    send_agent(&app, &credential, Some(removed)).await;
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/alerts", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let alerts = body["alerts"].as_array().expect("alerts");
+    assert!(
+        alerts
+            .iter()
+            .any(|alert| alert["kind"] == "peripheral_removed"),
+        "expected a peripheral_removed alert, got {body}"
+    );
+}
+
+#[tokio::test]
+async fn the_audit_log_cannot_be_edited() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let _cookie = owner_cookie(&app).await;
+
+    let update = sqlx::query("UPDATE audit_log SET action = 'tampered'")
+        .execute(&harness.pool)
+        .await;
+    assert!(update.is_err(), "audit_log must reject updates");
+
+    let delete = sqlx::query("DELETE FROM audit_log")
+        .execute(&harness.pool)
+        .await;
+    assert!(delete.is_err(), "audit_log must reject deletes");
+}
+
+#[tokio::test]
+async fn roles_cannot_reach_beyond_their_permissions() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    let hash = hash_password(PASSWORD).expect("hash");
+    for (email, role) in [
+        ("viewer@test.local", Role::Viewer),
+        ("technician@test.local", Role::Technician),
+        ("manager@test.local", Role::Manager),
+    ] {
+        store::create_user(&harness.pool, email, "Person", &hash, role)
+            .await
+            .expect("user");
+    }
+
+    for email in [
+        "viewer@test.local",
+        "technician@test.local",
+        "manager@test.local",
+    ] {
+        let (status, _, cookie) = send(
+            &app,
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({ "email": email, "password": PASSWORD })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let cookie = cookie.expect("cookie");
+
+        let (status, _, _) = send(
+            &app,
+            "POST",
+            "/api/v1/users",
+            Some(&cookie),
+            Some(json!({
+                "email": "x@test.local",
+                "display_name": "X",
+                "password": "another-test-password",
+                "role": "owner"
+            })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{email} must not create users"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_deactivated_operator_loses_access_immediately() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+
+    let hash = hash_password(PASSWORD).expect("hash");
+    let manager = store::create_user(
+        &harness.pool,
+        "manager@test.local",
+        "Manager",
+        &hash,
+        Role::Manager,
+    )
+    .await
+    .expect("manager");
+    let (_, _, manager_cookie) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "manager@test.local", "password": PASSWORD })),
+    )
+    .await;
+    let manager_cookie = manager_cookie.expect("cookie");
+
+    let (status, _, _) = send(&app, "GET", "/api/v1/overview", Some(&manager_cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{}/deactivate", manager.as_uuid()),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, _) = send(&app, "GET", "/api/v1/overview", Some(&manager_cookie), None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "revoked sessions must stop working"
+    );
+}
+
+#[tokio::test]
+async fn unknown_users_and_wrong_passwords_are_indistinguishable() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    let (known, body_known, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "owner@test.local", "password": "definitely-wrong" })),
+    )
+    .await;
+    let (unknown, body_unknown, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "nobody@test.local", "password": "definitely-wrong" })),
+    )
+    .await;
+
+    assert_eq!(known, StatusCode::UNAUTHORIZED);
+    assert_eq!(known, unknown);
+    assert_eq!(body_known, body_unknown);
+}

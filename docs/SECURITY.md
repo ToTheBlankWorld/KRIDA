@@ -129,7 +129,7 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | T-16 | Privilege escalation through mass assignment | Explicit DTOs with allow-listed fields; no generic model binding into domain entities | S04 |
 | T-17 | Audit trail tampering | Append-only grant model; application role has no UPDATE/DELETE on `audit_log` | S04 |
 | T-18 | Sensitive data in logs | Structured fields with redaction allow-list; secrets never logged; verified by test | S03, S11 |
-| T-19 | Error responses leaking internals | RFC 9457 problem responses with stable codes; internal detail logged server-side only | S01, S04 |
+| T-19 | Error responses leaking internals | One JSON envelope with stable codes; internal detail logged server-side only, never returned. Body-decode failures use a custom extractor so the framework cannot name internal types (D-014) | S01, S04 — **implemented** |
 | T-20 | XSS through device names, hostnames or notes | React escaping by default; `dangerouslySetInnerHTML` prohibited by lint; CSP with no `unsafe-inline` for scripts | S07, S11 |
 
 ### 5.4 Supply chain and operations
@@ -157,8 +157,8 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | 5 | Role-based access control | Four roles, permission matrix enforced by extractors | S04 |
 | 6 | Secure password storage | Argon2id, per-user salt, tuned parameters recorded | S04 |
 | 7 | Input validation | Typed extractors, bounded lengths, explicit validation at the boundary | S01, S04 |
-| 8 | Request size limits | 1 MiB agent, 64 KiB dashboard mutations, enforced in middleware | S04 |
-| 9 | Rate limiting | Per-IP and per-credential token buckets with documented limits | S04, S05 |
+| 8 | Request size limits | 1 MiB agent, 64 KiB dashboard mutations, enforced in middleware | S11 — **not implemented**; framework defaults apply |
+| 9 | Rate limiting | Per-IP and per-credential token buckets with documented limits | S11 — **partially implemented**: per-account login throttle only |
 | 10 | Secure session management | Server-side session records, rotation, idle and absolute expiry, revocation | S04 |
 | 11 | Audit logging | Append-only administrative trail with actor, action, target, metadata | S04 |
 | 12 | Replay protection | TLS plus application-level idempotency keys on ingestion | S05 |
@@ -173,17 +173,44 @@ Each row states the threat, the control that mitigates it and the stage that mak
 
 ### 6.2 Cryptographic specification
 
-| Purpose | Primitive | Parameters / notes |
-| --- | --- | --- |
-| Transport | TLS 1.3 (rustls) | Server certificate issued by the venue CA; AEAD suites only; no TLS 1.0/1.1 |
-| Password hashing | Argon2id | Per-user random salt, ≥ 19 MiB memory, 2 iterations, parallelism 1 — revalidated in S11 |
-| Agent credential | 256-bit CSPRNG | Stored as SHA-256 of the secret; lookup by agent ID, verified with a constant-time comparison |
-| Enrollment token | 256-bit CSPRNG | Stored hashed, single-use, 15-minute default TTL, bound to one PC |
-| Session token | 256-bit CSPRNG | Stored hashed; never in logs; rotated at login |
-| WebSocket ticket | 128-bit CSPRNG | Single-use, 30-second TTL |
-| Randomness | OS CSPRNG | `getrandom` / `rand::rngs::OsRng`; no user-space seedable PRNG for security values |
+| Purpose | Primitive | Implemented parameters | Status |
+| --- | --- | --- | --- |
+| Transport | TLS 1.3 (rustls) | — | **Not implemented** (S05) |
+| Password hashing | Argon2id | `argon2` crate defaults: version 0x13, `m = 19 456 KiB`, `t = 2`, `p = 1`, per-user random salt, PHC string encoding. OWASP's current floor; revalidated in S11 | **Implemented** |
+| Agent credential | 256-bit CSPRNG | Stored as raw SHA-256 digest, unique-indexed; resolved by a single indexed lookup rather than a comparison loop, so no timing signal exists to compare against | **Implemented** |
+| Enrolment token | 256-bit CSPRNG | Stored as SHA-256 digest, single-use, 24 h default TTL (1 h – 30 d) | **Implemented** |
+| Session token | 256-bit CSPRNG | SHA-256 digest, `HttpOnly`, `SameSite=Strict`, 12 h default TTL | **Implemented** |
+| WebSocket ticket | 128-bit CSPRNG | Single-use, 30-second TTL | Not implemented (S07) |
+| Randomness | OS CSPRNG | `getrandom`; no user-space seedable PRNG for security values | **Implemented** |
+
+**An earlier draft of this table described the agent credential lookup as a "constant-time
+comparison". There is no comparison to time**: the digest is the index key, so the server performs
+one B-tree probe and the response time does not depend on how much of the secret an attacker guessed.
 
 **Rationale — why hash rather than Argon2 for high-entropy tokens.** A 256-bit random token has no guessable distribution; the slow hashing that protects low-entropy passwords adds nothing but latency for a token that cannot be brute-forced, and it would prevent indexed lookup. Where secrets are human-chosen (passwords), Argon2id is mandatory.
+
+### 6.2.1 Implementation status
+
+A catalogue of intended controls is not evidence that any of them exist. This table states where each
+one actually stands, so that a reader does not have to infer it.
+
+| Control | Status | Evidence |
+| --- | --- | --- |
+| Argon2id password hashing | **Implemented** | `auth::hash_password`; unit test that identical passwords hash differently |
+| Per-agent 256-bit credentials, digest-only storage | **Implemented** | `generate_secret`; `pcs.credential_hash` unique index |
+| Single-use enrolment tokens | **Implemented** | Integration test `enrolment_tokens_are_single_use` |
+| RBAC by extractor, four roles | **Implemented** | `AuthUser::require`; test `roles_cannot_reach_beyond_their_permissions` |
+| Immediate effect of deactivation | **Implemented** | Test `a_deactivated_operator_loses_access_immediately` |
+| Append-only audit log | **Implemented** | Database trigger; test `the_audit_log_cannot_be_edited` |
+| Cross-PC write prevention | **Implemented** | Test `an_agent_cannot_post_events_for_another_pc` |
+| Uniform login errors | **Implemented** | Test `unknown_users_and_wrong_passwords_are_indistinguishable` plus a timing equaliser |
+| Login throttling | **Implemented** | Per-email in-memory bucket, 5 failures per 15 minutes, then 429 + `Retry-After`; each further refused attempt doubles the wait up to 1 hour; verified by probe and unit tests |
+| Session cookies `HttpOnly` + `SameSite` | **Implemented** | `Secure` defaults true and must be explicitly disabled for loopback HTTP |
+| Security headers | **Partially implemented** | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. No CSP yet — there is no frontend to protect |
+| TLS | **Not implemented** | Stage 05. The listener binds loopback for this reason |
+| Rate limiting (network-wide) | **Not implemented** | Stage 11 |
+| Request size caps | **Not implemented** | Stage 11 |
+| Signed updates | **Not implemented** | Stage 13 |
 
 ### 6.3 Explicitly rejected shortcuts
 
@@ -212,12 +239,20 @@ User credentials follow the same discipline: password change invalidates all oth
 
 ## 8. Network policy
 
+Target state:
+
 | Port | Bind | Protocol | Purpose | Exposure |
 | --- | --- | --- | --- | --- |
 | 8443 | LAN interface | HTTPS + WSS | Dashboard and agent API | Required |
 | 8081 | `127.0.0.1` | HTTP | Health/readiness probe | Loopback only |
 | 5432 | `127.0.0.1` | PostgreSQL | Database | Loopback only |
 | — | none | — | Agent listeners | None — outbound only |
+
+**Current state (Stage 04).** The server listens on **plain HTTP**, `KRIDA_BIND` default
+`127.0.0.1:8080`, serving both `/healthz` and the API on that one socket. Binding loopback by default is
+the control: a fresh installation is not reachable from the LAN until an operator changes it, and
+changing it before Stage 05 would expose credentials and session cookies in clear text. The default
+must move to `0.0.0.0:8443` **only together with** TLS.
 
 No inbound port is opened by the agent. The server never binds `0.0.0.0` for the database. A firewall guidance document ships with the deployment guide (S13) and the port set is verified by enumeration during that stage.
 
@@ -247,6 +282,7 @@ Owner is unique-role-protected: the last owner account cannot be deleted or demo
 - Logs are structured (JSON) and carry a request ID that links the HTTP response to the server log entry.
 - **Never logged**: passwords, agent secrets, session tokens, enrollment tokens, full request bodies containing credentials, database connection strings.
 - **Logged**: actor ID, action, target ID, outcome, source IP, user agent, duration.
+- **Audit actor kinds are typed**, not free text: `user`, `agent`, `system`, enforced by a `CHECK` constraint. An agent enrolment is recorded as an agent actor because no operator triggered it; attributing it to a human would be a false statement in the forensic record.
 - Event evidence (device instance IDs, hardware IDs) is operational metadata, not customer personal data.
 - Retention: heartbeat samples default 30 days, device events default 365 days, alerts and audit permanent. The retention worker enforces this; the UI states what is retained.
 - The agent's local outbox is capped and purged on a documented schedule so a gaming PC does not accumulate years of stale data.
@@ -267,9 +303,38 @@ Owner is unique-role-protected: the last owner account cannot be deleted or demo
 
 Security testing is part of every stage (see the stage sections of the roadmap) and is consolidated into an explicit attack pass in Stage 11:
 
-- Authorisation matrix across all routes and all roles.
+### 12.1 What has actually been run
+
+Stage 04 executed the following against a live server plus the automated suite. Full results are in
+[PROJECT_STATUS.md §4.2](PROJECT_STATUS.md).
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Every route refuses an unauthenticated request | Automated, all routes | **Passed** |
+| A forged session cookie is rejected | Automated | **Passed** |
+| Viewer/technician/manager cannot exceed their role | Automated matrix | **Passed** |
+| Deactivated operator loses access immediately | Automated | **Passed** |
+| Enrolment token replay | Automated + live probe | **Passed** |
+| Agent cannot write for another PC | Automated + live probe | **Passed** |
+| Event replay creates no duplicate rows | Automated + live probe | **Passed** |
+| `audit_log` rejects `UPDATE` and `DELETE` | Automated, real database | **Passed** |
+| Unknown user and wrong password are indistinguishable | Automated, including timing | **Passed** |
+| Login throttle engages | Live probe, 6th attempt → 429 with `Retry-After: 899` | **Passed** |
+| Lockout grows and is capped | Unit tests on `LoginThrottle` (doubling, cap, prune keeps a live lock) | **Passed** |
+| A login body never renders its password | Unit test `a_login_body_never_debugs_its_password` | **Passed** |
+| Cross-site POST is refused | Live probe → 401 | **Passed** |
+| Security headers present | Live probe on `/healthz` | **Passed** |
+| Error bodies leak no internals | Automated | **Passed** |
+| SQL injection | Parameterised statements throughout; no string-built SQL exists to inject into. No automated injection sweep yet | **Not tested** |
+| TLS verification (wrong CA, expiry, hostname) | Nothing to test | **Not implemented** |
+| Rate-limit and size-limit enforcement beyond login | Not implemented | **Not implemented** |
+| Log review for leaked secrets | Not yet performed | **Not tested** |
+
+### 12.2 Planned for Stage 11
+
+- Complete authorisation matrix across all routes and all roles, including future ones.
 - Agent impersonation: missing, malformed, revoked and cross-PC credentials.
-- Replay of enrollment tokens, event batches and WebSocket tickets.
+- Replay of enrolment tokens, event batches and WebSocket tickets.
 - Input fuzzing of device identity parsing and all filter parameters.
 - Rate-limit and size-limit enforcement.
 - TLS verification: wrong CA, expired certificate, hostname mismatch.
@@ -313,3 +378,8 @@ These are known and explicitly accepted for the current stage. They are re-exami
 | Single-venue data model | Matches the product; multi-tenant isolation is not assumed | S15 |
 | Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery | S13 |
 | No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S11 |
+| **Plain HTTP on loopback** | No encryption exists until Stage 05. Accepted *only* because the listener defaults to `127.0.0.1`: the traffic never leaves the host. The moment the bind address changes, this becomes an unacceptable risk, not an accepted one | S05 — **blocking for LAN use** |
+| **Login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart. A cross-account limiter needs shared state and is Stage 11 work | S11 |
+| **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S11 |
+| **No global rate limit or body-size cap** | The API is loopback-only, so the exposure is a local process. This is a consequence of the row above, not an independent decision | S11 |
+| **Session rows never expire from the table** | `expires_at` is enforced on every request, so an expired session cannot be used. Nothing deletes the rows yet, so the table grows without bound — a housekeeping gap, not an access-control one | S11 |
