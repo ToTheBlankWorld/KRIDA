@@ -27,8 +27,8 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
-axum = { version = "0.8", features = ["macros"] }
-tokio = { workspace = true }
+axum = { version = "0.8", features = ["macros", "ws"] }
+tokio = { workspace = true, features = ["fs"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "limit", "timeout", "compression-gzip"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "chrono", "uuid", "migrate", "macros", "json"] }
@@ -44,6 +44,8 @@ axum-server = { version = "0.9", features = ["tls-rustls"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+tokio-tungstenite = { version = "0.30.0", features = ["connect"] }
+futures-util = "0.3.34"
 
 [features]
 integration = []

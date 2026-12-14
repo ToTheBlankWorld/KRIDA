@@ -6,6 +6,8 @@ pub mod agent;
 pub mod alerts;
 pub mod events;
 pub mod fleet;
+pub mod live;
+pub mod web;
 
 use std::time::Duration;
 
@@ -41,12 +43,13 @@ pub fn router(state: AppState) -> Router {
         .merge(fleet::router())
         .merge(alerts::router())
         .merge(events::router())
-        .merge(admin::router());
+        .merge(admin::router())
+        .merge(live::router());
 
     Router::new()
         .route("/healthz", get(health))
         .nest("/api/v1", api)
-        .fallback(not_found)
+        .fallback(web::spa)
         .layer(middleware::from_fn(security_headers))
         .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::with_status_code(
@@ -72,7 +75,7 @@ async fn health() -> impl IntoResponse {
     }))
 }
 
-async fn not_found() -> Response {
+pub(crate) async fn not_found() -> Response {
     (
         StatusCode::NOT_FOUND,
         Json(ApiErrorBody {
@@ -83,11 +86,28 @@ async fn not_found() -> Response {
         .into_response()
 }
 
+/// Policy for JSON responses: nothing may be loaded at all.
+const API_CSP: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/// Policy for the dashboard document.
+///
+/// Scripts are same-origin files only: the build emits no inline script, and
+/// neither does the application. `style-src` allows inline styles because Radix
+/// positions popovers with a `style` attribute; a style attribute cannot execute
+/// script, and allowing it is the difference between a working dropdown and a
+/// menu rendered in the top-left corner. `connect-src 'self'` covers the
+/// same-origin WebSocket because `ws:` inherits the page's origin policy.
+const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; \
+     base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
 /// Adds the browser-facing defensive headers to every response.
 ///
-/// The API never renders HTML, so the policy is the most restrictive one that
-/// works: nothing may be loaded at all. That turns a would-be stored-XSS into a
-/// blank page even if a value ever escaped its escape.
+/// API responses carry the most restrictive policy that works. The dashboard
+/// document is the one exception: it has to load its own bundle. The policy is
+/// chosen from the response's content type rather than the request path, so a
+/// file served from the web root cannot accidentally receive the API policy or
+/// the other way round.
 async fn security_headers(request: Request<axum::body::Body>, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -100,11 +120,21 @@ async fn security_headers(request: Request<axum::body::Body>, next: Next) -> Res
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+
+    let is_document = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/html"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
+        HeaderValue::from_static(if is_document { APP_CSP } else { API_CSP }),
     );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+
+    // Static files set their own policy: hashed assets are immutable, the shell
+    // is never cached. Everything else (the API, errors) is not cached at all.
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     response
 }
 

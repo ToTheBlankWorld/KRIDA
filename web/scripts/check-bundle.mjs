@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+/**
+ * Production bundle budget.
+ *
+ * The dashboard is served from a venue server over a LAN, but it is also
+ * reloaded on a five-year-old office laptop. The budget is a ceiling on the
+ * compressed bytes a cold load must download, not a target: a change that makes
+ * the dashboard nicer and the budget smaller needs a decision, and this script
+ * is where that decision is made instead of after a complaint.
+ *
+ * Sizes are gzip, because that is what the server sends.
+ */
+import { gzipSync } from "node:zlib";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { extname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+const KIB = 1024;
+
+// Ceilings in KiB of gzipped bytes. The numbers carry headroom over the
+// measured build (entry ~167, total ~185) rather than sitting on top of it, so a
+// small change does not fail the gate but a new dependency does.
+const BUDGET = {
+  js: 200,
+  css: 20,
+  entry: 180,
+};
+
+if (!existsSync(DIST)) {
+  console.error("dist/ is missing. Run `pnpm build` first.");
+  process.exit(1);
+}
+
+function walk(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    return entry.isDirectory() ? walk(path) : [path];
+  });
+}
+
+const files = walk(DIST)
+  .map((path) => ({
+    path,
+    relative: relative(DIST, path).replaceAll("\\", "/"),
+    extension: extname(path),
+    raw: statSync(path).size,
+    gzip: gzipSync(readFileSync(path)).length,
+  }))
+  .filter((file) => file.extension === ".js" || file.extension === ".css")
+  .sort((a, b) => b.gzip - a.gzip);
+
+const totals = files.reduce(
+  (sum, file) => {
+    const key = file.extension === ".js" ? "js" : "css";
+    sum[key] += file.gzip;
+    return sum;
+  },
+  { js: 0, css: 0 },
+);
+
+const entry = files.find((file) => /\/index-[^/]+\.js$/.test(`/${file.relative}`));
+
+for (const file of files) {
+  console.log(
+    `${(file.gzip / KIB).toFixed(1).padStart(7)} KiB gzip  ${(file.raw / KIB)
+      .toFixed(1)
+      .padStart(8)} KiB raw  ${file.relative}`,
+  );
+}
+
+console.log("");
+console.log(`JavaScript: ${(totals.js / KIB).toFixed(1)} KiB (budget ${BUDGET.js} KiB)`);
+console.log(`CSS:        ${(totals.css / KIB).toFixed(1)} KiB (budget ${BUDGET.css} KiB)`);
+console.log(
+  `Entry:      ${((entry?.gzip ?? 0) / KIB).toFixed(1)} KiB (budget ${BUDGET.entry} KiB)`,
+);
+
+const failures = [];
+if (totals.js > BUDGET.js * KIB) failures.push(`JavaScript ${(totals.js / KIB).toFixed(1)} KiB exceeds ${BUDGET.js} KiB`);
+if (totals.css > BUDGET.css * KIB) failures.push(`CSS ${(totals.css / KIB).toFixed(1)} KiB exceeds ${BUDGET.css} KiB`);
+if (entry === undefined) failures.push("no hashed entry bundle was emitted");
+else if (entry.gzip > BUDGET.entry * KIB)
+  failures.push(`entry ${(entry.gzip / KIB).toFixed(1)} KiB exceeds ${BUDGET.entry} KiB`);
+
+if (failures.length > 0) {
+  console.error("");
+  for (const failure of failures) console.error(`BUDGET FAILED: ${failure}`);
+  process.exit(1);
+}
+
+console.log("");
+console.log("Bundle is within budget.");

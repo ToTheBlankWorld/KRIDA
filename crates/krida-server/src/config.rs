@@ -29,6 +29,13 @@ pub const DEFAULT_HEARTBEAT_SECS: u32 = 15;
 /// raise an alert, short enough that a stolen machine is noticed quickly.
 pub const DEFAULT_OFFLINE_AFTER_SECS: u64 = 45;
 
+/// Default directory containing the built dashboard.
+///
+/// Relative to the process working directory, which is how the Windows service
+/// and the development server are both started. A deployment that puts the build
+/// elsewhere sets `KRIDA_WEB_DIR`.
+pub const DEFAULT_WEB_DIR: &str = "web/dist";
+
 /// Certificate and key the listener should present, from
 /// `KRIDA_TLS_CERT` and `KRIDA_TLS_KEY`.
 #[derive(Debug, Clone)]
@@ -60,6 +67,8 @@ pub struct Config {
     /// KRIDA_COOKIE_SECURE=false, and the server logs that decision loudly at
     /// startup because it means the session cookie can cross the wire in clear.
     pub cookie_secure: bool,
+    /// Directory containing the built dashboard (`index.html` and `assets/`).
+    pub web_dir: PathBuf,
 }
 
 impl Config {
@@ -124,6 +133,10 @@ impl Config {
             Err(_) => true,
         };
 
+        let web_dir = env::var_os("KRIDA_WEB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_WEB_DIR));
+
         Ok(Self {
             database_url,
             bind_addr,
@@ -133,6 +146,7 @@ impl Config {
                 .context("heartbeat interval out of range")?,
             offline_after: Duration::from_secs(offline_after_secs),
             cookie_secure,
+            web_dir,
         })
     }
 }

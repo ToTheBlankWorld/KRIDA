@@ -75,7 +75,10 @@ cargo test --workspace
 | Frontend install (from Stage 07) | `cmd /c "pnpm install"` inside `web/` |
 | Frontend typecheck | `cmd /c "pnpm typecheck"` |
 | Frontend lint | `cmd /c "pnpm lint"` |
-| Frontend build | `cmd /c "pnpm build"` |
+| Frontend unit tests | `cmd /c "pnpm test"` |
+| Frontend production build | `cmd /c "pnpm build"` |
+| Frontend bundle budget | `cmd /c "pnpm bundle:check"` |
+| Frontend dev server (cross-origin) | `cmd /c "pnpm dev"` inside `web/` — see §4.5 |
 
 ### 3.1 The pre-commit gate
 
@@ -96,7 +99,17 @@ cargo clippy --workspace --all-targets --features krida-server/integration -- -D
 cargo test --workspace --features krida-server/integration
 ```
 
-For frontend-affecting changes, additionally run the typecheck, lint and production build.
+For frontend-affecting changes, additionally run the typecheck, lint, unit tests, production build and
+bundle budget:
+
+```powershell
+cd web
+cmd /c "pnpm typecheck"
+cmd /c "pnpm lint"
+cmd /c "pnpm test"
+cmd /c "pnpm build"
+cmd /c "pnpm bundle:check"
+```
 
 ### 3.2 Tools that live outside the workspace
 
@@ -290,6 +303,40 @@ The `[server]` block is what turns the queue into a delivered stream: `url`, `ca
 and only queues. With a `ca_cert` that is not the venue CA, every call fails the handshake — which is the
 intended behaviour, not a configuration bug to work around by trusting the system store.
 
+### 4.5 The dashboard
+
+`pnpm` on Windows goes through `cmd`, because the PowerShell shim is refused by the default execution
+policy:
+
+```powershell
+cd web
+cmd /c "pnpm install"
+cmd /c "pnpm typecheck"
+cmd /c "pnpm lint"
+cmd /c "pnpm test"
+cmd /c "pnpm build"
+cmd /c "pnpm bundle:check"
+```
+
+`pnpm build` writes `web/dist`. The server serves that directory itself when `KRIDA_WEB_DIR` points at it
+(the default is `web/dist`), so a normal run needs no second process and no CORS:
+
+```powershell
+$env:KRIDA_WEB_DIR = "web/dist"
+cargo run -p krida-server
+# then open http://127.0.0.1:8443/ — sign in with the owner created by krida-bootstrap
+```
+
+For UI work where a rebuild per change is too slow, `cmd /c "pnpm dev"` starts Vite on its own port. That
+path talks to the API across origins, which the development profile's allow-list exists for; it is a
+convenience, not the deployment shape, and the same-origin path above is what the stage smoke run
+exercises. An absent build is a `503 dashboard_not_built` rather than a blank page, so a forgotten
+`pnpm build` fails loudly.
+
+The toolchain pins matter (D-041): TypeScript is `~5.9` and ESLint is 9 because `typescript-eslint` 8 does
+not support newer majors. Do not "fix" a peer warning by upgrading one of them alone; the type-aware lint
+rules are part of the gate and stop working.
+
 ---
 
 ## 5. Configuration
@@ -312,6 +359,7 @@ the target.
 | `KRIDA_HEARTBEAT_SECS` | `15` | Interval advertised to agents, 5–3600 |
 | `KRIDA_OFFLINE_AFTER_SECS` | `45` | Silence before a PC is offline; must be ≥ the heartbeat interval |
 | `KRIDA_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie |
+| `KRIDA_WEB_DIR` | `web/dist` | Directory the server serves the built dashboard from; absence is a `503`, not a blank page |
 | `RUST_LOG` | `info` | Tracing filter |
 
 `krida-server init` reads two more, both only for that subcommand:

@@ -11,6 +11,7 @@ pub mod db;
 pub mod engine;
 pub mod error;
 pub mod extract;
+pub mod live;
 pub mod pki;
 pub mod routes;
 pub mod state;

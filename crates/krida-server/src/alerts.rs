@@ -351,6 +351,7 @@ async fn reconcile_repeated_removals(state: &AppState) -> anyhow::Result<()> {
             }
         ) {
             audit_alert_action(state, alert_id, "alert.resolved", &reason).await?;
+            crate::live::announce_updated(state, alert_id).await;
             info!(%alert_id, "repeated removals alert closed: the pattern ended");
         }
     }
@@ -421,6 +422,7 @@ async fn raise(
             None,
         )
         .await?;
+        crate::live::announce_created(state, alert_id).await;
         debug!(
             %alert_id,
             kind = kind.code(),
@@ -460,6 +462,7 @@ async fn audit_resolved(
 ) -> anyhow::Result<()> {
     for alert_id in resolved {
         audit_alert_action(state, *alert_id, "alert.resolved", reason).await?;
+        crate::live::announce_updated(state, *alert_id).await;
         info!(%alert_id, reason, "alert resolved automatically");
     }
     Ok(())

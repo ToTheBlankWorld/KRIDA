@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use sqlx::PgPool;
 
 use crate::config::Config;
+use crate::live::LiveHub;
 
 /// Failed-login budget per email address.
 pub const MAX_FAILED_LOGINS: u32 = 5;
@@ -132,6 +133,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Failed-login throttle.
     pub throttle: Arc<LoginThrottle>,
+    /// Dashboard push channel.
+    pub live: Arc<LiveHub>,
 }
 
 impl AppState {
@@ -142,6 +145,7 @@ impl AppState {
             db,
             config: Arc::new(config),
             throttle: Arc::new(LoginThrottle::default()),
+            live: crate::live::hub(),
         }
     }
 }

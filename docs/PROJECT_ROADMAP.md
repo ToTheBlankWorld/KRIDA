@@ -472,6 +472,10 @@ not clarity.
 
 ## 10. Stage 07 — Owner Dashboard Foundation
 
+**Status: complete** for the foundation and the screens that prove the wiring. Results are in
+[PROJECT_STATUS.md §9](PROJECT_STATUS.md); the decisions are D-039 to D-042. Editing alert rules,
+filtering and sorting the fleet, and device registration are Stage 08 scope and were not built here.
+
 ### Objectives
 Establish the frontend: build system, design system, authentication screens, application shell, API client and live-update plumbing.
 
@@ -481,8 +485,9 @@ Establish the frontend: build system, design system, authentication screens, app
 - Component primitives built on Radix: button, input, dialog, dropdown, table, toast, badge, tabs, tooltip.
 - Login, session bootstrap, logout and unauthorised handling.
 - Application shell: sidebar, top bar, breadcrumb, responsive collapse.
-- Typed API client generated from the shared contract with runtime validation of responses.
-- WebSocket client with reconnection and backoff.
+- Typed API client **validated against the shared contract** with Zod at runtime, not a generator: the
+  wire contract is small and a generated client would still need runtime validation, so both would exist.
+- WebSocket client with reconnection and backoff, authenticated with a single-use ticket.
 - Global loading, error and empty-state patterns.
 
 ### Architecture decisions
@@ -491,7 +496,8 @@ Establish the frontend: build system, design system, authentication screens, app
 - Server state via a query cache; no duplicated client-side business rules.
 
 ### Files and modules
-`web/src/{app,routes,components/ui,lib/api,lib/ws,styles}`.
+`web/src/{app,routes,components/ui,lib/api,lib/ws,styles}`; server side `crates/krida-server/src/live.rs`,
+`routes/live.rs`, `routes/web.rs`.
 
 ### Dependencies
 `react`, `react-dom`, `react-router`, `@tanstack/react-query`, `@radix-ui/*`, `tailwindcss`, `zod`, `sonner`, `lucide-react`.
@@ -511,9 +517,11 @@ Establish the frontend: build system, design system, authentication screens, app
 - Production bundle size budget; first contentful paint on a LAN.
 
 ### Completion criteria
-- [ ] `pnpm typecheck`, `pnpm lint`, `pnpm build` all clean.
-- [ ] Authentication flow verified against the real server.
-- [ ] Both themes pass a contrast check.
+- [x] `pnpm typecheck`, `pnpm lint`, `pnpm build` all clean.
+- [x] Authentication flow verified against the real server.
+- [x] Both themes pass a contrast check.
+- [x] The live channel delivers a new alert without a reload, against a real server.
+- [x] The bundle budget is a gate with measured headroom (D-042).
 
 ### Git commit strategy
 `feat(web): scaffold dashboard with Vite and Tailwind`, `feat(web): add design system primitives`, `feat(web): implement authentication and app shell`, `feat(web): add typed API client and live updates`.
@@ -522,16 +530,22 @@ Establish the frontend: build system, design system, authentication screens, app
 
 ## 11. Stage 08 — Fleet and Peripheral Monitoring UI
 
+**Status: not started.** Stage 07 built first-pass screens for the fleet, a PC detail, the alert queue and
+its detail, so the remaining work is the *operating* layer on top of them: search, filter, sort, saved
+views, inventory management, and the empty/permission states those flows need. "Current session" stays
+unbuilt because the gaming-session domain does not exist (PROJECT_STATUS §8.7).
+
 ### Objectives
 Deliver the screens the venue owner actually operates: fleet overview, PC detail, inventory and alert centre.
 
 ### Features
-- Fleet overview with real aggregates from the API.
+- Fleet overview with real aggregates from the API. *(First pass landed in Stage 07.)*
 - PC list with search, filter, sort and saved views.
-- PC detail: vitals, devices, recent events, current session.
+- PC detail: vitals, devices and recent events. *(First pass landed in Stage 07; current session is blocked.)*
 - Peripheral inventory with registration and assignment flows.
-- Alert centre with severity, filters, acknowledgement and resolution.
-- Live updates without full-page refresh.
+- Alert centre with severity, filters, acknowledgement and resolution. *(Queue, detail, acknowledge and
+  resolve landed in Stage 07; severity and multi-field filters remain.)*
+- Live updates without full-page refresh. *(Landed in Stage 07.)*
 - Proper empty, loading, error and permission-denied states.
 
 ### Architecture decisions

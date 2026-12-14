@@ -235,6 +235,8 @@ async fn transition(
     .await
     .map_err(ApiError::Internal)?;
 
+    crate::live::announce_updated(&state, alert_id).await;
+
     Ok(Json(json!({
         "status": "ok",
         "state": next.code(),

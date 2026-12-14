@@ -82,7 +82,7 @@ KRIDA/
 │   ├── krida-agent/        Device detection engine, service host, authenticated transport
 │   ├── krida-server/       Central server binary
 │   └── krida-cli/          Operator CLI for provisioning            (planned)
-├── web/                    React dashboard                          (planned)
+├── web/                    React dashboard (Vite, React 19, TypeScript, Tailwind)
 ├── docs/                   Architecture, security, roadmap, testing
 ├── deploy/                 Packaging and deployment assets          (planned)
 └── scripts/                Developer and release automation
@@ -96,7 +96,11 @@ Components marked *(planned)* are introduced by their roadmap stage; they are li
 
 KRIDA is under active development and is **not yet production-ready**. The authoritative, always-current record of what is built, tested and outstanding is [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
+Stages 00–07 are complete: agents detect and report peripherals over pinned TLS, the server turns those events into governed alerts, and a venue owner can sign in to a dashboard that lists the fleet, works the alert queue, reads the event log and audit trail, and sees a new alert arrive without reloading. Packaging, session tracking, the remaining fleet-management flows and the hardening pass are still ahead.
+
 The delivery plan is defined in [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md). Work proceeds one verified stage at a time; a stage is only marked complete when its functional, security and regression tests actually pass on real hardware.
+
+To run the dashboard locally: `cd web`, `cmd /c "pnpm install"`, `cmd /c "pnpm build"`, then start the server and open it — the server serves the build from the same origin as the API. [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) §4.5 has the full sequence.
 
 ---
 

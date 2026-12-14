@@ -206,6 +206,30 @@ Rules that keep the tests honest:
 - **A skipped test says so.** Without `KRIDA_TEST_DATABASE_URL` every test prints
   `skipped: KRIDA_TEST_DATABASE_URL is not set, nothing was verified`; it never passes silently.
 
+### 3.9 Dashboard, static serving and the live channel (Stage 07)
+
+Three different things need three different methods, because none of them is provable by the Rust suite
+alone.
+
+- **The wire contract is a test, not a convention.** `web/src/lib/api/contract.test.ts` pins every client
+  method to its real path and verb, and `web/src/lib/api/live.test.ts` parses fixtures captured verbatim
+  from a running server. Both exist because the client and server drifted in exactly the places a
+  type-checker cannot see: an audit endpoint was fetched from `/admin/audit` when the server mounts
+  `/audit`, and a pushed alert notice was validated as a full alert row, which silently discarded every
+  live alert while the socket reported itself healthy.
+- **The server proves its half against a real database.** `crates/krida-server/tests/http.rs` opens a real
+  socket through the real router, ingests a real event with a real agent credential, and asserts the frame
+  that arrives. It also asserts that every key in the pushed notice exists in the REST alert row, so the
+  two shapes cannot drift again without a failure that names the missing field.
+- **The browser proves the other half.** The stage smoke run drives headless Chrome against the debug
+  server on `127.0.0.1:18080`: sign in, seed a PC through the real enrolment-token, register and heartbeat
+  APIs, ingest an unknown-device event, then assert the alert appears in the list after acknowledge and
+  appears in the audit trail. Screenshots are taken in both themes and at 1024 and 1366 px. Console errors
+  are read, not ignored — this is how the hard-coded plural and the table overflow were found.
+- **What the split cannot prove.** A green Rust suite says nothing about whether the React screen renders;
+  a green browser run says nothing about what the server would do under a second tenant. Both are needed,
+  and neither substitutes for the other.
+
 ---
 
 ## 4. Security testing
@@ -341,9 +365,9 @@ the server's database work from the network, which is why the Stage 05 results i
 ### 5.6 Alert engine performance (Stage 06)
 
 The engine's cost is two database round trips per candidate: read the rule, check the cooldown, write the
-alert and its audit row. There is no WebSocket yet (Stage 07), so the roadmap's "ingestion → WebSocket
-delivery" metric cannot be measured; what is measured is **ingestion → alert row**, which is the whole
-server-side path the WebSocket would later carry. The difference is stated rather than papered over.
+alert and its audit row. What is measured here is **ingestion → alert row**, which is the server-side path
+the WebSocket carries; the live hop is measured separately in §5.7. The difference is stated rather than
+papered over.
 
 - **Method.** `Instant::now()` around the real call sequence inside the integration test: store the event,
   upsert the device, apply the rules. Fifty samples for latency; 200 sequential events for the burst. No
@@ -367,6 +391,38 @@ achieves, because the test deliberately runs one event at a time; the Stage 04 f
 through the authenticated ingest endpoint is the throughput measurement, and this one is the latency
 measurement.
 
+### 5.7 Dashboard load and live delivery (Stage 07)
+
+Two metrics, two methods, and neither is a claim about venue Wi-Fi.
+
+**Live delivery: ingestion → `alert.created` frame on a subscribed socket.**
+
+- **Method.** `live_delivery_is_fast_enough_for_the_alert_to_beat_the_customer` opens a real socket through
+  the real router, then times `Instant::now()` from the ingest call to the moment the frame is read from
+  the socket. Twenty samples. The threshold is 2 s, which is generous on purpose: the number that matters
+  is whether the dashboard can beat a customer noticing, not whether the server can win a benchmark.
+- **Context.** 2026-12-14, Windows 11 x64, test profile (**debug**, unoptimised), Intel Xeon E-2146G
+  (6C/12T), 31.8 GiB RAM, PostgreSQL 16-alpine in Docker on loopback, client and server on the same
+  machine.
+- **Result:** median **41 ms**, p95 **56 ms**, max **57 ms**. Passed against the 2 s budget.
+- **What it does not measure:** the React render that follows the frame. The frame triggers cache
+  invalidation and a refetch, so the operator sees the alert after one more HTTP round trip, not at 41 ms.
+
+**First contentful paint of the built dashboard.**
+
+- **Method.** `pnpm build`, served by the debug server from `web/dist`, loaded in headless Chrome over
+  loopback. CDP `Network.clearBrowserCache`, then `performance.getEntriesByType('paint')` and the
+  navigation timing entry after `load`. One cold run; the warm run is reported by the resource count and
+  transfer size instead, because Chrome returned no paint entry on that navigation and inventing one would
+  be dishonest.
+- **Result (cold):** first paint **48 ms**, first contentful paint **84 ms**, DOMContentLoaded 65 ms, load
+  66 ms, 10 resources, **583 KiB** transferred uncompressed.
+- **What it says and does not say.** It says the shell paints quickly from a local server with no network
+  in between. It does not say a venue laptop on Wi-Fi sees 84 ms: the server does not compress static
+  assets yet (D-040), so the same build would move ~583 KiB where the gzipped bundle is ~173 KiB. The
+  gzip limitation is recorded in `PROJECT_STATUS.md` §10 and is a serving optimisation, not a stage
+  requirement.
+
 ---
 
 ## 6. CI gates
@@ -379,9 +435,11 @@ measurement.
 | Build | `cargo build --workspace --release` | yes |
 | Advisories | `cargo audit` | yes |
 | Dependency policy | `cargo deny check` | yes |
-| Frontend typecheck | `pnpm typecheck` | from S07 |
-| Frontend lint | `pnpm lint` | from S07 |
-| Frontend build | `pnpm build` | from S07 |
+| Frontend typecheck | `pnpm typecheck` | from S07 — **implemented** |
+| Frontend lint | `pnpm lint` | from S07 — **implemented** |
+| Frontend unit tests | `pnpm test` (Vitest + Testing Library) | from S07 — **implemented** |
+| Frontend build | `pnpm build` | from S07 — **implemented** |
+| Bundle budget | `pnpm bundle:check` | from S07 — **implemented**, fails above 200 KiB JS / 20 KiB CSS / 180 KiB entry, gzipped |
 | Integration DB | `KRIDA_TEST_DATABASE_URL` set, `integration` feature enabled, PostgreSQL service container | from S04 — **implemented**, and the suite silently skips without the variable |
 
 Windows and Linux runners both execute the portable crates. The full workspace runs on Windows, because that is the product target and a Linux-only signal is not evidence about Windows.

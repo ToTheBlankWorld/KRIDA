@@ -52,6 +52,7 @@ impl Db {
             offline_after: std::time::Duration::from_secs(45),
             cookie_secure: false,
             tls: None,
+            web_dir: std::path::PathBuf::from("web/dist"),
         };
         let state = AppState::new(pool.clone(), config);
         Self {

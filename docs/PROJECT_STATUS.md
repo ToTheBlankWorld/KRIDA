@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| As of | 2026-12-14 |
-| Completed stages | **00, 01, 02, 03, 04, 05, 06** |
-| In progress | none — Stage 06 is complete except for the items listed in §8.7 |
-| Product readiness | Not production-ready. The server turns agent events into governed alerts over TLS, and there is no dashboard and no live push channel. |
+| As of | 2026-12-15 |
+| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07** |
+| In progress | none — Stage 07 is complete except for the items listed in §9.7 |
+| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue and watch new alerts arrive over TLS, but there are no sessions, no device registration flows, no packaging and no installer. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -22,7 +22,8 @@
 | 04 | Central Server Foundation | **Complete** | §4 |
 | 05 | Secure Agent Transport and Provisioning | **Complete** with stated limitations | Venue PKI and TLS with pinned server identity, sealed agent credentials, rotation, revocation, heartbeat and duplicate-free offline drain, verified end to end on hardware. §7 |
 | 06 | Alert and Event Engine | **Complete** with stated limitations | All six rules seeded as data in `alert_rules`, verification windows, hub correlation, repetition counting, moved-device detection, offline detection, lifecycle with a required reason, event history with keyset pagination, audit for every alert action. §8 |
-| 07–15 | Dashboard, health UI, sessions, hardening, performance, packaging, demonstration, readiness | Not started | |
+| 07 | Owner Dashboard Foundation | **Complete** with stated limitations | Vite/React SPA served same-origin, login and session, shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, ticketed live channel, CSP by content type, bundle budget. §9 |
+| 08–15 | Fleet UI, sessions, health UI, hardening, performance, packaging, demonstration, readiness | Not started | |
 
 Stages are listed by the order in the roadmap, which places the server before the agent transport
 (DECISIONS, sequencing note). 04 was therefore built before 02, and 05/06 were pulled forward only as far
@@ -35,9 +36,9 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind. 96 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. 33 unit tests, 15 engine and 16 HTTP integration tests |
-| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 100 unit tests |
-| `web/` | **Does not exist** |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. 43 unit tests, 15 engine and 20 HTTP integration tests |
+| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 96 unit tests |
+| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 68 unit tests across 7 files; gated typecheck, lint, build and bundle budget |
 | Database | Four migrations apply cleanly from empty to a working schema |
 | Deployment | A development-compose file. No installer, no release artefact |
 
@@ -170,7 +171,7 @@ The fix path is `sqlx` 0.8.6 → 0.9.1, which resolves both (`libsqlite3-sys >=0
 `rsa ^0.10.0-rc.18`). That is a breaking upgrade of the server's data layer and belongs to a Stage 04
 follow-up; doing it inside a device-detection stage would put an untested data-layer migration in a
 commit whose report is about hardware. The gate is therefore reported as **failed**, with the
-reachability analysis above, and the item is carried in §9.
+reachability analysis above, and the item is carried in §10.
 
 `serde` was bumped 1.0.229 → 1.0.230 in this stage, which removed three `yanked` warnings.
 
@@ -484,7 +485,7 @@ marker absent and the outbox intact — every committed event was still readable
 | Physical unplug / port change on hardware | **Not tested** | Unchanged from Stage 02; needs a cable on the reference machine |
 | The agent refusing to run after a hand-damaged ACL | **Not tested** | The failure path is implemented and logged, but not exercised |
 | `redb` file behaviour at the 50 000-event cap | **Not tested** | Space is not reclaimed; the 38 MB figure is arithmetic from the measured record size |
-| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§9) |
+| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§10) |
 
 ---
 
@@ -517,7 +518,7 @@ Test suites, all green in this tree:
 | `krida-core` doctest | 1 | **Passed** |
 
 The ignored test is the pre-existing hardware test that needs a physical device change; it is unchanged
-by this stage and is still listed under §9.
+by this stage and is still listed under §10.
 
 ### 7.2 What was implemented
 
@@ -603,7 +604,7 @@ pooled client, and the heartbeat is ~12 ms.
 
 Recording it as unexplained is deliberate. The obvious next step is to time the handler's stages
 separately, which is Stage 12 work; inventing a cause here would be the kind of claim this document
-exists to prevent (§9.20).
+exists to prevent (§10.20).
 
 ### 7.6 Defects found during the stage and fixed
 
@@ -617,7 +618,7 @@ exists to prevent (§9.20).
 3. **The running agent's log was unreadable.** `File.ReadAllText` fails while the agent holds the file,
    which made every wait in the harness time out even when the agent had logged the line. The reader now
    opens with an explicit share mode. This is also an operational limitation for anyone tailing the file
-   (§9).
+   (§10).
 4. **The replay assertion read one batch.** When a replay is delivered as two calls, summing only the
    first line under-counted and the arithmetic check failed on a correct run. It now sums every delivery
    line in the run.
@@ -797,19 +798,201 @@ measurement is **not tested**; what was measured is the server-side path up to t
 
 ---
 
-## 9. Known limitations
+## 9. Stage 07 verification results
+
+**Scope.** Give the venue owner a real dashboard: an authenticated React SPA served by the same server,
+screens for the alert queue, a single alert, the fleet, one PC, events, read-only rules and the audit
+trail, and a live channel that makes a new alert appear without a reload. Everything below ran on the
+reference Windows 11 machine against PostgreSQL 16 in the development container; the browser runs were
+headless Chrome driven over CDP, against the debug server on `127.0.0.1:18080` and the fixture schema
+`e2e_stage07`.
+
+### 9.1 Quality gate
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | **Passed** |
+| Lints | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed**, 0 warnings |
+| Rust tests | `cargo test --workspace --features krida-server/integration` | **Passed**, 275 passed, 1 ignored, 0 failed |
+| Release build | `cargo build --release -p krida-server` | **Passed** |
+| Dependency advisories | `cargo audit` | **Failed** — unchanged from §7.7; no new advisory introduced |
+| Frontend typecheck | `pnpm typecheck` | **Passed**, 0 errors |
+| Frontend lint | `pnpm lint` | **Passed**, 0 problems |
+| Frontend tests | `pnpm test` | **Passed**, 7 files / 68 tests |
+| Frontend build | `pnpm build` | **Passed** |
+| Bundle budget | `pnpm bundle:check` | **Passed** — JS 184.7 KiB (200), CSS 6.8 KiB (20), entry 166.7 KiB (180) |
+
+Test suites, all green in this tree:
+
+| Suite | Tests | Result |
+| --- | --- | --- |
+| `krida-core` unit | 100 | **Passed** |
+| `krida-agent` unit | 96 (1 ignored) | **Passed** |
+| `krida-server` unit | 43 | **Passed** |
+| `krida-server` `tests/engine.rs` (integration) | 15 | **Passed** |
+| `krida-server` `tests/http.rs` (integration) | 20 | **Passed** |
+| `krida-core` doctest | 1 | **Passed** |
+| `web` Vitest | 68 | **Passed** |
+
+The ignored test is still the physical-device-change test of Stage 02; this stage does not change it.
+
+### 9.2 What was implemented
+
+**Server — live channel (`live.rs`, `routes/live.rs`).**
+
+- `POST /api/v1/auth/ws-ticket` issues a 128-bit ticket (64 hex characters), stores only its SHA-256
+  digest, and lives 30 s. Redemption removes the entry before checking the clock, so a replay is dead
+  whether or not the real client connected (D-039).
+- `GET /api/v1/ws?ticket=…` upgrades, sends `hello`, then broadcasts `alert.created`, `alert.updated` and
+  `resync`. Caps: 1 024 outstanding tickets, 64 open sockets, 256-message broadcast buffer; a lagging
+  subscriber is told to resync rather than replayed.
+- Alerts publish from the engine (`alerts.rs`) and from the acknowledge/resolve routes, so a change made
+  by an operator and a change made by the sweep reach the dashboard the same way.
+- `engine::sweep` prunes expired tickets.
+
+**Server — same-origin SPA (`routes/web.rs`, `Config.web_dir`).**
+
+- `KRIDA_WEB_DIR` (default `web/dist`) is served by the same router. `assets/*` is `immutable`,
+  `index.html` is `no-store`, a page-like path receives the shell, a missing file with an extension is a
+  JSON 404, a `POST` to the shell is 405, and an absent build is `503 dashboard_not_built`.
+- CSP is chosen by content type: `text/html` gets the application policy, everything else keeps
+  `default-src 'none'` (D-040). Path handling rejects absolute, parent, prefix-sibling and doubled-slash
+  traversal.
+
+**Dashboard (`web/`).**
+
+- Vite 8 + React 19 + TypeScript 5.9 + Tailwind 4 + React Router + TanStack Query + Zod, with the
+  deliberate pins of D-041.
+- Session restore on load, login, logout, expiry handling, redirect to `/login` on 401; the shell never
+  renders a screen for a session the server has not confirmed.
+- Screens: overview, alert queue, alert detail with acknowledge/resolve and transition history, fleet, PC
+  detail, events, read-only rules, audit trail, 404. Each is a lazy route; a shared error boundary and
+  toast host sit above them.
+- Wire contract in `src/lib/api/schemas.ts`; every response is parsed before use. `contract.test.ts` pins
+  every client method to its path and verb, and `live.test.ts` pins the live message shapes.
+- Theme: stored choice, else `prefers-color-scheme`, else dark; both palettes are contrast-checked by a
+  unit test. Accessible by construction: labels, skip link, focus order, keyboard operation, visible
+  focus, `scope="col"` on every table header.
+- Bundle budget gate: `scripts/check-bundle.mjs` gzips the emitted bundles and fails above 200/20/180 KiB
+  (D-042).
+
+### 9.3 Functional tests
+
+Browser runs against the real server and real database. The fixture was created through the product's own
+APIs — bootstrap binary, login, enrolment token, `POST /agent/register`, heartbeat, event ingestion — not
+by inserting rows by hand.
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Sign in with the bootstrapped owner | Real form, real session cookie | **Passed** |
+| An unauthenticated visit redirects to `/login` | Fresh browser context, `/alerts` | **Passed** |
+| Direct API calls without a session are refused | `fetch` for `/pcs`, `/overview`, `/audit`, `/auth/ws-ticket` with cookies cleared → 401 | **Passed** |
+| Overview shows real aggregates | 1 PC online, 1 peripheral, 1 open alert, 2 events | **Passed** |
+| Fleet lists the seeded PC | `PC-SEED-01` with location and last-seen | **Passed** |
+| PC detail shows vitals, devices and events | Real rows from the fixture | **Passed** |
+| Alert queue lists the raised alert | `unknown_device`, warning, open | **Passed** |
+| Alert detail shows history and evidence | Transition chain and the agent payload | **Passed** |
+| Acknowledge with a reason | State → acknowledged; history row with actor, reason, timestamp; toast | **Passed** |
+| Audit trail shows the actions taken | bootstrap, logins, token create, enrol, `alert.created`, `alert.acknowledged` | **Passed** |
+| Events screen lists ingested events | Two rows, real kinds and timestamps | **Passed** |
+| Rules are readable and not editable | Values with built-in defaults and no `PATCH` control | **Passed** |
+| Deep link survives a reload | `/pcs/{id}` loaded directly → shell + screen | **Passed** |
+| Unknown route shows the 404 screen | `/nope` | **Passed** |
+| A new alert appears without a reload | Socket open on `/alerts`; ingest → `alert.created` received → cache invalidated → row listed | **Passed** |
+| Live message parsing matches the server | Browser fixture added; server test asserts every notice key exists in the REST row | **Passed** |
+| Theme toggle | Dark applied, choice stored, `theme-color` updated | **Passed** |
+| Layout at 1024 and 1366 px | No table overflow at 1366; the queue scrolls horizontally at 1024 rather than clipping a column | **Passed** |
+| No console errors during the run | Console read after each screen | **Passed** after the fixes in §9.6 |
+
+### 9.4 Security tests
+
+The full matrix is in `SECURITY.md` §12.1, Stage 07 block. Summary:
+
+| Test | Result |
+| --- | --- |
+| The socket cannot be opened without a session | **Passed** |
+| A ticket is single-use; an invented ticket fails | **Passed** |
+| The pushed alert and the REST alert agree on every key | **Passed** |
+| The shell gets the application CSP and no other response does | **Passed** |
+| Traversal against the static handler is refused in every form | **Passed** |
+| A missing asset is JSON, not the shell; `POST /` is 405 | **Passed** |
+| Client-side routing is not the authorisation | **Passed** |
+| No token in `localStorage`, no `dangerouslySetInnerHTML` | **Passed** (review) |
+| Ticket/socket caps under concurrent abuse | **Not tested** |
+
+### 9.5 Performance
+
+Method and hardware in `TESTING_STRATEGY.md` §5.7.
+
+| Metric | Result |
+| --- | --- |
+| Ingestion → `alert.created` frame (20 samples) | median **41 ms**, p95 **56 ms**, max 57 ms (budget 2 s) |
+| Cold first contentful paint, built bundle, loopback | **84 ms** (first paint 48 ms, load 66 ms) |
+| Cold transfer | 583 KiB uncompressed (10 resources) |
+| Bundle, gzipped | 184.7 KiB JS, 6.8 KiB CSS, 166.7 KiB entry |
+
+The 84 ms is a loopback figure against an uncompressed debug server. It is not a venue Wi-Fi claim, and
+the stage does not make one.
+
+### 9.6 Defects found during the stage and fixed
+
+1. **The dashboard fetched the audit trail from `/admin/audit`.** The server mounts `/audit` at the API
+   root. The screen rendered an error state rather than failing silently, which is how it was caught in
+   the browser run. Fixed, and `contract.test.ts` now pins every client path to its real one.
+2. **Every pushed alert was silently discarded.** The client validated the socket's `AlertNotice` against
+   the full alert-row schema; `event_id` is present on the row and absent on the notice, so parsing threw
+   and the catch treated it as a malformed message. The socket looked healthy and the list never moved.
+   Fixed by splitting `alertNoticeSchema` from `alertSchema`, adding the browser fixture and a server test
+   that compares the two shapes key by key.
+3. **Hard-coded plurals** in the overview and events screens produced "1 alerts" and "1 events". Replaced
+   with the shared `plural` helper; both screens read the real count.
+4. **`safe_relative` accepted a doubled leading slash**, so `//etc/passwd` resolved inside the web root
+   only by accident of how `Path::join` treats it. It is now refused explicitly and unit-tested.
+5. **The alert table overflowed its container at 1024 px** because the header widths and nowrap cells
+   disagreed. Column widths were tightened, headers given `whitespace-nowrap`, and the container's
+   horizontal scroll verified as intended behaviour rather than clipping.
+6. **The live-message type union rejected an unknown `type`.** The server's contract is additive; the
+   client now ignores what it does not know instead of tearing down the channel.
+
+### 9.7 Not tested or blocked in this stage
+
+- **Static assets are not compressed.** A cold load moved 583 KiB where the gzipped bundle is 173 KiB. On
+  loopback that is invisible; on venue Wi-Fi it is not (D-040). Recorded as a limitation in §10 rather
+  than fixed here, because it is a serving optimisation outside the stage's scope.
+- **The ticket and socket caps are code, not measurements.** No load test has driven 1 024 tickets or 64
+  sockets. They are bounds in a `Mutex`-guarded map, not a proven backpressure story.
+- **First paint is measured on loopback only**, in headless Chromium, against the debug server. No venue
+  laptop, no Wi-Fi, no five-year-old hardware.
+- **Chromium only.** Firefox and Safari/WebKit were not exercised; the app uses no browser-specific API,
+  but that is an argument, not a test.
+- **No assistive-technology pass.** Semantics, focus order and keyboard operation were built and reviewed;
+  NVDA/TalkBack were not run against the screens.
+- **Narrower than 1024 px is untested.** The shell is designed for a console, not a phone.
+- **The CI workflow is still blocked.** The token lacks `workflow` scope, so `.github/` cannot be pushed;
+  every gate above was run locally and is reported as such.
+- **`cargo audit` still fails the gate** for the two advisories in §7.7 and the unmaintained `chrono`
+  warning. Neither is waived and neither is reachable from this stage's code.
+- **Rules are read-only in the dashboard.** Editing belongs to the settings stage; the `PATCH` endpoint
+  exists and is tested on the server, but no screen calls it yet.
+
+---
+
+## 10. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
    node, `Disable` keeps it), but no cable was pulled: a real unplug, a replug into another port and the
    identity behaviour that follows still rest on unit tests (D-021).
-2. **No dashboard.** The API is the only interface.
+2. **The dashboard has no assistive-technology verification.** Labels, focus order, skip link, keyboard
+   operation and table semantics are built and reviewed, but no screen-reader pass (NVDA or TalkBack) has
+   been run against the screens (§9.7).
 3. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
 4. **Session-scoped severity is not implemented.** "In session" versus "outside session" is one of the
    roadmap's severity inputs, but the product has no gaming-session domain to compare an event against
    (§8.7). Severity is currently per rule, per venue.
-5. **No live push.** Alerts are read by polling `GET /alerts`; no WebSocket exists until Stage 07, so
-   nothing tells a dashboard that an alert was raised.
+5. **Static assets are served uncompressed.** A cold dashboard load moved 583 KiB where the gzipped
+   bundle is 173 KiB. On loopback that is invisible; on venue Wi-Fi it is not, and the server does not
+   negotiate `Content-Encoding` (D-040).
 6. **`tamper_suspected` has a rule and no producer.** The row exists so the settings surface is complete;
    the inventory rules that would raise it are a later stage (§8.7).
 7. **Hub correlation is a ten-second time window.** A hub and an unrelated device removed seconds apart on
@@ -852,12 +1035,25 @@ measurement is **not tested**; what was measured is the server-side path up to t
     tailing the log with a tool that assumes shared access will see an error, not a stream.
 23. **Agent transport was measured on loopback only.** No switch, no venue firewall, no real NIC, and no
     run at the default heartbeat cadence (§7.7).
-24. **The alert engine was measured on a debug build.** The 21 ms median in §8.5 is a floor from an
+24. **The alert engine was measured on a debug build.** The 26 ms median in §8.5 is a floor from an
     unoptimised test binary; the release figure is unmeasured, so no capacity claim is made from it.
+25. **Only Chromium has rendered the dashboard.** Firefox and WebKit/Safari were not exercised. The app
+    uses no browser-specific API, but that is an argument rather than a test (§9.7).
+26. **Narrower than 1024 px is untested.** The shell is designed for a venue console; the queue's
+    horizontal scroll at 1024 px was deliberately verified, but no phone or tablet layout exists.
+27. **The live channel's caps are code, not measurements.** No run has driven 1 024 outstanding tickets
+    or 64 concurrent sockets, so the bounds are unproven under abuse (§9.7).
+28. **Alert rules are read-only in the dashboard.** The `PATCH` endpoint exists and is server-tested, but
+    no screen calls it; editing belongs to the settings stage.
+29. **Dashboard load was measured on loopback against a debug server.** No venue laptop, no Wi-Fi and no
+    release build. The 84 ms first contentful paint is a floor for the serving path, not an end-to-end
+    claim (§9.5).
+30. **There is no automated visual regression.** Screens were checked by driving a browser and reading
+    screenshots per run; nothing compares them between commits.
 
 ---
 
-## 10. Open items carried forward
+## 11. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
@@ -871,9 +1067,13 @@ measurement is **not tested**; what was measured is the server-side path up to t
 | Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 11 |
 | Real-LAN transport measurement | Medium — loopback only so far | 13 |
 | Session-scoped alert severity | Medium — blocked on a gaming-session domain that does not exist | when sessions are designed |
-| Live alert delivery (WebSocket) | Medium — the queue is poll-only until then | 07 |
+| Static asset compression (`Content-Encoding`) | Medium — 583 KiB cold vs 173 KiB gzipped | 13 |
+| Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 11 |
+| Alert rule editing in the dashboard | Medium — endpoint exists, no screen calls it | settings stage |
+| Assistive-technology pass (NVDA/TalkBack) | Medium — semantics built, not AT-verified | 11 |
+| Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 11 |
 | `tamper_suspected` has a rule and no producer | Low — the row is inert until inventory rules exist | later |
-| Alert engine measured on a debug build only | Low — 21 ms median is a floor, not a capacity claim | 12 |
+| Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 12 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
 | Bluetooth identity resolution | Low | 03 follow-up |
 | One-hour idle CPU measurement | Low | 12 |
@@ -883,22 +1083,20 @@ measurement is **not tested**; what was measured is the server-side path up to t
 
 ---
 
-## 11. Next recommended task
+## 12. Next recommended task
 
-**Stage 07 — Owner Dashboard Foundation.** The server now turns events into governed, explainable alerts
-and exposes the three surfaces a dashboard needs (`GET /alerts`, `GET /alerts/{id}` with transitions and
-evidence, `GET /events` with filters and a cursor, plus `GET/PATCH /alert-rules`). Nothing renders them:
-`web/` does not exist, so every one of those endpoints is currently reachable only with `curl`. The next
-stage should establish the frontend — Vite, React, TypeScript strict, tokens and primitives, login and
-shell, a typed client with runtime validation — and serve the alert queue it was built for.
+**Stage 08 — Fleet and Peripheral Monitoring UI.** Stage 07 built the shell and the screens that prove the
+data model is wired end to end: overview, alert queue, alert detail, fleet, PC detail, events, read-only
+rules and audit. What it did not build are the screens the owner *operates* with: fleet search, filter,
+sort and saved views; the peripheral inventory with registration and assignment; alert-centre filtering
+beyond open/acknowledged/resolved; and the empty states that follow from those flows. Stage 08 should add
+them on top of the existing client rather than beside it.
 
-Two things are worth doing inside it because they meet in the same browser session: the WebSocket channel
-(`/api/v1/ws` with a single-use ticket) is what turns the 21 ms alert row into a live row without polling,
-and it is the first measurement the roadmap's "ingestion → delivery" metric can actually be taken against.
-The dashboard is also where the session-scoped severity that §8.7 records as blocked would first have a
-session to reference — but only once the gaming-session domain exists, which is not part of Stage 07.
+Three carry-overs meet there and should be picked up deliberately rather than by accident: the live
+channel's caps have no load test yet, static assets are served uncompressed, and no screen-reader pass has
+been run. None of them blocks Stage 08; all of them get harder to fix after more screens exist.
 
-The event-batch latency gap (§9.17) stays open: it is a server-side question, not a UI one, and belongs
+The event-batch latency gap (§10.17) stays open: it is a server-side question, not a UI one, and belongs
 with the Stage 12 handler-stage timing rather than bundled into a frontend stage.
 
 A physical unplug remains the only hardware gap in the detection engine: `Remove` and `Disable` both
@@ -907,7 +1105,7 @@ would close the last two **Not tested** lines.
 
 ---
 
-## 12. How this document is maintained
+## 13. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

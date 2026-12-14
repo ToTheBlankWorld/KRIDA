@@ -12,6 +12,10 @@ web/.vite/
 *.tsbuildinfo
 npm-debug.log*
 pnpm-debug.log*
+# Playwright's browsing evidence. Useful while testing, never part of a build.
+.playwright-mcp/
+test-results/
+playwright-report/
 
 # --- Local configuration and secrets --------------------------------------
 # Never commit real configuration: it may contain credentials or PSKs.

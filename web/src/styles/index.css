@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ *
+ * Dark is the default because a venue console is looked at in a dim room next to
+ * gaming PCs. A complete light theme is a first-class choice, not an afterthought
+ * (the roadmap requires both and the contrast test enforces both).
+ *
+ * Tailwind utilities are bound to these variables with `@theme inline`, so
+ * `bg-surface` follows `data-theme` without a `dark:` variant at every call site.
+ */
+@theme inline {
+  --color-bg: var(--krida-bg);
+  --color-surface: var(--krida-surface);
+  --color-surface-2: var(--krida-surface-2);
+  --color-border: var(--krida-border);
+  --color-border-strong: var(--krida-border-strong);
+  --color-text: var(--krida-text);
+  --color-muted: var(--krida-muted);
+  --color-accent: var(--krida-accent);
+  --color-accent-strong: var(--krida-accent-strong);
+  --color-accent-text: var(--krida-accent-text);
+  --color-accent-soft: var(--krida-accent-soft);
+  --color-critical: var(--krida-critical);
+  --color-critical-soft: var(--krida-critical-soft);
+  --color-warning: var(--krida-warning);
+  --color-warning-soft: var(--krida-warning-soft);
+  --color-info: var(--krida-info);
+  --color-info-soft: var(--krida-info-soft);
+  --color-success: var(--krida-success);
+  --color-success-soft: var(--krida-success-soft);
+  --color-focus: var(--krida-focus);
+
+  --font-sans: var(--krida-font-sans);
+  --font-mono: var(--krida-font-mono);
+}
+
+:root {
+  color-scheme: dark;
+
+  --krida-font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
+    "Helvetica Neue", Arial, sans-serif;
+  --krida-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+
+  --krida-bg: #080c11;
+  --krida-surface: #0f1620;
+  --krida-surface-2: #151f2c;
+  --krida-border: #243244;
+  --krida-border-strong: #3a4c63;
+  --krida-text: #e9f1fa;
+  --krida-muted: #a6b6c9;
+  --krida-accent: #3fe0be;
+  --krida-accent-strong: #6befd2;
+  --krida-accent-text: #032019;
+  --krida-accent-soft: #0c2a26;
+  --krida-critical: #ff8a8a;
+  --krida-critical-soft: #351519;
+  --krida-warning: #ffc968;
+  --krida-warning-soft: #2e2310;
+  --krida-info: #8ab8ff;
+  --krida-info-soft: #14243b;
+  --krida-success: #6fe39b;
+  --krida-success-soft: #0f2a1b;
+  --krida-focus: #6befd2;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --krida-bg: #f3f6fa;
+  --krida-surface: #ffffff;
+  --krida-surface-2: #eaf0f7;
+  --krida-border: #c9d5e3;
+  --krida-border-strong: #93a6bc;
+  --krida-text: #0c1622;
+  --krida-muted: #45566b;
+  --krida-accent: #0c6f60;
+  --krida-accent-strong: #0a584c;
+  --krida-accent-text: #ffffff;
+  --krida-accent-soft: #d9f2ec;
+  --krida-critical: #a3130f;
+  --krida-critical-soft: #fbe3e1;
+  --krida-warning: #7a4a00;
+  --krida-warning-soft: #fdedce;
+  --krida-info: #134a9e;
+  --krida-info-soft: #e1ecfc;
+  --krida-success: #0b6437;
+  --krida-success-soft: #ddf3e5;
+  --krida-focus: #0c6f60;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--krida-bg);
+  color: var(--krida-text);
+  font-family: var(--krida-font-sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--krida-accent);
+  color: var(--krida-accent-text);
+}
+
+/* A control room should not glow; keep scrollbars quiet in both themes. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--krida-border-strong) transparent;
+}
+
+@layer components {
+  .grid-backdrop {
+    background-image:
+      linear-gradient(to right, color-mix(in srgb, var(--krida-border) 38%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--krida-border) 38%, transparent) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 20%, transparent 75%);
+  }
+
+  .numeric {
+    font-family: var(--krida-font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

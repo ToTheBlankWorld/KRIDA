@@ -30,6 +30,10 @@ struct Harness {
 
 impl Harness {
     async fn new(base_url: &str) -> Self {
+        Self::with_web_dir(base_url, std::path::PathBuf::from("/nonexistent/web-dist")).await
+    }
+
+    async fn with_web_dir(base_url: &str, web_dir: std::path::PathBuf) -> Self {
         let schema = format!("it_{}", uuid::Uuid::now_v7().simple());
         let admin = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
@@ -57,6 +61,7 @@ impl Harness {
             offline_after: std::time::Duration::from_secs(45),
             cookie_secure: false,
             tls: None,
+            web_dir,
         };
 
         let state = AppState::new(pool.clone(), config);
@@ -1137,4 +1142,341 @@ async fn event_history_filters_pages_and_rejects_bad_input() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
         assert_eq!(body["code"], code, "{query}");
     }
+}
+
+// --- Dashboard delivery (Stage 07) ----------------------------------------
+
+type LiveSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Starts the router on an ephemeral loopback port, for protocols that need a
+/// real connection rather than an in-process oneshot request.
+async fn serve(app: axum::Router) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind test listener");
+    let addr = listener.local_addr().expect("listener address");
+    tokio::spawn(async move {
+        if let Err(error) = axum::serve(listener, app).await {
+            eprintln!("test server stopped: {error}");
+        }
+    });
+    addr
+}
+
+async fn connect_live(
+    addr: std::net::SocketAddr,
+    ticket: &str,
+) -> Result<LiveSocket, tokio_tungstenite::tungstenite::Error> {
+    tokio_tungstenite::connect_async(format!("ws://{addr}/api/v1/ws?ticket={ticket}"))
+        .await
+        .map(|(socket, _)| socket)
+}
+
+async fn next_message(socket: &mut LiveSocket) -> Value {
+    use futures_util::StreamExt as _;
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("a live message within five seconds")
+        .expect("socket still open")
+        .expect("readable frame");
+    match frame {
+        tokio_tungstenite::tungstenite::Message::Text(text) => {
+            serde_json::from_str(&text).expect("live message is JSON")
+        }
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+async fn ticket(app: &axum::Router, cookie: &str) -> String {
+    let (status, body, _) = send(app, "POST", "/api/v1/auth/ws-ticket", Some(cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "ticket issue failed: {body}");
+    body["ticket"].as_str().expect("ticket").to_owned()
+}
+
+fn unknown_event(id: &str, pc_id: &str, key: &str) -> Value {
+    json!({
+        "event_id": id,
+        "pc_id": pc_id,
+        "occurred_at": "2026-01-01T00:00:00Z",
+        "kind": "unknown_device",
+        "device": {
+            "key": key,
+            "tier": "serial",
+            "category": "keyboard",
+            "name": "Unrecognised Keyboard",
+            "vendor_id": 1133,
+            "product_id": 50076,
+            "port": "USB 2"
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_live_ticket_is_required_and_single_use() {
+    use futures_util::SinkExt as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    let (status, _, _) = send(&app, "POST", "/api/v1/auth/ws-ticket", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let cookie = owner_cookie(&app).await;
+    let ticket = ticket(&app, &cookie).await;
+    assert!(ticket.len() >= 64, "a ticket is a 256-bit secret");
+
+    let addr = serve(app.clone()).await;
+    let mut socket = connect_live(addr, &ticket).await.expect("first use");
+    let hello = next_message(&mut socket).await;
+    assert_eq!(hello["type"], "hello");
+
+    assert!(
+        connect_live(addr, &ticket).await.is_err(),
+        "a redeemed ticket must not open a second socket"
+    );
+    assert!(
+        connect_live(addr, "not-a-ticket").await.is_err(),
+        "an invented ticket must not open a socket"
+    );
+
+    let _ = socket
+        .send(tokio_tungstenite::tungstenite::Message::Close(None))
+        .await;
+}
+
+#[tokio::test]
+async fn an_alert_reaches_the_dashboard_as_it_is_raised_and_changed() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-LIVE").await;
+    let addr = serve(app.clone()).await;
+    let mut socket = connect_live(addr, &ticket(&app, &cookie).await)
+        .await
+        .expect("socket");
+    assert_eq!(next_message(&mut socket).await["type"], "hello");
+
+    let (status, body, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({
+            "protocol_version": 1,
+            "events": [unknown_event(&event_id(9_001), &pc_id, "serial:LIVE-1")],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "ingest failed: {body}");
+
+    let created = next_message(&mut socket).await;
+    assert_eq!(created["type"], "alert.created", "{created}");
+    let alert = &created["alert"];
+    assert_eq!(alert["kind"], "unknown_device");
+    assert_eq!(alert["severity"], "warning");
+    assert_eq!(alert["state"], "open");
+    assert_eq!(alert["pc_name"], "PC-LIVE");
+    let alert_id = alert["id"].as_str().expect("alert id").to_owned();
+
+    // The pushed notice and the fetched alert row must agree on what an alert
+    // is called. A field added to only one of them is how the dashboard ended up
+    // discarding every pushed alert: it validated the notice against the row.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/alerts/{alert_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "alert fetch failed: {body}");
+    let row = body["alert"]
+        .as_object()
+        .expect("alert detail carries the alert object");
+    for (key, _) in alert.as_object().expect("notice object") {
+        assert!(
+            row.contains_key(key),
+            "the pushed alert names `{key}`, which the alert API does not return: {body}"
+        );
+    }
+    assert!(row.contains_key("id"), "the alert API must return ids");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/alerts/{alert_id}/acknowledge"),
+        Some(&cookie),
+        Some(json!({ "reason": "checked the keyboard with the customer" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "acknowledge failed: {body}");
+
+    let updated = next_message(&mut socket).await;
+    assert_eq!(updated["type"], "alert.updated", "{updated}");
+    assert_eq!(updated["alert"]["id"], alert_id.as_str());
+    assert_eq!(updated["alert"]["state"], "acknowledged");
+}
+
+#[tokio::test]
+async fn live_delivery_is_fast_enough_for_the_alert_to_beat_the_customer() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-LATENCY").await;
+    let addr = serve(app.clone()).await;
+    let mut socket = connect_live(addr, &ticket(&app, &cookie).await)
+        .await
+        .expect("socket");
+    assert_eq!(next_message(&mut socket).await["type"], "hello");
+
+    let mut samples = Vec::new();
+    for sample in 0..20u128 {
+        let started = std::time::Instant::now();
+        let (status, body, _) = send_agent(
+            &app,
+            &credential,
+            Some(json!({
+                "protocol_version": 1,
+                "events": [unknown_event(
+                    &event_id(10_000 + sample),
+                    &pc_id,
+                    &format!("serial:LAT-{sample}"),
+                )],
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "ingest failed: {body}");
+        let message = next_message(&mut socket).await;
+        assert_eq!(message["type"], "alert.created", "{message}");
+        samples.push(started.elapsed());
+    }
+
+    samples.sort();
+    let percentile = |p: usize| samples[(samples.len() - 1) * p / 100];
+    let median = percentile(50);
+    let p95 = percentile(95);
+    println!(
+        "live delivery (ingest -> websocket frame, loopback): median {} ms, p95 {} ms, max {} ms",
+        median.as_millis(),
+        p95.as_millis(),
+        samples.last().expect("samples").as_millis()
+    );
+    assert!(
+        p95 < std::time::Duration::from_secs(2),
+        "the roadmap budget is two seconds; p95 was {} ms",
+        p95.as_millis()
+    );
+}
+
+#[tokio::test]
+async fn the_dashboard_is_served_from_the_same_origin_with_a_working_policy() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("krida-static-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(root.join("assets")).expect("assets dir");
+    std::fs::write(
+        root.join("index.html"),
+        "<!doctype html><html><body><div id=\"root\"></div><script type=\"module\" src=\"/assets/app.js\"></script></body></html>",
+    )
+    .expect("index");
+    std::fs::write(root.join("assets").join("app.js"), "console.log('krida');").expect("asset");
+
+    let harness = Harness::with_web_dir(&base, root.clone()).await;
+    let app = harness.router();
+
+    let (status, headers, body) = raw_get(&app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    let content_type = headers[header::CONTENT_TYPE].to_str().expect("type");
+    assert!(content_type.starts_with("text/html"));
+    let policy = headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("csp");
+    assert!(
+        policy.contains("script-src 'self'") && !policy.contains("unsafe-eval"),
+        "the shell policy must allow only its own scripts: {policy}"
+    );
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .expect("cache")
+            .contains("no-store")
+    );
+    assert!(body.as_str().unwrap_or_default().contains("id=\"root\""));
+
+    let (status, headers, _) = raw_get(&app, "/assets/app.js").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .expect("cache")
+            .contains("immutable"),
+        "hashed build output must be cacheable"
+    );
+
+    // A client-side route survives a reload by receiving the shell.
+    let (status, _, body) = raw_get(&app, "/pcs/PC-1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.as_str().unwrap_or_default().contains("id=\"root\""));
+
+    // A missing module is not the shell: answering HTML would break the bundle.
+    let (status, _, body) = raw_get(&app, "/assets/missing.js").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "not_found");
+
+    // An unknown API path keeps the JSON contract.
+    let (status, headers, body) = raw_get(&app, "/api/v1/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "not_found");
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .expect("type")
+            .starts_with("application/json")
+    );
+
+    // The dashboard is read-only over HTTP; a POST to the shell is refused.
+    let (status, _, _) = send(&app, "POST", "/", None, None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Sends a GET and keeps the response headers, which the JSON helper discards.
+async fn raw_get(app: &axum::Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let body = if headers[header::CONTENT_TYPE]
+        .to_str()
+        .is_ok_and(|value| value.starts_with("application/json"))
+    {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    } else {
+        Value::String(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    (status, headers, body)
 }

@@ -67,6 +67,7 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     }
 
     alerts::reconcile(state).await?;
+    state.live.prune_tickets();
     state.throttle.prune();
 
     Ok(())

@@ -198,7 +198,7 @@ Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS 
 | Agent credential | 256-bit CSPRNG | Stored as raw SHA-256 digest, unique-indexed; resolved by a single indexed lookup rather than a comparison loop, so no timing signal exists to compare against | **Implemented** |
 | Enrolment token | 256-bit CSPRNG | Stored as SHA-256 digest, single-use, 24 h default TTL (1 h – 30 d) | **Implemented** |
 | Session token | 256-bit CSPRNG | SHA-256 digest, `HttpOnly`, `SameSite=Strict`, 12 h default TTL | **Implemented** |
-| WebSocket ticket | 128-bit CSPRNG | Single-use, 30-second TTL | Not implemented (S07) |
+| WebSocket ticket | 256-bit CSPRNG | 32 random bytes rendered as 64 hex characters; stored as SHA-256 digest, single-use, 30-second TTL, redeemed before the clock is checked; at most 1 024 outstanding and 64 sockets open | **Implemented** (S07) |
 | Randomness | OS CSPRNG | `getrandom`; no user-space seedable PRNG for security values | **Implemented** |
 
 **An earlier draft of this table described the agent credential lookup as a "constant-time
@@ -224,7 +224,7 @@ one actually stands, so that a reader does not have to infer it.
 | Uniform login errors | **Implemented** | Test `unknown_users_and_wrong_passwords_are_indistinguishable` plus a timing equaliser |
 | Login throttling | **Implemented** | Per-email in-memory bucket, 5 failures per 15 minutes, then 429 + `Retry-After`; each further refused attempt doubles the wait up to 1 hour; verified by probe and unit tests |
 | Session cookies `HttpOnly` + `SameSite` | **Implemented** | `Secure` defaults true and must be explicitly disabled for loopback HTTP |
-| Security headers | **Partially implemented** | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. No CSP yet — there is no frontend to protect |
+| Security headers | **Implemented** (S07) | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` on every response, plus a CSP chosen by content type: `text/html` gets the application policy (`default-src 'self'`, `connect-src 'self'`, `style-src 'unsafe-inline'`, `frame-ancestors 'none'`), everything else keeps `default-src 'none'`. Tests assert both and that no response gets the wrong one |
 | TLS | **Implemented** (S05) | `krida-server init` generates the venue CA and leaf; `bind_rustls` terminates TLS; `ensure_listener_is_safe` refuses a plaintext bind on a non-loopback address (unit-tested). The system store rejects the venue certificate (`SEC_E_UNTRUSTED_ROOT`) and the venue CA validates it — measured with `curl` |
 | Server identity pinning in the agent | **Implemented** (S05) | `Transport` builds its client from `server.ca_cert` only. Smoke phase 6: an agent pinned to an unrelated CA fails the handshake, writes no credential and enrols no PC |
 | Agent credential sealed at rest | **Implemented** (S05) | DPAPI machine scope (`CRYPTPROTECT_LOCAL_MACHINE`); unit tests for round-trip and for a tampered ciphertext. Smoke phase 1: `credential.bin` is not JSON on disk and its ACL is non-inherited, holding only SYSTEM, Administrators and LOCAL SERVICE |
@@ -235,6 +235,12 @@ one actually stands, so that a reader does not have to infer it.
 | Alert transitions are append-only | **Implemented** (S06) | `alert_transitions` has no update or delete path; engine and operator transitions both go through `transition_alert_with_reason`. The audit log records `alert.created` / `alert.acknowledged` / `alert.resolved` with the actor |
 | Alert rule changes are audited and privileged | **Implemented** (S06) | `PATCH /alert-rules/{kind}` requires `Permission::ManageSettings` (owner only), validates every field against the migration's `CHECK` bounds and writes `alert_rule.updated`. Test `alert_rules_are_data_and_changing_one_needs_settings_permission` |
 | A filter parameter is never silently ignored | **Implemented** (S06) | `GET /alerts?state=…` and `GET /events?kind=…` return `400 invalid_state` / `400 invalid_kind` for an unknown code instead of returning the unfiltered set |
+| The live socket needs a ticket, not a session cookie | **Implemented** (S07) | `POST /auth/ws-ticket` without a session is `401`; a ticket opens exactly one socket and a second attempt fails; an invented ticket fails. Test `a_live_ticket_is_required_and_single_use` |
+| The socket grant is digest-only and bounded | **Implemented** (S07) | The hub keys tickets by SHA-256 digest, deletes on redemption before the clock check, caps outstanding tickets at 1 024 and open sockets at 64, and releases the permit on close |
+| The SPA policy follows the content type | **Implemented** (S07) | Test `the_dashboard_is_served_from_the_same_origin_with_a_working_policy`: the shell gets `script-src 'self'` with no `unsafe-eval` and `no-store`; an asset gets `immutable`; a missing asset is a JSON 404, not the shell; an unknown API path stays JSON; a `POST /` is `405` |
+| Static path traversal is refused | **Implemented** (S07) | `safe_relative` rejects absolute paths, `..`, prefix siblings and a doubled leading slash; unit test `traversal_is_refused_in_every_form` |
+| Client-side role checks are not a control | **Implemented** (S07) | Every endpoint is re-authorised on the server; an E2E probe with the browser's cookies cleared returned `401` from `/pcs`, `/overview`, `/audit` and `/auth/ws-ticket`, and the client redirected to `/login` |
+| The session token never reaches script or storage | **Implemented** (S07) | The token is an `HttpOnly` cookie; the client holds only the user object from `/auth/me`, and nothing sensitive is written to `localStorage` (only the theme choice). No `dangerouslySetInnerHTML` exists in `web/src` |
 | Rate limiting (network-wide) | **Not implemented** | Stage 11 |
 | Request size caps | **Not implemented** | Stage 11 |
 | Signed updates | **Not implemented** | Stage 13 |
@@ -413,11 +419,29 @@ Stage 06 added the alert engine. These checks ran against a real database throug
 | Event and alert history are read-only surfaces | `GET /events`, `GET /alerts/{id}` only; no write route exists. Cursor and filter input is validated (`invalid_kind`, `invalid_limit`, `invalid_since`, `invalid_range`, `invalid_cursor`) | **Passed** |
 | A rule that does not exist cannot be patched | Automated: `PATCH /alert-rules/not_a_kind` → 404 | **Passed** |
 
+Stage 07 added the dashboard's serving path and the live channel (`PROJECT_STATUS.md` §9):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| The socket cannot be opened without a session | Automated: `POST /auth/ws-ticket` with no cookie → 401 | **Passed** |
+| A ticket is single-use | Automated: first handshake gets `hello`; the same ticket again fails; an invented ticket fails | **Passed** |
+| A server-pushed alert matches the REST row | Automated: every key in the pushed notice exists in `GET /alerts/{id}` | **Passed** |
+| The shell gets the application CSP, everything else does not | Automated: `text/html` → `default-src 'self'`, `connect-src 'self'`, no `unsafe-eval`; asset and JSON → `default-src 'none'` | **Passed** |
+| A missing asset is not answered with HTML | Automated: `/assets/missing.js` → 404 JSON | **Passed** |
+| Path traversal against the static handler | Automated: absolute, `..`, prefix sibling and `//` forms refused | **Passed** |
+| The dashboard is not a write surface | Automated: `POST /` → 405 | **Passed** |
+| Client-side routing is not authorisation | E2E browser probe with cookies cleared: API → 401, client → `/login` | **Passed** |
+| WebSocket message types are additive | Unit test: an unknown `type` is ignored rather than thrown | **Passed** |
+| Session token is not readable by script | Code review: `HttpOnly` cookie, no token in `localStorage`, no `dangerouslySetInnerHTML` | **Passed** |
+| Concurrent socket and ticket abuse | Caps exist in code (64 sockets, 1 024 tickets); no load test has driven them | **Not tested** |
+| CSP bypass with a real XSS payload | No XSS sink is known; not exercised | **Not tested** |
+
 ### 12.2 Planned for Stage 11
 
 - Complete authorisation matrix across all routes and all roles, including future ones.
 - Agent impersonation: missing, malformed, revoked and cross-PC credentials.
-- Replay of enrolment tokens, event batches and WebSocket tickets.
+- Replay of enrolment tokens and event batches. WebSocket ticket replay is covered by a Stage 07 test and
+  should be rechecked under load in Stage 11.
 - Input fuzzing of device identity parsing and all filter parameters.
 - Rate-limit and size-limit enforcement.
 - TLS verification: wrong CA, expired certificate, hostname mismatch.

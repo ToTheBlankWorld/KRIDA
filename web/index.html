@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#080c11" />
+    <meta
+      name="description"
+      content="KRIDA venue console: fleet status, peripheral alerts and audit for one gaming centre."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>KRIDA — Venue console</title>
+    <!--
+      An external script rather than an inline one: the server's Content-Security
+      Policy forbids inline script, and a theme applied after the bundle loads
+      would flash the wrong background on every reload.
+    -->
+    <script src="/theme-init.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <p style="padding: 2rem; font-family: system-ui">
+        The KRIDA dashboard needs JavaScript. The API and the agents are unaffected.
+      </p>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

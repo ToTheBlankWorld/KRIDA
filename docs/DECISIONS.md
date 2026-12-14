@@ -821,3 +821,154 @@ The alert therefore describes an outage interval, not a moment.
   suppressing the repeats would hide it. The transitions make the flapping visible as a count.
 - *Negative:* the grace period is server-wide, not per PC. A venue with a slow wireless bridge needs the
   whole fleet's grace raised. Per-PC policy is deferred until there is evidence it is needed.
+
+---
+
+## D-039: The live channel is a ticketed socket that carries change notices, never data
+
+**Status:** Accepted · **Stage:** 07
+
+**Context.** The dashboard must show a new alert without the operator pressing refresh, on a venue LAN
+where the server is the only thing that knows. Three shapes were possible. Polling every few seconds is
+simple and always correct, but it puts a query per open tab on the server forever and makes the UI's
+freshness an invisible constant. Authenticating the WebSocket with the session cookie is one line of
+code, but a browser does not send a `SameSite=Strict` cookie on a cross-site handshake, and a cookie
+accepted at the handshake is accepted for the entire life of the socket — there is no way to expire it.
+Pushing the alert object itself over the socket is the third shape: it makes the socket a second source
+of truth with its own staleness, its own consistency rules and its own copy of the query cache.
+
+**Decision.** Three separate choices, made together because they only work together.
+
+1. **The socket authenticates with a single-use ticket.** `POST /api/v1/auth/ws-ticket` needs the normal
+   session and returns a 64-character secret plus its lifetime. The handshake presents it once in the query
+   string. The server keeps only the SHA-256 digest, keyed by digest, and deletes the entry on redemption
+   *before* checking the clock, so a replayed ticket is dead even if the legitimate client has not used it
+   yet. The ticket lives 30 s; at most 1 024 may be outstanding and at most 64 sockets may be open.
+2. **A message is a hint to refetch.** The server publishes `alert.created`, `alert.updated` and
+   `resync`. The dashboard turns each one into `invalidateQueries` against the cache the screens already
+   read, so an alert that arrives by push and an alert that arrives by a later fetch produce exactly the
+   same screen. Nothing is rendered from a socket payload.
+3. **A lagging subscriber is told to resync, not replayed.** The broadcast buffer holds 256 messages; a
+   client that falls behind receives `resync` and refetches everything on screen. Replaying a gap would
+   require a second, subtly different history implementation.
+
+The pushed alert is an `AlertNotice`, not an alert row: identity, state and the display fields the
+dashboard needs to decide what to refresh. That distinction is load-bearing and was learned the hard way —
+see the consequences.
+
+**Consequences.**
+
+- *Positive:* a leaked socket URL is worthless after one use or thirty seconds, and a stolen session
+  cannot be replayed as a socket because the ticket is not the session. The socket never holds a
+  long-lived credential.
+- *Positive:* the live path cannot show a number the REST API would not return. A dropped message costs a
+  refresh, not a wrong value.
+- *Negative:* every pushed alert costs a follow-up `GET`. At venue scale this is a handful of requests a
+  minute; it is the cost of not maintaining a second rendering path.
+- *Negative:* two shapes now describe an alert (`AlertNotice` for push, `AlertRow` for the API), and they
+  can drift. This was not theoretical: the dashboard validated the notice against the row schema, so
+  **every pushed alert was silently discarded** while the socket reported itself healthy — the badge said
+  `Live`, the list did not move. Three guards now exist: the browser fixture in
+  `web/src/lib/api/live.test.ts` pins the exact fields the server sends, the server test
+  `an_alert_reaches_the_dashboard_as_it_is_raised_and_changed` asserts every key in the pushed notice also
+  exists in the alert the REST API returns, and the stage smoke run drives a real browser against a real
+  server.
+- *Rejected alternative:* sending the full alert row and using it directly. It would remove the second
+  shape, but it makes the UI render data of unverified age — the exact failure mode a monitoring tool
+  must not have.
+
+---
+
+## D-040: The venue server serves the dashboard itself, and the policy is chosen by content type
+
+**Status:** Accepted · **Stage:** 07
+
+**Context.** The dashboard has to reach the browser from the venue server. Serving it from a separate
+static host means CORS on every API call, a second thing to deploy and a second thing to be down.
+Serving it from the API process means the dashboard and the API share an origin, which removes CORS
+entirely — and then raises the question of which `Content-Security-Policy` applies to which response.
+
+**Decision.** `Config.web_dir` (`KRIDA_WEB_DIR`, default `web/dist`) is served by the same Axum router as
+`/api/v1`. Three rules hold:
+
+1. **The policy follows the body.** A response whose content type is `text/html` gets the application
+   policy — `default-src 'self'`, no `unsafe-eval`, `connect-src 'self'` for the socket,
+   `style-src 'unsafe-inline'` for Radix's inline positioning, `frame-ancestors 'none'`. Every other
+   response keeps the API policy, `default-src 'none'`, because JSON and a JavaScript asset have no
+   business loading anything. Applying the application policy to an API response would permit a
+   compromised script to reach further than the API needs.
+2. **Hashed assets are immutable, the shell is not.** `assets/*` is `public, max-age=31536000, immutable`;
+   `index.html` is `no-store`, so a reload always picks up a new build's asset names. A missing file with a
+   file extension is a JSON 404 — a browser expecting a script must not be handed HTML — while a path
+   that looks like a page falls through to the SPA shell so a deep link works on reload.
+3. **No build means no lie.** If `web/dist` is absent the server answers `503 dashboard_not_built` rather
+   than serving a blank page or a stale directory listing. The API is unaffected.
+
+Path handling rejects absolute, parent and prefix-sibling traversal, rejects a doubled leading slash, and
+is unit-tested against both.
+
+**Consequences.**
+
+- *Positive:* one origin, one deployment, no CORS configuration to get wrong, and the socket is
+  same-origin so `connect-src 'self'` covers it.
+- *Positive:* the strict API policy survives. The relaxed policy exists only for documents.
+- *Negative:* the server now has a static-file path, which is a new attack surface. It is bounded by the
+  traversal tests and by serving only files under `web_dir`.
+- *Negative:* `dist/` is a build artefact the server depends on. A deployment that forgets `pnpm build`
+  gets a 503, which is the loud failure rather than the silent one.
+- *Deferred:* the server does not compress static assets. A cold load transferred 583 KiB uncompressed
+  where the bundle is 173 KiB gzipped; on a gigabit LAN that is ~5 ms and on Wi-Fi it is noticeable. This
+  is recorded as a limitation in `PROJECT_STATUS.md` §10 rather than fixed here, because it is a serving
+  optimisation and not part of the stage's scope.
+
+---
+
+## D-041: The frontend toolchain is pinned one major behind its plugins, and the pins are deliberate
+
+**Status:** Accepted · **Stage:** 07
+
+**Context.** The dashboard was scaffolded with the newest of everything, and the newest of everything does
+not agree with itself. TypeScript 6 was installed and `typescript-eslint` 8 supports `<6.1`, so type-aware
+linting refused to load. ESLint 10 was installed and `@eslint/js` 9 does not export the shape ESLint 10
+expects. Choosing "latest" produces a repository whose gate cannot run, which is worse than a version
+behind.
+
+**Decision.** TypeScript is pinned to `~5.9` (`5.9.3` resolved), ESLint to `9.39`, `@eslint/js` to `^9`,
+and `typescript-eslint` to `8.76`. Vite, React, React Router, TanStack Query, Tailwind, Zod and the Radix
+packages are current. The lockfile is committed and the pins carry a comment explaining the constraint.
+
+**Consequences.**
+
+- *Positive:* `pnpm typecheck` and `pnpm lint` are part of the gate and actually run, with the type-aware
+  rules (`no-floating-promises`, `no-misused-promises`) that catch real defects.
+- *Negative:* the project is one TypeScript minor behind, and upgrading is a deliberate act with a
+  `typescript-eslint` release, not something that happens on `pnpm update`.
+- *Verified:* the constraint is recorded here, in `DEVELOPMENT.md`, and in the dependency comment; the
+  gate proves the combination works on every run.
+
+---
+
+## D-042: The bundle budget is a gate in gzipped bytes, and the entry chunk has its own ceiling
+
+**Status:** Accepted · **Stage:** 07
+
+**Context.** The dashboard is reloaded on a five-year-old office laptop in a venue office, not on the
+developer's machine. "Keep it small" is not a rule anyone can enforce, and a warning from the bundler is
+noise that gets ignored. A budget needs a number, a unit and a failure mode.
+
+**Decision.** `web/scripts/check-bundle.mjs` gzips every emitted `.js` and `.css`, prints the table, and
+fails the build when a ceiling is exceeded: 200 KiB of JavaScript, 20 KiB of CSS, and 180 KiB for the
+hashed entry chunk specifically. The entry ceiling exists because total size can be reduced by splitting
+the entry into chunks without reducing what a cold load downloads. The ceilings sit above the measured
+build (185 / 6.8 / 167 KiB) with headroom for a change, not on top of it.
+
+**Consequences.**
+
+- *Positive:* adding a dependency that costs 40 KiB is a gate failure with a number attached, so the
+  conversation happens before the complaint.
+- *Positive:* screens are already split per route, so the first paint does not wait for the alert detail
+  screen's dialog code.
+- *Negative:* the ceilings are checked against unminified source size only at build time; they say nothing
+  about runtime cost. Layout and rendering budgets are Stage 08's measurements, not this gate's.
+- *Not claimed:* the gate does not prove a fast first paint on a venue LAN. That is measured separately
+  and reported with its method in `PROJECT_STATUS.md` §9.5.
