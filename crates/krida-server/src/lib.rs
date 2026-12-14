@@ -10,6 +10,7 @@ pub mod db;
 pub mod engine;
 pub mod error;
 pub mod extract;
+pub mod pki;
 pub mod routes;
 pub mod state;
 pub mod store;

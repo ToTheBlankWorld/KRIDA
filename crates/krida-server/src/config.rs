@@ -6,6 +6,7 @@
 
 use std::env;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -28,6 +29,16 @@ pub const DEFAULT_HEARTBEAT_SECS: u32 = 15;
 /// raise an alert, short enough that a stolen machine is noticed quickly.
 pub const DEFAULT_OFFLINE_AFTER_SECS: u64 = 45;
 
+/// Certificate and key the listener should present, from
+/// `KRIDA_TLS_CERT` and `KRIDA_TLS_KEY`.
+#[derive(Debug, Clone)]
+pub struct TlsPaths {
+    /// PEM certificate chain, leaf first.
+    pub cert_path: PathBuf,
+    /// PEM private key for the leaf certificate.
+    pub key_path: PathBuf,
+}
+
 /// Validated server configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -35,6 +46,8 @@ pub struct Config {
     pub database_url: String,
     /// Address the HTTP listener binds to.
     pub bind_addr: SocketAddr,
+    /// TLS material, when the listener should terminate TLS itself.
+    pub tls: Option<TlsPaths>,
     /// How long a dashboard session stays valid.
     pub session_ttl: Duration,
     /// Heartbeat interval advertised to agents.
@@ -70,6 +83,22 @@ impl Config {
             .parse()
             .with_context(|| format!("KRIDA_BIND is not a socket address: {bind_raw}"))?;
 
+        // Both TLS variables or neither: a half-configured listener is a
+        // mistake that should stop the process, not a server that quietly
+        // serves plaintext.
+        let tls = match (env::var_os("KRIDA_TLS_CERT"), env::var_os("KRIDA_TLS_KEY")) {
+            (Some(cert), Some(key)) => Some(TlsPaths {
+                cert_path: PathBuf::from(cert),
+                key_path: PathBuf::from(key),
+            }),
+            (None, None) => None,
+            _ => bail!("KRIDA_TLS_CERT and KRIDA_TLS_KEY must be set together"),
+        };
+
+        // Refuse to publish the fleet's inventory in clear text. Loopback is
+        // exempt because a developer's own machine is not a network.
+        ensure_listener_is_safe(bind_addr, tls.is_some())?;
+
         let session_ttl_hours = parse_u64("KRIDA_SESSION_TTL_HOURS", DEFAULT_SESSION_TTL_HOURS)?;
         if session_ttl_hours == 0 || session_ttl_hours > 24 * 30 {
             bail!("KRIDA_SESSION_TTL_HOURS must be between 1 and 720");
@@ -98,6 +127,7 @@ impl Config {
         Ok(Self {
             database_url,
             bind_addr,
+            tls,
             session_ttl: Duration::from_secs(session_ttl_hours * 3600),
             heartbeat_interval_secs: u32::try_from(heartbeat_interval_secs)
                 .context("heartbeat interval out of range")?,
@@ -117,6 +147,20 @@ fn parse_u64(key: &str, default: u64) -> Result<u64> {
     }
 }
 
+/// Refuses a listener that would publish the fleet in clear text.
+///
+/// Split out from [`Config::from_env`] so the rule can be tested without
+/// mutating the process environment, which tests share.
+fn ensure_listener_is_safe(bind_addr: SocketAddr, tls: bool) -> Result<()> {
+    if !tls && !bind_addr.ip().is_loopback() {
+        bail!(
+            "refusing to listen on {bind_addr} without TLS: run `krida-server init`, then set \
+             KRIDA_TLS_CERT and KRIDA_TLS_KEY, or bind 127.0.0.1"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +177,19 @@ mod tests {
     #[test]
     fn offline_grace_covers_three_heartbeats() {
         assert!(DEFAULT_OFFLINE_AFTER_SECS >= u64::from(DEFAULT_HEARTBEAT_SECS) * 3);
+    }
+
+    #[test]
+    fn a_lan_listener_without_tls_is_refused() {
+        let lan: SocketAddr = "192.168.1.10:8443".parse().expect("addr");
+        let error = ensure_listener_is_safe(lan, false).expect_err("must refuse");
+        assert!(error.to_string().contains("without TLS"), "{error}");
+        assert!(ensure_listener_is_safe(lan, true).is_ok());
+    }
+
+    #[test]
+    fn loopback_may_run_without_tls() {
+        let loopback: SocketAddr = "127.0.0.1:8080".parse().expect("addr");
+        assert!(ensure_listener_is_safe(loopback, false).is_ok());
     }
 }

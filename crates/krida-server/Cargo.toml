@@ -38,6 +38,8 @@ getrandom = "0.3"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = "1"
+rcgen = "0.14"
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
