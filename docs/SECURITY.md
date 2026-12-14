@@ -142,6 +142,24 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | T-24 | Unauthorised remote command execution | The command surface does not exist. Agent endpoints accept telemetry and configuration reads only | design |
 | T-25 | Database exposed to the LAN | Loopback binding, firewall guidance, least-privilege role | S04, S13 |
 
+### 5.4.1 Advisory state at Stage 02
+
+`cargo audit` (cargo-audit 0.23.0, 1 641 advisories loaded, 265 locked crates scanned) reports two
+vulnerabilities and one warning. None of the two vulnerable crates is in the compiled dependency graph:
+
+| Crate | Advisory | Why it is in `Cargo.lock` | Reachable in a KRIDA build? |
+| --- | --- | --- | --- |
+| `libsqlite3-sys` 0.30.1 | RUSTSEC-2026-0459 (CVE-2026-119375) | Optional `sqlx-sqlite` backend; the server enables only `postgres` | **No** — `cargo tree -i libsqlite3-sys` and `cargo tree --target all` both find nothing |
+| `rsa` 0.9.10 | RUSTSEC-2023-0071 (Marvin attack) | Optional `sqlx-mysql` backend | **No** — same check |
+| `chrono` 0.4.45 | RUSTSEC-2026-0543, unmaintained | Timestamps throughout `krida-core` and the server | **Yes**, but no fixed release exists; moving to `time` or `jiff` is a dependency decision with its own migration |
+
+Both vulnerabilities were present in the lockfile at commit `0ccfa73` (Stage 04) — verified with
+`cargo audit --file` against that commit's lockfile — so Stage 02 neither introduced nor worsened
+them; the advisory database gained the `libsqlite3-sys` entry on 2026-10-30. `sqlx` 0.9.1 would
+resolve both (`libsqlite3-sys` `>=0.30.1, <0.41`, `rsa` `^0.10.0-rc.18`), but it is a breaking
+upgrade of the server's data layer and therefore a Stage 04 follow-up, not a silent change inside
+Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS §5.2).
+
 ---
 
 ## 6. Control catalogue
@@ -152,7 +170,7 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | --- | --- | --- | --- |
 | 1 | Authenticated agent registration | One-time enrollment token, bound to a PC, single-use, short TTL | S05 |
 | 2 | Unique credentials per agent | 256-bit CSPRNG secret per agent, minted at enrollment | S05 |
-| 3 | Secure device identity | Evidence-tiered identity keys, not instance IDs alone | S02 |
+| 3 | Secure device identity | Evidence-tiered identity keys, not instance IDs alone | S02 — **implemented**: `DeviceIdentity::resolve`, serial read from the USB instance identifier with port-derived segments rejected (D-018); unit tests cover the tier order, a port change and a placeholder serial |
 | 4 | Encrypted communication | TLS 1.3 with venue CA pinning on all LAN traffic | S05 |
 | 5 | Role-based access control | Four roles, permission matrix enforced by extractors | S04 |
 | 6 | Secure password storage | Argon2id, per-user salt, tuned parameters recorded | S04 |
@@ -211,6 +229,14 @@ one actually stands, so that a reader does not have to infer it.
 | Rate limiting (network-wide) | **Not implemented** | Stage 11 |
 | Request size caps | **Not implemented** | Stage 11 |
 | Signed updates | **Not implemented** | Stage 13 |
+| Evidence-tiered device identity | **Implemented** (S02) | `DeviceIdentity::resolve`; tests for tier order, serial across a port change, placeholder serial fallback |
+| Inventory scoped to external buses | **Implemented** (S02) | `is_infrastructure`, `is_external_bus`, `assemble`; probe on the reference PC: 163–169 raw nodes → 4 peripherals, 151–157 dropped |
+| Bounded notification queue with a drop counter | **Implemented** (S02) | `NOTIFICATION_CAPACITY = 512`; `dropped_notifications` carried on every snapshot and printed by the probe |
+| Removal/settle state machine | **Implemented** (S02) | `PresenceTracker`, 18 unit tests: settle, debounce, silent grace, pending-removal cancellation, return after an announced removal, cascade, re-enumeration |
+| Device notifications delivered on real hardware | **Implemented** (S02) | Two `CM_Register_Notification` subscriptions (device instances, device interfaces); callbacks observed on the reference machine (`scripts/smoke/device-notification-probe.ps1`) |
+| Removal notification observed on real hardware | **Implemented** (S02) | `DEVICEINTERFACEREMOVAL` delivered for `Disable` and `pnputil /remove-device`; `DEVICEINSTANCEREMOVED` was never observed on this machine (`dropped_notifications` stayed 0), which is why the interface subscription exists (D-022) |
+| Presence decision on hardware | **Implemented** (S02) | `removed serial:… (notified)` after `REMOVAL_SETTLE`, `arrived serial:…` after the rescan, and nothing at all for a device that was only disabled |
+| Physical unplug, replug and port change classified on hardware | **Not tested** | Needs a cable on a machine with the agent running |
 
 ### 6.3 Explicitly rejected shortcuts
 
@@ -219,6 +245,7 @@ one actually stands, so that a reader does not have to infer it.
 - **Trusting a `pc_id` supplied by the agent.** Rejected: identity is derived from the credential.
 - **Disabling TLS "because it is only a LAN".** Rejected: a venue LAN is shared with customers and staff devices and is not a trusted medium.
 - **JWT sessions with client-side role claims.** Rejected for v1 in favour of server-side sessions, which are revocable immediately — see DECISIONS D-007.
+- **Keylogging, screen capture, clipboard capture or a remote shell.** Not implemented and not planned. The agent reads device metadata and host health; a capability of that kind is a product violation, not a feature (AGENTS.md §3.4).
 
 ---
 

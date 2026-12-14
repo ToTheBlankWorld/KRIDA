@@ -61,14 +61,50 @@ For each device:
 2. Plug the device. Record the observed event, identity key, evidence tier and category.
 3. Unplug the device. Record the observed event and its classification.
 4. Re-plug into a **different** port. Record whether the identity key is stable, and if not, at which evidence tier it changed.
-5. Repeat the unplug/re-plug inside the verification window and confirm no alert is raised.
-6. Repeat outside the window and confirm the correct alert is raised.
+5. Re-plug while the removal is still pending (inside the three-second debounce) and confirm nothing is announced: the pending removal is cancelled, because no removal had been announced either.
+6. Repeat with the device away past the debounce and confirm the removal is announced, and that the return is announced as a new arrival after the arrival settle.
 7. For hubs: unplug the hub and confirm one hub-level signal rather than one signal per child.
 8. For receivers: confirm the receiver is classified as a receiver and that no phantom mouse or keyboard is created.
 
 ### 3.3 Evidence
 
 Each run produces: agent log excerpt, the JSON of the emitted events, the resulting inventory state, and a screenshot of the dashboard state where applicable. Evidence is attached to the stage report; a summary table goes into `PROJECT_STATUS.md`.
+
+### 3.4 Supervised device change when nobody can touch the hardware
+
+A workstation administered remotely cannot have a cable pulled during the observation window, and "we will test it someday" is not a verification. `scripts/smoke/device-notification-probe.ps1` (elevated) therefore changes the device tree from software and checks that the agent noticed:
+
+1. It selects a peripheral whose driver class is on an allow list — mass storage, camera, media — and refuses keyboards, mice, HID collections, network adapters, display adapters and system devices, so it can never cut the input or the network path of the machine it runs on. `-InstanceId` overrides the selection.
+2. It starts `cargo run -p krida-agent --example probe` with `KRIDA_PROBE_SECONDS`, waits for the probe's `watching` marker plus six seconds, then applies `-Method Disable` (disable/re-enable), `-Method Restart` (driver restart) or `-Method Remove` (`pnputil /remove-device`, then `/scan-devices`).
+3. It asserts that the kernel delivered at least one notification, then judges the monitor's decision
+   against the method: `Remove` deletes the device node, so a removal and a later arrival must both be
+   announced; `Disable` and `Restart` leave the device enumerated, so cancelling the pending removal and
+   announcing nothing is the correct outcome, not a missing one. It waits 25 s after the change — past
+   `SILENT_DISAPPEARANCE_GRACE` — so a missing notification cannot turn the run into a pass, and it
+   restores the device and verifies it is back.
+
+Two timing traps make a naive version of this procedure lie, and both were hit during the stage. Change
+the device before the monitor's initial inventory has passed `ARRIVAL_SETTLE` and the device was never
+announced present, so its removal is correctly not announced either: the run then says nothing about the
+removal path. Wait less than `SILENT_DISAPPEARANCE_GRACE` after a removal and a missing notification
+cannot be told apart from a cancelled one. The script waits six seconds before and 25 s after.
+
+What each level can and cannot prove:
+
+| Claim | Hardware probe | Mock source |
+| --- | --- | --- |
+| The kernel delivers device notifications to the registered callback | Yes | No |
+| A notification wakes the loop and causes a re-enumeration | Yes | Yes |
+| The monitor announces a removal and the return that follows | Yes — `Remove` | Yes |
+| A device that is disabled but still enumerated is not reported as lost | Yes — `Disable` | Yes |
+| A physical unplug and replug is classified correctly | **No** — needs a cable | Pipeline only |
+| Identity survives a move to another port | **No** — needs a cable | Pipeline only |
+
+`Disable` and `Restart` leave the device node enumerated: the notifications arrive, and the monitor's
+next snapshot cancels the pending removal, which is the correct answer for a device an administrator
+disabled or a driver that restarted. `Remove` deletes the node; the probe saw the inventory fall to
+three peripherals, announced the removal as `notified` after `REMOVAL_SETTLE`, and announced the
+arrival after the rescan. The verbatim output of each run is recorded in `PROJECT_STATUS.md` §5.4.
 
 ---
 

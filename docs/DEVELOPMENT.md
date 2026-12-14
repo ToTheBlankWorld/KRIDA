@@ -67,7 +67,8 @@ cargo test --workspace
 | Lint | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` |
 | End-to-end smoke run against a live server | `powershell -File scripts/smoke/functional-smoke.ps1` |
 | Security probes against a live server | `powershell -File scripts/smoke/security-probes.ps1` |
-
+| Enumerate the real Windows device tree | `cargo run -p krida-agent --example probe` (`KRIDA_PROBE_SECONDS` sets the watch window) |
+| Hardware notification probe (elevated) | `powershell -File scripts/smoke/device-notification-probe.ps1` — see [TESTING_STRATEGY §3.4](TESTING_STRATEGY.md) |
 | Generate docs | `cargo doc --workspace --no-deps --document-private-items` |
 | Dependency advisories | `cargo audit` |
 | Licence and dependency policy | `cargo deny check` |
@@ -105,7 +106,7 @@ pulls a load generator into a release build:
 | Path | What it is |
 | --- | --- |
 | `scripts/perf-load/` | Standalone Rust load generator (own `[workspace]` table). See [TESTING_STRATEGY.md §5](TESTING_STRATEGY.md). |
-| `scripts/smoke/` | PowerShell scripts that drive a running server end to end. |
+| `scripts/smoke/` | PowerShell scripts that drive a running server end to end, and the elevated hardware probe that changes one peripheral while the agent watches. |
 
 ```powershell
 cargo build --release --manifest-path scripts/perf-load/Cargo.toml --target-dir target/perf-load

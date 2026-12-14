@@ -10,10 +10,13 @@
 #![deny(missing_debug_implementations)]
 
 pub mod alert;
+pub mod classify;
 pub mod device;
 pub mod error;
 pub mod event;
 pub mod ids;
+pub mod inventory;
 pub mod meta;
+pub mod presence;
 pub mod protocol;
 pub mod rbac;

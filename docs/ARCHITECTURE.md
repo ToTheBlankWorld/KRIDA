@@ -148,7 +148,7 @@ Constraints: this crate has **no** `tokio`, no `sqlx`, no `windows`, no filesyst
 | Thread | Purpose | Idle cost |
 | --- | --- | --- |
 | SCM dispatcher | Windows service control events; must return within ~30 s | Blocked on `SERVICE_CONTROL` |
-| Device notification | Owns `CM_Register_Notification`; runs a Win32 message pump | Blocked in `GetMessage` |
+| Device notification | Owns the Configuration Manager registrations; the callback only queues | Invoked by Windows on a system thread |
 | Tokio runtime (2 workers) | Health sampling, transport, timers | Parked |
 
 Device monitoring is **event-driven**; there is no enumeration polling loop. Enumeration happens on: service start, device arrival, device removal, and explicit resync requests. A full `SetupAPI` enumeration is O(milliseconds) and runs only when something actually changed.
@@ -160,6 +160,8 @@ Device monitoring is **event-driven**; there is no enumeration polling loop. Enu
 **Secrets at rest.** The agent credential is sealed with Windows DPAPI at machine scope (`CryptProtectData` with `CRYPTPROTECT_LOCAL_MACHINE`), stored under `%ProgramData%\KRIDA\`. The raw secret is never written to disk, logs or crash dumps.
 
 **Least privilege.** The service account is `NT AUTHORITY\LocalService` where possible. SetupAPI enumeration of device properties and `CM_Register_Notification` do not require administrative rights; only installation/uninstallation does. This is verified in Stage 03 and documented with the required Windows rights.
+
+**Implemented in Stage 02.** The crate now contains the Windows-free half — the `platform::DeviceSource` trait, `platform::mock::MockDeviceSource`, `inventory::assemble` and `monitor::Monitor` — and `platform::windows`, the SetupAPI and Configuration Manager implementation behind the trait. The agent registers **two** Configuration Manager subscriptions: device instances (arrival, and removal where the driver reports it) and device interfaces for all classes (which is what reports a removal on the reference machine, D-022). Both callbacks only push into one bounded queue; the monitor turns a batch of notifications into one re-enumeration. Interface notifications carry a symbolic link and are normalised to an instance identifier, and are accepted only for external buses. Not built yet: the service host, the outbox, the transport worker and the health sampler (Stages 03 and 05).
 
 ### 3.3 `krida-server` — the central server
 
@@ -328,42 +330,67 @@ Treating a HID collection as the asset produces duplicate inventory rows, false 
 
 Identity is computed from the strongest available evidence, in descending confidence:
 
-| Priority | Evidence | Example key | Confidence |
+| Tier | Evidence | Example key | Confidence |
 | --- | --- | --- | --- |
-| 1 | USB serial number | `usb:046d:c547:sn=3F9A21C0` | High — survives port changes |
-| 2 | USB topology path (parent hub + port chain) | `usb:046d:c547:path=1-3.4` | Medium — survives reboot, not replug |
-| 3 | Instance ID normalised (port tokens stripped) | `usb:046d:c547:inst=5&2F4A1B3C` | Low — changes with port/session |
-| 4 | VID/PID + friendly name | `usb:046d:c547:model=G502` | Very low — ambiguous across identical units |
+| `serial` | Manufacturer serial number | `serial:4F2A9C11` | High — survives port changes |
+| `topology` | Physical location path from the device tree | `topology:PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(6)` | Medium — survives reboot, not a port change |
+| `instance` | Instance identifier with port tokens stripped | `instance:usb\vid_046d&pid_c547\5&2a1b4c3d&0&1` | Low — changes with port and session |
+| `hardware` | VID/PID only | `hardware:046d:c547` | Very low — ambiguous between identical units |
 
-The identity key always records which evidence tier produced it, so the UI can express confidence instead of implying false precision. Two identical mice on two PCs are distinguished by their PC UUID; two identical mice on one PC are distinguished only if they expose serials.
+The identity key always records which tier produced it, so the UI can express confidence instead of implying false precision. Two identical mice on two PCs are distinguished by their PC UUID; two identical mice on one PC are distinguished only if they expose serials.
 
-### 6.3 Receiver and composite handling
+Implemented in `krida-core`: `DeviceIdentity::resolve` (`device.rs`) picks the tier; `serial_from_instance_id` (`inventory.rs`) extracts the serial. The serial is read from the USB **instance identifier** (`USB\VID_046D&PID_C547\4F2A9C11`), because that is where Windows records the descriptor string. The same identifier also carries a port-derived segment (`5&2A1B4C3D&0&1`) that has the shape of a serial and is not one, so the extractor rejects that form, all-zero and known placeholder values, and implausibly short values: a device without a serial falls to the topology tier instead of receiving a key that changes every time it is moved.
 
-- A physical device that exposes multiple HID collections is collapsed into one inventory entry.
-- A device matching known 2.4 GHz receiver signatures (multi-collection HID with no serial, vendor receiver name pattern) is classified `WirelessReceiver` and **is not** reported as a mouse or keyboard.
-- Children of such a receiver are attached to it but never promoted to independently tracked assets.
-- Bluetooth peripherals use the Bluetooth address as identity and are distinguished from USB devices with the same VID/PID.
-- This classification is heuristic. The dashboard surfaces the classification and the evidence for it, and lets the owner correct it; a heuristic is never presented as ground truth.
+### 6.3 Assembly: one physical device, one row
+
+`krida-agent`'s `inventory::assemble` turns the raw enumeration into the peripheral list, and it is the only place that does:
+
+- **Composite families.** A node is folded into its parent when it is a HID collection (`HID\…`) or carries a function interface (`&MI_`, `&COL`) **and** reports the same VID/PID as the parent. A hub's downstream device reports its own identifiers and stays a separate asset. Identity is resolved once, from the head of the family: an interface child has no serial of its own, so resolving it separately would invent a port-derived key for a device that has one.
+- **Classification** runs on every node of the family and the strongest signal wins, because the parent of a composite device reports only "USB Composite Device" while the interface's hardware ID is what says `HID_DEVICE_SYSTEM_MOUSE`. Signals, strongest first: driver class, hardware/compatible identifier, description, driver service.
+- **Infrastructure is not inventory.** Root hubs, host controllers, ACPI firmware devices, software-enumerated nodes (audio endpoints, print queues) and anything not reachable through an external bus (USB, Bluetooth, SD, IEEE 1394, WPD, USB printing) are dropped. A device is inventory only if it can leave the building; a root hub cannot. The drop count is reported (`examined` vs `infrastructure_count`), so a rule that starts discarding real peripherals is visible rather than silent.
+- A device matching a 2.4 GHz receiver signature is classified `Receiver`, renamed, and its HID collections are suppressed rather than promoted to a phantom mouse or keyboard; the suppressed count is recorded. Hubs remain rows, and their children link to them as `parent`.
+
+Two limits are deliberate. A USB device soldered to the board (an internal card reader, a fingerprint reader on the same internal bus) is indistinguishable from a peripheral by bus alone and is reported. A receiver whose descriptor does not carry a vendor signature is classified as an ordinary device until the owner corrects it. One gap remains: Bluetooth peripherals are recognised as external, but their identity is not yet resolved to the Bluetooth address and falls back to the instance tier (Stage 03).
 
 ### 6.4 Disconnection classification
 
-Removal of a device is an *observation*, not a conclusion. The state machine applies, in order:
+Removal of a device is an *observation*, not a conclusion. Windows does not emit "the customer took the mouse"; it emits a stream of node changes, and the same physical event can produce several of them. The rules that turn that stream into arrivals and removals live in `krida-core/src/presence.rs` as a pure state machine with no clock of its own: every call carries the current instant, so tests drive time deterministically and the agent supplies its monotonic clock.
 
-1. **Immediate local facts** — did the parent USB device disappear, or only a child interface? Is the parent hub still present?
-2. **Verification window** (configurable, default 30 s) — does the identity reappear within the window?
-3. **Correlated context** — is a system shutdown in progress? Is the machine rebooting? Did the agent itself lose connectivity to the server at the same moment (which would make remote classification unreliable, not the device suspect)?
-4. **Session context** — is a paying customer currently on the PC, and was that customer the last actor?
-
-Only after these do we emit a `RegisteredDeviceDisconnected` event with the evidence attached. Whether it becomes a security alert depends on venue policy (Stage 06).
-
-| Observed | Classification | Default alert |
+| Constant | Value | Why |
 | --- | --- | --- |
-| Device returns within window, same identity | `TransientReset` | No |
-| Parent hub disappears | `HubDisconnected` | Yes — one alert for the hub, children suppressed |
-| Registered device gone, no return, in session | `RegisteredDeviceRemoved` | Yes, severity by category |
-| Registered device gone, no session | `RegisteredDeviceRemoved` | Yes, lower severity |
-| Agent exits before flushing (shutdown) | `AgentShutdown` | No — closes open session instead |
-| Unknown USB arrives | `UnknownDeviceAttached` | Informational/Medium by policy |
+| `ARRIVAL_SETTLE` | 2 s | A device must be seen for this long before its arrival is announced, so a composite device is not reported before its children have enumerated. |
+| `REMOVAL_SETTLE` | 3 s | A device Windows *announced* leaving must stay away this long before the removal is reported. Longer than a driver restart, shorter than a person closing a session. |
+| `SILENT_DISAPPEARANCE_GRACE` | 15 s | A device that stops appearing in the enumeration **without** a removal notification gets this much longer, because the agent was told nothing and a single missed enumeration must not be enough. |
+
+Transitions: staged → present when the settle elapses; present → lingering on a removal notification or on absence from an enumeration; lingering → removed after the debounce that matches the reason (`notified` 3 s, `silent` 15 s); lingering → present when the device returns, and **nothing is announced**, because the removal it was waiting out was never announced either. A device that vanishes before it was ever announced is forgotten rather than reported, so no removal is announced for a loss that never happened. A device that returns *after* its removal was announced is a new arrival and passes through `ARRIVAL_SETTLE` like any other. When a parent is removed in the same batch, its children are suppressed: one unplugged hub is one event, not seven, while a child that leaves on its own is still reported. A clock that steps backwards is treated as zero elapsed, so an NTP correction delays an alert by one interval instead of forever.
+
+The four questions the model asks, and where each stands:
+
+| Question | Status |
+| --- | --- |
+| Did the parent disappear, or only a child interface? | **Implemented** — composite assembly and parent links in `inventory.rs` |
+| Does the identity reappear before its removal is announced? | **Implemented** — `PresenceTracker` cancels the pending removal silently |
+| Is a shutdown or reboot in progress? | **Not implemented** — Stage 03 (service lifecycle) |
+| Is a customer on the PC, and was that customer the last actor? | **Not implemented** — needs session data (Stage 07) |
+
+Consequently the event classifications and alert defaults below are the target model, not all of it shipped:
+
+| Observed | Classification | Status |
+| --- | --- | --- |
+| Device returns within the window, same identity | Transient reset, nothing announced | **Implemented** |
+| Parent hub disappears | One announcement for the hub, children suppressed | **Implemented** |
+| Registered device gone, no return | Removal announced with `notified` or `silent` reason | **Implemented** as the primitive; the registered-device and severity policy that turns it into an alert is Stage 06 |
+| Agent exits before flushing (shutdown) | `AgentShutdown` — closes the session instead of alerting | **Not implemented** — Stage 03 |
+| Unknown USB arrives | `UnknownDeviceAttached` | **Not implemented** — needs the registered-device set (Stage 06) |
+
+### 6.5 Monitor loop
+
+`krida-agent/src/monitor.rs` wires source → `assemble` → `PresenceTracker` and contains no Win32:
+
+- Each `step` drains at most `MAX_NOTIFICATIONS_PER_STEP` (128) notifications and enumerates at most once for the batch; a notification is a hint to re-read the tree, not a fact about it.
+- Notifications wake the loop; a full enumeration also runs every `DEFAULT_RESYNC_INTERVAL` (60 s), so a missed callback degrades into a delayed observation instead of a permanent blind spot.
+- Dropped notifications are counted by the source and carried on the snapshot, so a saturated queue is visible in telemetry rather than inferred from a missing event.
+- The step reports its presence decisions, whether it enumerated, how many notifications it consumed and how many the platform dropped, and the current inventory is readable between steps.
 
 ---
 

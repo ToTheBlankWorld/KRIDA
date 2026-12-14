@@ -175,7 +175,7 @@ Build the native, event-driven device monitoring core that the entire product de
 - Category classification: mouse, keyboard, headset, controller, webcam, storage, wireless receiver, composite, unknown.
 - Receiver detection and child suppression.
 - Event normalisation into `DeviceArrived` / `DeviceRemoved` / `DeviceChanged` with evidence.
-- Device state table with debounce and verification window.
+- Device state table with an arrival settle, a removal debounce that distinguishes an announced removal from a silent disappearance, and no separate verification window (D-020).
 - A clearly separated `MockDeviceSource` behind a trait for tests and CI, never presented as hardware validation.
 
 ### Architecture decisions
@@ -207,10 +207,14 @@ Build the native, event-driven device monitoring core that the entire product de
 - Memory footprint of the state table at 64 devices.
 
 ### Completion criteria
-- [ ] Verified on real Windows hardware with at least four peripheral categories.
-- [ ] Receiver and composite handling demonstrated with evidence.
-- [ ] Idle CPU and RAM measured and recorded in PROJECT_STATUS.
-- [ ] Known limitations (Bluetooth variance, vendor-specific receivers) documented.
+- [x] Verified on real Windows hardware with at least four peripheral categories. (Enumerated and
+      classified: mouse, keyboard, webcam, storage.)
+- [ ] Receiver and composite handling demonstrated with evidence. (Composite: yes, on the reference
+      machine. Receiver: no receiver was present, so only the unit tests cover it.)
+- [ ] Idle CPU and RAM measured and recorded in PROJECT_STATUS. (Idle CPU over 10 minutes and the
+      process working set are recorded; the state table's own footprint at 64 devices is not measured —
+      PROJECT_STATUS §5.6.)
+- [x] Known limitations (Bluetooth variance, vendor-specific receivers) documented.
 
 ### Git commit strategy
 `feat(agent): add Windows device notification monitor`, `feat(agent): implement device identity and classification`, `feat(agent): add receiver and composite suppression`, `test(agent): add device state machine tests`.
@@ -396,7 +400,7 @@ Turn raw events into correct, deduplicated, explainable alerts with a full lifec
 ### Functional tests
 - Registered mouse removal in session produces a high-severity alert.
 - Removal outside a session produces a lower-severity alert.
-- Reinsertion within the verification window produces no alert.
+- Reinsertion inside the correlation window (server-side, still to be defined) produces no alert.
 - Hub removal produces one alert, not one per child.
 - Alert acknowledgement and resolution persist with actor and timestamp.
 

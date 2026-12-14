@@ -32,7 +32,7 @@ Everything runs on the venue's own local network. No internet connection, no clo
 
 ### The design principle that keeps it honest
 
-A device disappearing is **not** proof of theft. Dongles get reseated, hubs lose power, drivers reset, machines reboot, and laptops suspend. KRIDA classifies each disconnection against context — parent hub, session state, verification window, correlated system events — and only escalates what is genuinely unexplained. The owner gets signal, not noise.
+A device disappearing is **not** proof of theft. Dongles get reseated, hubs lose power, drivers reset, machines reboot, and laptops suspend. KRIDA classifies each disconnection against context — parent hub, session state, removal debounce, correlated system events — and only escalates what is genuinely unexplained. The owner gets signal, not noise.
 
 ---
 
@@ -79,8 +79,8 @@ KRIDA/
 ├── Cargo.toml              Rust workspace manifest
 ├── crates/
 │   ├── krida-core/         Domain model, protocol contracts, shared errors (no I/O)
-│   ├── krida-agent/        Windows service agent                    (planned)
-│   ├── krida-server/       Central server binary                    (planned)
+│   ├── krida-agent/        Device detection engine (service host: Stage 03)
+│   ├── krida-server/       Central server binary
 │   └── krida-cli/          Operator CLI for provisioning            (planned)
 ├── web/                    React dashboard                          (planned)
 ├── docs/                   Architecture, security, roadmap, testing
