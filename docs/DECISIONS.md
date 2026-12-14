@@ -552,3 +552,125 @@ an operator.
   `STOPPED` before deleting, and a stop request that arrives while the service is still starting is
   retried rather than ignored. Returning success while a live agent remains would be the worst
   possible report.
+
+---
+
+## D-032: The venue issues its own CA and the agent trusts nothing else
+
+**Status:** Accepted · **Stage:** 05
+
+**Context.** A venue is a LAN, usually with no DNS name, no public certificate and no administrator
+who can operate Let's Encrypt. The agent only ever talks to one server, so public trust is not merely
+unnecessary — it is the wrong shape. If the agent trusts the Windows store, any CA that the store
+trusts can impersonate the venue server to it, and a stolen agent credential handed to
+`https://krida.example` is then readable by whoever owns the certificate. The threat this must stop is
+on-path on the venue LAN (T-05) and a redirection of the agent to an attacker's server.
+
+**Decision.** `krida-server init <dir>` generates a venue CA (`venue-ca.pem` / `venue-ca.key`, 10-year
+validity) and a server leaf signed by it, valid for the names in `KRIDA_TLS_NAMES`. The default is
+`localhost` alone, which is right for a development machine and wrong for a venue, so a LAN deployment
+must set it (for example `localhost,krida.lan,127.0.0.1`) before generating. The private keys are created
+empty, given an ACL that names only Administrators, SYSTEM and owner rights, and written afterwards, so a
+key never exists under an inherited read permission. The server terminates TLS with `axum-server` +
+`bind_rustls`, and refuses to listen on a non-loopback address in plaintext: `ensure_listener_is_safe`
+makes "TLS on a LAN address" the only configuration that starts. The agent loads `server.ca_cert` and
+builds its client with `tls_certs_only`, so the venue CA is its **only** root, and sets `https_only(true)`
+for any non-loopback URL.
+
+**Consequences.**
+
+- *Positive*: an agent configured for one venue cannot be enrolled or redirected by a certificate from
+  another CA, public or private. The smoke harness proves both directions: the operating system
+  rejects the venue certificate (`SEC_E_UNTRUSTED_ROOT`), and an agent pinned to an unrelated CA never
+  completes a handshake and never writes a credential (`PROJECT_STATUS.md` §7).
+- *Negative*: certificate rotation is an operator action, and a venue CA private key is a high-value
+  file on the server host. `init` refuses to overwrite an existing directory, applies a
+  three-principal ACL to every private key, and never encrypts the key with a passphrase — a service
+  account must be granted read access explicitly if the server does not run as the account that ran
+  `init`. Losing the CA means re-enrolling every PC, which is documented rather than automated.
+- *Rejected alternative*: trusting the public store plus hostname verification. It would let the venue
+  run without managing a CA, but it moves the trust anchor to every CA on the internet, and a LAN
+  venue has no public name to verify anyway.
+- *Deferred*: mTLS with per-agent client certificates (D-004). The credential in D-033 identifies the
+  PC; a client certificate would additionally bind the transport. The bearer credential is
+  sufficient for 1.0 and mTLS remains an additive path.
+
+---
+
+## D-033: The agent credential is sealed with DPAPI and its file is restricted to the agent's account
+
+**Status:** Accepted · **Stage:** 05
+
+**Context.** The agent holds a bearer secret that is enough to write events as that PC. On a gaming
+PC the people at the keyboard are the untrusted party, and the disk may be removed. A plaintext file
+in `ProgramData` would be readable by any local user and by anyone who mounts the disk elsewhere. The
+other half of the problem is the write itself: a crash mid-write must not leave a truncated credential
+that the agent then reads as valid.
+
+**Decision.** `credential.bin` is a small JSON document (`version`, `pc_id`, `secret`) sealed with
+`CryptProtectData` and `CRYPTPROTECT_LOCAL_MACHINE`, so the ciphertext is bound to the machine and can
+be unsealed by the service account without a logged-on user. The file is written to
+`.<name>.<pid>.tmp` in the same directory, the ACL is set on the empty temporary file — `OWNER RIGHTS`,
+`SYSTEM`, `Administrators` and `LOCAL SERVICE`, with inheritance removed — and only then is it
+`fs::rename`d over the destination. Rename on the same volume is atomic, so a reader either sees the
+old credential or the new one.
+
+**Consequences.**
+
+- *Positive*: copying the file to another machine yields nothing usable; copying it on the same machine
+  requires the machine key, which requires local administrator or SYSTEM. The ACL is applied before any
+  secret bytes exist in the file, so there is no window in which the content is protected by inheritance
+  alone.
+- *Negative*: DPAPI machine scope means an attacker who reaches SYSTEM on the box can unseal the
+  credential. That is accepted: SYSTEM can already read the agent's memory, and the credential is
+  revocable from the dashboard in one action.
+- *Negative*: the sealed file is not portable across a re-image. Re-imaging a PC requires re-enrolment,
+  which is the same action as a hardware replacement and is documented in the deployment notes.
+- *Verified*: unit tests cover seal/unseal round-trip, a tampered ciphertext returning an error rather
+  than garbage, and the credential store's save/load/delete. The smoke harness asserts that
+  `credential.bin` on disk is not JSON (`PROJECT_STATUS.md` §7).
+
+---
+
+## D-034: Rotation is driven by file age, revocation replaces the digest, and `Rejected` is terminal
+
+**Status:** Accepted · **Stage:** 05
+
+**Context.** Three lifecycle questions had to be answered together, because each one decides what the
+agent does on the next poll: when does a credential expire, what happens to queued events when it is
+revoked, and how does an agent stop being a load generator once it is no longer wanted.
+
+**Decision.**
+
+- **Rotation** is time-based and stateless on the agent: if `credential.bin`'s modification time is
+  older than `server.rotate_after_hours` (default 720 h), the agent calls
+  `POST /api/v1/agent/credential/rotate` at the start of its next poll. The server issues a new secret,
+  stores only its SHA-256 digest, and returns the secret once. The agent seals it over the old file.
+  No rotation counter or schedule is stored anywhere.
+- **Revocation** sets `pcs.revoked_at` and overwrites `credential_hash` with the digest of a random
+  secret that is immediately discarded. The old secret therefore cannot be found by any query, and
+  every credential lookup filters `revoked_at IS NULL`, so the check does not depend on a code path
+  remembering to look at a second column.
+- **Failure is a state machine.** `Disabled` → `Unenrolled` → `Online`, plus `Rejected` when the server
+  answers 401. `Rejected` is terminal: the agent deletes the sealed file, logs that enrolment is
+  required, and stops calling. A 401 with no configured token is re-enrolment-impossible and therefore
+  terminal too, rather than a retry loop.
+
+**Consequences.**
+
+- *Positive*: a revoked PC goes quiet within one heartbeat interval instead of retrying forever, and
+  the operator sees `revoked_at` in the fleet response. Rotation needs no new state and survives a
+  restart, because the file's own timestamp is the schedule.
+- *Positive*: because revocation replaces the digest rather than deleting the row, the PC keeps its
+  history and its audit trail; the fleet still lists it, marked revoked.
+- *Negative*: rotation is as coarse as the file's mtime. Copying the file resets the schedule, and a
+  registry or backup tool that rewrites the file would trigger an early rotation — harmless, because
+  rotation is cheap.
+- *Negative*: a clock jump forward ages the credential and triggers a rotation; a jump backward delays
+  one. Neither breaks authentication, because the server does not expire the old secret on its own.
+- *Verified*: the smoke harness ages the file by two days, observes the rotation, confirms the server
+  recorded `credential_rotated_at`, restores the pre-rotation file and observes the 401, the deletion
+  and the absence of further heartbeats (`PROJECT_STATUS.md` §7).
+- *Deferred*: a scheduled *server-driven* expiry (the server refusing a credential older than N days)
+  is not built. It would let an operator force rotation without wall-clock cooperation from the agent,
+  and it belongs with the same rotation policy work as Stage 11's credential hardening.

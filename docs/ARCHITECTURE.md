@@ -335,20 +335,33 @@ racing agents cannot both consume the same token.
 
 Properties: no shared secret ships in the binary; tokens are single-use and expire after 24 hours by
 default (configurable 1 h – 30 d); the credential is generated server-side from the OS CSPRNG and
-returned exactly once. The exchange is **not yet** over TLS — that is Stage 05, and until then the
-credential can be observed by anyone on the same segment. This is a real limitation of the current
-build, not a hypothetical one. An agent that presents a valid secret for PC A can only ever write data
-for PC A — the PC identity is derived from the credential lookup, never from a body field.
+returned exactly once. **Implemented over TLS as of Stage 05.** The exchange happens on a listener
+terminated by the venue certificate, so the credential is not observable on the segment. An agent that
+presents a valid secret for PC A can only ever write data for PC A — the PC identity is derived from the
+credential lookup, never from a body field.
+
+The agent stores the credential sealed by DPAPI in its data directory, with an ACL applied to the empty
+temporary file before the secret is written and an atomic rename into place. It rotates the secret when
+that file is older than `server.rotate_after_hours`, and a revoked PC is told to stop rather than to
+retry (DECISIONS D-033, D-034).
 
 ### 5.3 TLS and certificate strategy
 
 KRIDA runs a small local PKI so that encrypted transport does not depend on internet reachability or public DNS:
 
-- `krida-server init` (Stage 05) generates a venue root CA and a server certificate.
-- The root CA private key is written only to the server host, permissions-restricted, and is used solely to issue/renew the server certificate.
-- Agents ship with **certificate pinning to the venue CA** configured at enrollment, so a share-level man-in-the-middle cannot simply present a different certificate — the agent trusts one specific CA or one specific SPKI hash.
-- The dashboard is served with the same server certificate. The deployment guide documents installing the venue CA into the owner workstation's trust store so that browsers accept the certificate without warnings.
-- Plain HTTP is available only on loopback and only in the `development` profile.
+- `krida-server init` (**implemented**) generates a venue root CA and a server certificate signed by it.
+- The root CA private key is written only to the server host. `init` creates it empty, tightens its ACL
+  to Administrators, SYSTEM and owner rights, and only then writes the key, so it never exists under an
+  inherited read permission. It is not passphrase-protected, and a server that runs as a dedicated
+  service account needs that account granted read access explicitly (D-032).
+- Agents **pin the venue CA** as their only root: `Transport` is built from `server.ca_cert` with
+  `tls_certs_only`, so a share-level man-in-the-middle presenting any other certificate fails the
+  handshake, public CA or not.
+- The listener refuses to bind a non-loopback address without TLS (`ensure_listener_is_safe`), so the
+  LAN port and the certificate cannot get out of step.
+- The dashboard will be served with the same server certificate (Stage 07). The deployment guide documents
+  installing the venue CA into the owner workstation's trust store so that browsers accept it.
+- Plain HTTP is available only on loopback.
 
 Rationale and rejected alternatives are recorded in [DECISIONS.md](DECISIONS.md#d-005-tls-with-a-venue-local-ca-instead-of-plain-http-on-the-lan).
 
@@ -446,7 +459,7 @@ Consequently the event classifications and alert defaults below are the target m
 
 - Base path `/api/v1`. Major version in the path; breaking changes require a major bump and a documented migration window.
 - JSON over HTTPS. `Content-Type: application/json` is required; its absence is a distinct error code, not a parse failure.
-- **Implemented:** JSON over plain HTTP. TLS termination is Stage 05 and does not exist yet — the listener binds to `127.0.0.1` for exactly that reason.
+- **Implemented (S05):** JSON over TLS, terminated with the venue certificate; a plaintext listener is refused on any non-loopback address. The agent pins the venue CA and enforces HTTPS off loopback.
 - **Implemented:** the protocol version travels in the request body (`protocol_version`), not in a header. A batch with the wrong version returns `400 unsupported_protocol`. The planned header-based negotiation with `426 Upgrade Required` is **not** implemented.
 - **Implemented:** errors are `application/json` with `{"code": "…", "message": "…"}`. Stable codes: `unauthorized`, `permission_denied`, `not_found`, `malformed_payload`, `missing_content_type`, `invalid_request`, `invalid_enrollment_token`, `unsupported_protocol`, `internal_error`. RFC 9457 `problem+json` was considered and **not** adopted; the custom envelope is smaller and the codes are the contract.
 - **Not implemented:** `X-Request-Id` propagation. Requests are traced by `tracing` spans, but no request identifier is echoed to the client yet.
@@ -462,7 +475,7 @@ Consequently the event classifications and alert defaults below are the target m
 | POST | `/agent/events` | agent secret | **Implemented** — batched events, idempotent per event id |
 | PUT | `/agent/inventory` | agent secret | Not implemented |
 | GET | `/agent/config` | agent secret | Not implemented |
-| POST | `/agent/credential/rotate` | agent secret | Not implemented — Stage 05 |
+| POST | `/agent/credential/rotate` | agent secret | **Implemented (S05)** — returns a new secret once and replaces the digest; the old secret stops working immediately |
 
 Agent authentication: `Authorization: Bearer <secret>`. The server hashes the presented secret with
 SHA-256 and resolves the PC with a single indexed lookup on `pcs.credential_hash`. A digest comparison
@@ -513,16 +526,19 @@ design notes elsewhere in this repository still describe the intended shape.
 | --- | --- | --- | --- |
 | `users` | Operators | `email` (unique on `lower(email)`), `password_hash` (Argon2id), `role`, `is_active` | Permanent; deactivated, never deleted |
 | `sessions` | Dashboard sessions | `token_hash` (SHA-256, unique), `expires_at`, `last_seen_at` | Rows follow the user (`ON DELETE CASCADE`); expiry sweep is Stage 11 |
-| `pcs` | Registered gaming PCs | `name`, `os_version`, `status`, `credential_hash` (unique), `last_seen_at` | Permanent |
+| `pcs` | Registered gaming PCs | `name`, `os_version`, `status`, `credential_hash` (unique), `last_seen_at`, `revoked_at`, `credential_rotated_at` | Permanent |
 | `enrollment_tokens` | One-time provisioning | `token_hash` (unique), `expires_at`, `used_at`, `used_by_pc` | 30 days |
 | `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present` | Permanent |
 | `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d; no purge job yet |
 | `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `acknowledged_by`, `resolved_by` | Permanent |
 | `audit_log` | Append-only admin trail | `actor_user_id`, `actor_kind`, `action`, `target_type`, `target_id`, `metadata` (jsonb), `ip` | Permanent |
 
-The agent credential lives on `pcs.credential_hash` rather than in its own table. One credential per
-PC is the only supported shape today; rotation (Stage 05) will need a second column or a table, and
-that is a migration, not a redesign of the identity model.
+The agent credential lives on `pcs.credential_hash` rather than in its own table, and a single
+credential per PC is the supported shape. Rotation (D-034) replaces that one digest and records
+`credential_rotated_at`; it does not create a second live secret, so no overlap column or table was
+needed. Revocation sets `revoked_at` and replaces the digest with one whose plaintext was discarded, so
+the PC keeps its row, its events and its audit trail while its old secret stops working (migration
+`0003_pc_revocation.sql`).
 
 ### 8.1 Integrity rules
 
@@ -591,11 +607,12 @@ Targets are **design budgets**. Rows marked *measured* have been verified; the r
 | Agent RAM | < 40 MiB working set | **measured:** 18.6 MiB working set, 7.8 MiB private after 3.5 min |
 | Server RAM | < 300 MiB steady state at 100 agents | not yet measured |
 | Server CPU | < 10 % of one core at 100 agents idle | not yet measured |
-| Cold service start | < 2 s to first heartbeat attempt | **partially measured:** the service reaches `RUNNING` in ~0.8 s; there is no heartbeat yet |
+| Cold service start | < 2 s to first heartbeat attempt | **partially measured:** the service reaches `RUNNING` in ~0.8 s (S03); in console mode the first enrolment completes 402–422 ms after the agent logs its start, including the TLS handshake and the credential write (S05). Service-start-to-first-heartbeat is not measured |
 
-Method, hardware and caveats: [TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). The measurements are
-single-machine loopback runs without TLS; they establish a floor for the server's own throughput, not
-a capacity claim for a deployed venue.
+Method, hardware and caveats: [TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). The Stage 04 throughput
+measurements are single-machine loopback runs *without* TLS; they establish a floor for the server's own
+throughput, not a capacity claim for a deployed venue. The Stage 05 transport numbers (with TLS) are in
+`PROJECT_STATUS.md` §7.5 and are end-to-end call times, not a capacity figure.
 
 ---
 

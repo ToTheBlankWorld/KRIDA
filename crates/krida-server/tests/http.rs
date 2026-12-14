@@ -56,6 +56,7 @@ impl Harness {
             heartbeat_interval_secs: 15,
             offline_after: std::time::Duration::from_secs(45),
             cookie_secure: false,
+            tls: None,
         };
 
         let state = AppState::new(pool.clone(), config);
@@ -566,4 +567,221 @@ async fn unknown_users_and_wrong_passwords_are_indistinguishable() {
     assert_eq!(known, StatusCode::UNAUTHORIZED);
     assert_eq!(known, unknown);
     assert_eq!(body_known, body_unknown);
+}
+
+/// Posts a heartbeat with an agent credential.
+async fn heartbeat(app: &axum::Router, credential: &str) -> StatusCode {
+    let value = format!("Bearer {credential}");
+    let (status, _, _) = send_with(
+        app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((header::AUTHORIZATION.as_str(), value.as_str())),
+        Some(json!({
+            "protocol_version": 1,
+            "agent_version": "0.1.0",
+            "uptime_secs": 1,
+            "device_count": 0,
+            "outbox_depth": 0
+        })),
+    )
+    .await;
+    status
+}
+
+/// Rotates the agent credential and returns the new secret.
+async fn rotate(app: &axum::Router, credential: &str) -> (StatusCode, String) {
+    let value = format!("Bearer {credential}");
+    let (status, body, _) = send_with(
+        app,
+        "POST",
+        "/api/v1/agent/credential/rotate",
+        Some((header::AUTHORIZATION.as_str(), value.as_str())),
+        Some(json!({})),
+    )
+    .await;
+    (
+        status,
+        body["credential"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn an_agent_can_rotate_its_credential_and_the_old_one_stops_working() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    let (_pc_id, credential, _token) = enrol(&app, &cookie, "Rotation PC").await;
+    assert_eq!(heartbeat(&app, &credential).await, StatusCode::OK);
+
+    let (status, rotated) = rotate(&app, &credential).await;
+    assert_eq!(status, StatusCode::OK, "rotation must succeed");
+    assert_ne!(rotated, credential, "the replacement must be a new secret");
+
+    assert_eq!(
+        heartbeat(&app, &credential).await,
+        StatusCode::UNAUTHORIZED,
+        "the replaced credential must stop working immediately"
+    );
+    assert_eq!(heartbeat(&app, &rotated).await, StatusCode::OK);
+
+    // Rotation is authenticated with the credential it replaces, so a
+    // credential that is already dead cannot mint a live one.
+    let (status, _) = rotate(&app, &credential).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The event is in the audit trail, attributed to the PC rather than to a
+    // system action, so the record distinguishes who did what.
+    let (status, body, _) = send(&app, "GET", "/api/v1/audit?limit=200", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = body["entries"].as_array().expect("entries");
+    let rotation = entries
+        .iter()
+        .find(|entry| entry["action"] == "agent.credential.rotate")
+        .expect("the rotation must be audited");
+    assert_eq!(rotation["actor_kind"], "agent");
+}
+
+#[tokio::test]
+async fn a_revoked_pc_cannot_authenticate_and_the_revocation_is_audited() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    let (pc_id, credential, _token) = enrol(&app, &cookie, "Revoked PC").await;
+    assert_eq!(heartbeat(&app, &credential).await, StatusCode::OK);
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/pcs/{pc_id}/revoke"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "revocation failed: {body}");
+    assert_eq!(body["revoked"], true);
+
+    assert_eq!(
+        heartbeat(&app, &credential).await,
+        StatusCode::UNAUTHORIZED,
+        "a revoked credential must not authenticate"
+    );
+    let (status, _) = rotate(&app, &credential).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "a revoked PC must not be able to rotate a dead credential into a live one"
+    );
+
+    // Events are refused for the same reason: the credential no longer names a
+    // PC, so the request never reaches the handler.
+    let (status, _, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({ "protocol_version": 1, "events": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The fleet view says so, rather than showing a PC that silently stopped
+    // reporting.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !body["pc"]["revoked_at"].is_null(),
+        "the PC must record when it was revoked: {body}"
+    );
+
+    // Revoking twice is a conflict rather than a silent success, so an operator
+    // retrying a failed request cannot mistake it for a second revocation.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/pcs/{pc_id}/revoke"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a second revocation must be refused: {body}"
+    );
+    assert_eq!(
+        body["code"], "already_revoked",
+        "the conflict must name its cause: {body}"
+    );
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/audit?limit=200", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = body["entries"].as_array().expect("entries");
+    let revocation = entries
+        .iter()
+        .find(|entry| entry["action"] == "pc.revoke")
+        .expect("the revocation must be audited");
+    assert_eq!(revocation["actor_kind"], "user");
+    assert_eq!(revocation["target_id"], pc_id);
+}
+
+#[tokio::test]
+async fn a_viewer_cannot_revoke_a_pc() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    let (pc_id, _credential, _token) = enrol(&app, &cookie, "Viewer Target").await;
+
+    let hash = hash_password(PASSWORD).expect("hash");
+    store::create_user(
+        &harness.pool,
+        "viewer-revoke@test.local",
+        "Viewer",
+        &hash,
+        Role::Viewer,
+    )
+    .await
+    .expect("viewer");
+
+    let (status, _, viewer_cookie) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "viewer-revoke@test.local", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let viewer_cookie = viewer_cookie.expect("cookie");
+
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/pcs/{pc_id}/revoke"),
+        Some(&viewer_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a viewer must not revoke a PC's credential"
+    );
 }

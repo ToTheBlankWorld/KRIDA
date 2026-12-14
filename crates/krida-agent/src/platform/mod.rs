@@ -18,6 +18,7 @@ use krida_core::inventory::DeviceRecord;
 
 use crate::error::PlatformError;
 
+pub mod dpapi;
 pub mod mock;
 pub mod service_host;
 

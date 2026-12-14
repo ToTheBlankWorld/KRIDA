@@ -57,3 +57,33 @@ max_files = 14
 [service]
 # Seconds between configuration checks.
 reload_secs = 30
+
+[server]
+# Base URL of the venue server. Leave empty to keep the agent local: it will
+# monitor and queue events but never send them.
+#
+# An https URL is required for anything other than loopback. The certificate is
+# checked against `ca_cert` only, never against the operating system's store.
+url = ""
+# The venue CA certificate, copied from the server's PKI directory
+# (venue-ca.pem). This is the agent's only trust anchor: without the matching
+# CA the handshake fails, which is the point.
+# ca_cert = 'C:/ProgramData/KRIDA/venue-ca.pem'
+# One-time enrolment token from the dashboard. Needed only until the PC has
+# enrolled; delete this line afterwards. It is not a credential and cannot
+# authenticate the agent on its own.
+# enrollment_token = ""
+# Seconds between heartbeats. The server may stretch this; its answer wins.
+heartbeat_secs = 15
+# Per-request timeout in seconds. Must be shorter than heartbeat_secs so one
+# stalled call cannot consume a whole interval.
+request_timeout_secs = 5
+# Events per upload batch.
+batch_size = 50
+# First retry delay after a network failure, and the ceiling it grows to.
+retry_base_secs = 2
+retry_max_secs = 300
+# Replace the credential once it is this old. The replacement is installed by
+# the agent itself, so a credential copied off a machine stops working without
+# interrupting the real one.
+rotate_after_hours = 720

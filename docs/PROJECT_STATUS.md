@@ -5,7 +5,7 @@
 | As of | 2026-12-14 |
 | Completed stages | **00, 01, 02, 03, 04** |
 | In progress | none — Stage 03 is complete except for the items listed in §6.9 |
-| Product readiness | Not production-ready. The server works, the agent runs as a Windows service on real hardware, and there is no transport and no dashboard. |
+| Product readiness | Not production-ready. The server works over TLS, the agent runs as a Windows service on real hardware and delivers events to it, and there is no dashboard. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -20,7 +20,7 @@
 | 02 | Windows Device Detection Engine | **Complete** with stated limitations | Detection engine only. §5 |
 | 03 | Windows Client Agent Service | **Complete** with stated limitations | Service host, durable outbox, live reload, health sampling, redacted logs. §6 |
 | 04 | Central Server Foundation | **Complete** | §4 |
-| 05 | Secure Agent Transport and Provisioning | Partially implemented | Enrolment, credentials, heartbeat, idempotent ingestion and revocation are in and tested (§4.3). **TLS and venue PKI are not** |
+| 05 | Secure Agent Transport and Provisioning | **Complete** with stated limitations | Venue PKI and TLS with pinned server identity, sealed agent credentials, rotation, revocation, heartbeat and duplicate-free offline drain, verified end to end on hardware. §7 |
 | 06 | Alert and Event Engine | Partially implemented | Removal, repeat and offline rules with dedupe and auto-resolve. Remaining rules and dashboard-side notification are pending |
 | 07–15 | Dashboard, health UI, sessions, hardening, performance, packaging, demonstration, readiness | Not started | |
 
@@ -35,10 +35,10 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine. 94 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL. Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, three alert rules, offline sweep, health endpoints |
-| `krida-agent` | Windows service. `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 79 unit tests. No transport yet — Stage 05 |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation, three alert rules, offline sweep, health endpoints |
+| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 100 unit tests |
 | `web/` | **Does not exist** |
-| Database | Two migrations apply cleanly from empty to a working schema |
+| Database | Three migrations apply cleanly from empty to a working schema |
 | Deployment | A development-compose file. No installer, no release artefact |
 
 ---
@@ -170,7 +170,7 @@ The fix path is `sqlx` 0.8.6 → 0.9.1, which resolves both (`libsqlite3-sys >=0
 `rsa ^0.10.0-rc.18`). That is a breaking upgrade of the server's data layer and belongs to a Stage 04
 follow-up; doing it inside a device-detection stage would put an untested data-layer migration in a
 commit whose report is about hardware. The gate is therefore reported as **failed**, with the
-reachability analysis above, and the item is carried in §7.
+reachability analysis above, and the item is carried in §8.
 
 `serde` was bumped 1.0.229 → 1.0.230 in this stage, which removed three `yanked` warnings.
 
@@ -484,57 +484,238 @@ marker absent and the outbox intact — every committed event was still readable
 | Physical unplug / port change on hardware | **Not tested** | Unchanged from Stage 02; needs a cable on the reference machine |
 | The agent refusing to run after a hand-damaged ACL | **Not tested** | The failure path is implemented and logged, but not exercised |
 | `redb` file behaviour at the 50 000-event cap | **Not tested** | Space is not reclaimed; the 38 MB figure is arithmetic from the measured record size |
-| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§7) |
+| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§8) |
 
 ---
 
-## 7. Known limitations
+## 7. Stage 05 verification results
+
+**Scope.** The two halves were connected: venue PKI and TLS on the server, a pinned HTTPS client, a
+sealed credential and a link state machine on the agent, plus rotation and revocation on both sides.
+Everything below was run on the reference Windows 11 machine (10.0.26300), release binaries, against
+PostgreSQL in the development container.
+
+### 7.1 Quality gate
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | **Passed** |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | **Passed**, 0 warnings |
+| Tests | `cargo test --workspace --features krida-server/integration` | **Passed**, 245 passed, 1 ignored, 0 failed |
+| Release build | `cargo build --release -p krida-server -p krida-agent` | **Passed** |
+| Dependency advisories | `cargo audit` | **Failed** — 2 vulnerabilities, 0 reachable in this build. §7.7 |
+
+Test suites, all green in this tree:
+
+| Suite | Tests | Result |
+| --- | --- | --- |
+| `krida-core` unit | 94 | **Passed** |
+| `krida-agent` unit | 100 (1 ignored) | **Passed** |
+| `krida-server` unit | 33 | **Passed** |
+| `krida-server` `tests/engine.rs` (integration) | 4 | **Passed** |
+| `krida-server` `tests/http.rs` (integration) | 13 | **Passed** |
+| `krida-core` doctest | 1 | **Passed** |
+
+The ignored test is the pre-existing hardware test that needs a physical device change; it is unchanged
+by this stage and is still listed under §8.
+
+### 7.2 What was implemented
+
+- **Server.** `pki.rs` and the `init` subcommand issue a venue CA and a server leaf (`rcgen`); the
+  listener terminates TLS through `axum-server`'s `bind_rustls`, and `ensure_listener_is_safe` refuses
+  a plaintext bind on a non-loopback address, with unit tests for the refused and accepted cases.
+  `POST /api/v1/agent/credential/rotate` replaces the caller's secret, authenticated by the secret it
+  replaces. `POST /api/v1/pcs/{id}/revoke` sets `revoked_at`, replaces the digest with one whose secret
+  was discarded, and returns the PC marked revoked. Migration `0003_pc_revocation.sql` adds
+  `revoked_at` and `credential_rotated_at`. `Actor::Agent(PcId)` makes the audit trail attribute agent
+  actions to the agent rather than to a human.
+- **Agent.** `transport.rs` (a pinned-CA `reqwest` client, `Backoff`, endpoint paths, and an `AgentApi`
+  trait so the scheduler can be tested without a socket), `credential.rs` (sealed store, ACL applied to
+  the empty temporary file, atomic rename), `platform/dpapi.rs` (machine-scope seal/unseal),
+  `link.rs` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `ServerConfig` with
+  validation, and the `service.rs` wiring that gives each tick at most one network call.
+- **Harness.** `scripts/smoke/agent-transport.ps1` — a six-phase end-to-end run against a scratch
+  database it owns and drops. Nothing is mocked: the server is the release binary on a TLS listener,
+  the agent is the release binary in console mode, and the delivery proof is a row count in PostgreSQL.
+
+### 7.3 End-to-end verification
+
+`scripts/smoke/agent-transport.ps1`: **47 checks passed, 0 failed**, exit code 0, one run, this tree.
+
+| Phase | What it proves | Checks | Result |
+| --- | --- | --- | --- |
+| Setup | Scratch database, two independent PKIs, bootstrap owner, TLS listener. The operating system rejects the venue certificate and the venue CA validates the same endpoint | 8 | **Passed** |
+| 1. Provisioning | A one-time token enrols a PC; the credential is written sealed, with a non-inherited ACL holding only SYSTEM, Administrators and LOCAL SERVICE; the fleet lists the PC with a heartbeat; the queued startup event is delivered; exactly one `pcs` row exists | 9 | **Passed** |
+| 2. Token hygiene | A token works once and is refused the second time with `invalid_enrollment_token`; an expired token is refused; neither refusal creates a PC | 5 | **Passed** |
+| 3. Rotation | An aged credential is rotated at the first poll; the file is replaced; the server records `credential_rotated_at`; a restored pre-rotation copy is rejected, deleted from disk, and the rotated credential then authenticates | 6 | **Passed** |
+| 4. Offline drain | With the server down, 5 events queue; `probe` still reads the credential; after restart the queue drains to 0, and replaying the same outbox adds exactly `delivered − duplicates` rows (measured: 6 delivered, 5 duplicates, 1 stored) | 10 | **Passed** |
+| 5. Revocation | The operator revokes the PC; the agent reports "enrolment is required" instead of retrying, deletes the credential, and `last_seen_at` stops advancing | 5 | **Passed** |
+| 6. Pinning | An agent pinned to an unrelated CA fails the handshake, enrols no PC and writes no credential | 4 | **Passed** |
+
+Two facts from the run are worth recording because they are what makes the pinning claim non-trivial:
+
+- The system trust store **rejects** the venue certificate (`curl` exit non-zero) while the same request
+  with `--cacert venue-ca.pem` returns `200`. Pinning is therefore doing work, not shadowing a
+  certificate the machine already trusted.
+- The unrelated PKI was generated by the same binary with the same code path, so phase 6 fails for the
+  right reason — a different root — and not because a certificate was malformed.
+
+### 7.4 Security tests
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Enrolment token replay | Second `register` with the same token → `401 invalid_enrollment_token` | **Passed** |
+| Expired token | `expires_at` moved into the past → `401`, no PC created | **Passed** |
+| Agent A cannot write as PC B | `an_agent_cannot_post_events_for_another_pc` (integration) | **Passed** |
+| Absent / forged credential | `unauthenticated_requests_are_refused`, `forged_session_cookie_is_rejected` (integration), plus smoke phase 5 | **Passed** |
+| Revoked credential on every agent route | `a_revoked_pc_cannot_authenticate_and_the_revocation_is_audited`: heartbeat, rotation and ingest all `401`, and the fleet records `revoked_at` | **Passed** |
+| Revocation is not repeatable | Same test: a second revoke returns `409 already_revoked` rather than a silent success or a misleading `404` | **Passed** |
+| Credential sealed at rest | `credential.bin` contains no JSON; DPAPI round-trip and tamper tests | **Passed** |
+| Credential file ACL | `Get-Acl` by SID: `S-1-3-4`, `S-1-5-18`, `S-1-5-19`, `S-1-5-32-544`, inheritance off | **Passed** |
+| Certificate from another CA | Smoke phase 6: handshake fails, no credential, no PC | **Passed** |
+| Plaintext on a LAN address | `ensure_listener_is_safe` unit tests | **Passed** |
+| Event replay duplicate-free | Smoke phase 4 replay; `ON CONFLICT (id) DO NOTHING` plus row-count arithmetic | **Passed** |
+| Rotation invalidates the old secret | `an_agent_can_rotate_its_credential_and_the_old_one_stops_working` (integration) and smoke phase 3 | **Passed** |
+| Viewer cannot revoke | `a_viewer_cannot_revoke_a_pc` (integration) | **Passed** |
+
+### 7.5 Performance
+
+Measured in the last complete run of `scripts/smoke/agent-transport.ps1` on this tree, from the
+agent's own request timer (`server call`, `elapsed_ms`), which was added to `Transport` during this
+stage so the number is measured at the call site rather than inferred from log timestamps.
+
+| Operation | Samples | Measured |
+| --- | --- | --- |
+| Enrolment (`/agent/register`, includes the cold TLS handshake and credential issue) | 1 | 408 ms |
+| Credential rotation | 1 | 391 ms |
+| Heartbeat (`/agent/heartbeat`) | 2 | 12 ms, 16 ms |
+| Event batch (`/agent/events`), answered | 7 | 16–508 ms, median 382 ms |
+| Request timeout while the server is down | 3 | 2000, 2006, 2009 ms (the configured 2 s timeout, as intended) |
+| Offline drain of a 5-event backlog | 1 | 524 ms from agent start to the first delivery |
+
+The event-batch figure is not explained, and it is an order of magnitude slower than the Stage 04
+server-side measurement of ~2 300 events/s for 50-event batches (§5.5), so a per-event statement cannot
+account for it. The spread does not track batch size or duplicate count across either of the two runs
+examined: a 4-event batch answered in 90 ms, a 6-event batch that was five-sixths duplicates in 452 ms,
+and the 6-event drain in 535 ms. That points at the insert and the alert engine rather than at the
+transport or the duplicate check. TLS adds no visible cost — heartbeat and event delivery share one
+pooled client, and the heartbeat is ~12 ms.
+
+Recording it as unexplained is deliberate. The obvious next step is to time the handler's stages
+separately, which is Stage 12 work; inventing a cause here would be the kind of claim this document
+exists to prevent (§8.17).
+
+### 7.6 Defects found during the stage and fixed
+
+1. **`reqwest` errors were unusable.** `error.to_string()` returned only "error sending request", which
+   is true of a DNS failure, a refused connection and an untrusted certificate alike — the three cases
+   an operator must tell apart. `Transport::describe` now walks the `source()` chain, so the log names
+   the cause (the pinning phase logs the certificate error itself).
+2. **Anonymous API calls erased the operator session.** The harness wrote the cookie jar on every call,
+   so an agent `register` (anonymous) overwrote the operator's session cookie and the next token
+   creation failed with `401`. Only a call that can produce a session writes the jar now.
+3. **The running agent's log was unreadable.** `File.ReadAllText` fails while the agent holds the file,
+   which made every wait in the harness time out even when the agent had logged the line. The reader now
+   opens with an explicit share mode. This is also an operational limitation for anyone tailing the file
+   (§8).
+4. **The replay assertion read one batch.** When a replay is delivered as two calls, summing only the
+   first line under-counted and the arithmetic check failed on a correct run. It now sums every delivery
+   line in the run.
+5. **The harness left a listener behind.** An interrupted run held the port and the log handles, so the
+   next run either shadowed the old server or failed to clear its work directory. It now refuses to
+   start when the port is busy, retries the directory removal, and terminates child processes from a
+   `trap`.
+6. **The ingest comment overstated atomicity.** A batch is validated before any write, but a database
+   failure part-way through leaves real rows and returns a 500; the agent's retry completes the batch
+   because identifiers make re-delivery a duplicate. The code did that already; the comment said
+   something stronger and was corrected rather than left as a false claim.
+7. **A second revocation answered `404`.** The handler maps "the update matched no row" to not-found,
+   which is right for a PC that does not exist and wrong for one that exists and is already revoked; the
+   integration test asserted the wrong status too, so nothing caught it. Found while reviewing the diff
+   against §7.4: a repeat revoke now returns `409 already_revoked`, and the test asserts it.
+
+### 7.7 Not tested or blocked in this stage
+
+- **`cargo audit` fails the gate** with `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
+  (RUSTSEC-2023-0071). Both are in `Cargo.lock` but not in the dependency graph for this target:
+  `cargo tree -i <crate>` reports "nothing to print" for each, so neither is linked into the shipped
+  binaries. They are not waived; the `sqlx` upgrade remains a tracked item.
+- **No real LAN.** Every measurement above is loopback. A switch, a gaming PC's NIC and a venue
+  firewall are not represented, and the heartbeat interval was 5 s rather than the default cadence.
+- **CA replacement is untested.** Rotating the server leaf while keeping the CA is the ordinary path and
+  was not exercised; replacing the CA re-enrols the fleet and was not exercised either.
+- **DPAPI is verified on one machine.** Unsealing on a different machine is expected to fail (machine
+  scope) but was not observed failing, because that requires a second machine.
+- **Certificate expiry handling is untested.** The generated leaf is valid for a year and no run waited
+  for an expiry or rotated one.
+- **Server-side credential expiry does not exist** (D-034), so there is no test for it.
+
+---
+
+## 8. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
    node, `Disable` keeps it), but no cable was pulled: a real unplug, a replug into another port and the
    identity behaviour that follows still rest on unit tests (D-021).
 2. **No dashboard.** The API is the only interface.
-3. **No TLS.** The server listens on plain HTTP. Correct for loopback development, unacceptable on a LAN,
-   and the reason the listener defaults to `127.0.0.1`.
-4. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
-5. **Alert rules are incomplete** — three of the designed set. Severity escalation, repeated-offline
+3. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
+4. **Alert rules are incomplete** — three of the designed set. Severity escalation, repeated-offline
    suppression and notification delivery are not built.
-6. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
+5. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
    Stage 11 and is a genuine gap for anything reachable from the LAN.
-7. **No request body size cap** on the agent event endpoint beyond the framework default.
-8. **Internal peripherals are reported.** A card reader or fingerprint reader on the internal USB bus is
+6. **No request body size cap** on the agent event endpoint beyond the framework default.
+7. **Internal peripherals are reported.** A card reader or fingerprint reader on the internal USB bus is
    indistinguishable from a peripheral by bus evidence alone. The dashboard must present classification
    as a classification and let the owner correct it.
-9. **Bluetooth identity falls back to the instance tier.** Bluetooth devices are recognised as external
+8. **Bluetooth identity falls back to the instance tier.** Bluetooth devices are recognised as external
    but are not resolved to their Bluetooth address yet (Stage 03 follow-up).
-10. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
-11. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
+9. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
+10. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
     has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
-12. **Two dependency advisories are open** (§5.2) and `cargo deny` has not been run against the grown tree.
-13. **The agent has no transport.** It monitors and queues, but nothing leaves the machine until Stage 05.
-14. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
+11. **Two dependency advisories are open** (§5.2, §7.7) and `cargo deny` has not been run against the grown
+    tree.
+12. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
     high-water mark until it is deleted. At the default cap that is tens of megabytes on a gaming PC.
-15. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
+13. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
     mistyped edit that parses is applied and the previous value is gone.
-16. **The one-hour idle measurement is not done.** 95 s is enough to catch a runaway loop, not enough to
+14. **The one-hour idle measurement is not done.** 95 s is enough to catch a runaway loop, not enough to
     characterise a service that runs for a month.
-17. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
+15. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
     property; the CLI reports `outbox_unavailable` rather than an empty queue.
+16. **The venue CA is a manual, single-host secret.** `krida-server init` writes the CA key beside the
+    certificate, tightens its ACL to Administrators, SYSTEM and owner rights, and applies no passphrase;
+    no rotation procedure beyond re-enrolment is built. A venue CA key is the trust anchor for every
+    agent in the venue, so custody of the host is a deployment obligation that the product does not yet
+    help with (D-032).
+17. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the smoke run against
+    ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5). The
+    spread does not track batch size or duplicate count, so the cost sits in the insert or the alert
+    engine rather than in the transport, but no stage-level timing exists yet (§7.5, Stage 12).
+18. **Agent credentials never expire server-side.** Rotation is driven by the agent's file age, so an
+    agent that never polls, or a file whose mtime keeps being preserved, can hold the same secret
+    indefinitely. Revocation is the only server-side control today (D-034).
+19. **The active agent log cannot be opened by a naive reader.** The running agent holds the file, so
+    `ReadAllText` and friends fail until it stops; a share-mode-aware reader works (§7.6). An operator
+    tailing the log with a tool that assumes shared access will see an error, not a stream.
+20. **Agent transport was measured on loopback only.** No switch, no venue firewall, no real NIC, and no
+    run at the default heartbeat cadence (§7.7).
 
 ---
 
-## 8. Open items carried forward
+## 9. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
-| TLS termination and venue PKI | High — blocks LAN deployment | 05 |
 | Rate limiting on agent and operator routes | High | 11 |
 | Request size limits on ingestion | Medium | 11 |
-| Agent transport, enrolment and heartbeat wiring | High — the agent cannot deliver events without it | 05 |
-| `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — no reachable path today | 04 follow-up |
+| Venue CA custody and rotation procedure | High — the trust anchor for every agent | 13 |
+| `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — neither crate is in the built graph (§7.7) | 04 follow-up |
 | `chrono` unmaintained (RUSTSEC-2026-0543) | Low — no fixed release; migration needs its own decision | 12 |
 | Heartbeat latency investigation | Low (capacity is sufficient) | 12 |
+| Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated | 12 |
+| Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 11 |
+| Real-LAN transport measurement | Medium — loopback only so far | 13 |
 | Remaining alert rules | Medium | 06 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
 | Bluetooth identity resolution | Low | 03 follow-up |
@@ -545,13 +726,17 @@ marker absent and the outbox intact — every committed event was still readable
 
 ---
 
-## 9. Next recommended task
+## 10. Next recommended task
 
-**Stage 05 — Secure Agent Transport and Provisioning.** The server half of enrolment, heartbeat and
-idempotent ingestion already exists and is tested (§4); the agent now has everything it needs to call
-them: a durable queue, a configuration file, credentials storage to come, and a supervisor that
-restarts it. Stage 05 connects the two halves over TLS with venue CA pinning, which is also the item
-that makes a LAN deployment possible at all.
+**Stage 06 — Alert and Event Engine.** The transport is now complete end to end (§7), so the server
+receives real event streams from a real agent, and what it does with them is the next thing worth
+doing. Three rules exist; severity escalation, repeated-offline suppression, correlation on device
+return, the alert lifecycle with required actor and reason, and audit entries for every alert action
+are the remaining work.
+
+Two smaller items would be closed as part of it because they touch the same code: the event-batch
+latency gap (§8.17) is paid on every alert-producing batch, and the offline sweep that produces
+`agent_unresponsive` is the rule that a real transport finally makes possible.
 
 A physical unplug remains the only hardware gap in the detection engine: `Remove` and `Disable` both
 exercise the notification and the decision, so one cable pulling a device out of the reference machine
@@ -559,7 +744,7 @@ would close the last two **Not tested** lines.
 
 ---
 
-## 10. How this document is maintained
+## 11. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

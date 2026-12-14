@@ -28,11 +28,14 @@
 #![deny(missing_debug_implementations)]
 
 pub mod config;
+pub mod credential;
 pub mod error;
 pub mod health;
 pub mod inventory;
+pub mod link;
 pub mod logging;
 pub mod monitor;
 pub mod outbox;
 pub mod platform;
 pub mod service;
+pub mod transport;

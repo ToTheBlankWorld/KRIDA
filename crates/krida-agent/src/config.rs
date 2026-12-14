@@ -225,6 +225,166 @@ pub struct AgentConfig {
     /// Service timers.
     #[serde(default)]
     pub service: ServiceConfig,
+    /// The venue server this agent reports to.
+    #[serde(default)]
+    pub server: ServerConfig,
+}
+
+/// Connection to the venue server.
+///
+/// An empty [`ServerConfig::url`] means "no transport": the agent monitors and
+/// queues, which is the Stage 03 behaviour and the only useful mode on a machine
+/// that has not been provisioned yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerConfig {
+    /// Base URL of the server, for example `https://krida.lan:8443`.
+    pub url: String,
+    /// The venue CA certificate. The agent trusts this and nothing else.
+    #[serde(default)]
+    pub ca_cert: Option<PathBuf>,
+    /// One-time enrolment token. Needed only until a credential exists; an
+    /// operator deletes it afterwards.
+    #[serde(default)]
+    pub enrollment_token: Option<String>,
+    /// Seconds between heartbeats.
+    #[serde(default = "default_heartbeat_secs")]
+    pub heartbeat_secs: u64,
+    /// Per-request timeout in seconds.
+    ///
+    /// Bounds how long the monitoring loop can be held up by one call, which is
+    /// why it is a fraction of the heartbeat interval.
+    #[serde(default = "default_request_timeout_secs")]
+    pub request_timeout_secs: u64,
+    /// Events per upload batch.
+    #[serde(default = "default_batch_size")]
+    pub batch_size: usize,
+    /// First retry delay after a network failure, in seconds.
+    #[serde(default = "default_retry_base_secs")]
+    pub retry_base_secs: u64,
+    /// Ceiling for the retry delay, in seconds.
+    #[serde(default = "default_retry_max_secs")]
+    pub retry_max_secs: u64,
+    /// Replace the credential once it is this old, in hours.
+    ///
+    /// Rotation bounds the value of a credential copied off a machine: the copy
+    /// stops working at the next rotation, and the real agent is not interrupted
+    /// because it receives the replacement itself.
+    #[serde(default = "default_rotate_after_hours")]
+    pub rotate_after_hours: u64,
+}
+
+const fn default_heartbeat_secs() -> u64 {
+    15
+}
+
+const fn default_request_timeout_secs() -> u64 {
+    5
+}
+
+const fn default_batch_size() -> usize {
+    50
+}
+
+const fn default_retry_base_secs() -> u64 {
+    2
+}
+
+const fn default_retry_max_secs() -> u64 {
+    300
+}
+
+const fn default_rotate_after_hours() -> u64 {
+    24 * 30
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            ca_cert: None,
+            enrollment_token: None,
+            heartbeat_secs: default_heartbeat_secs(),
+            request_timeout_secs: default_request_timeout_secs(),
+            batch_size: default_batch_size(),
+            retry_base_secs: default_retry_base_secs(),
+            retry_max_secs: default_retry_max_secs(),
+            rotate_after_hours: default_rotate_after_hours(),
+        }
+    }
+}
+
+impl ServerConfig {
+    /// Whether the agent should talk to a server at all.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        !self.url.trim().is_empty()
+    }
+
+    /// Checks the connection settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Config`] naming the first invalid value.
+    pub fn validate(&self) -> Result<(), AgentError> {
+        if !self.is_enabled() {
+            return Ok(());
+        }
+
+        let url = self.url.trim();
+        let loopback = url.starts_with("http://127.0.0.1")
+            || url.starts_with("http://localhost")
+            || url.starts_with("http://[::1]");
+
+        if !url.starts_with("https://") && !loopback {
+            return Err(AgentError::Config(
+                "server.url must be an https:// URL (http:// is accepted only for loopback)"
+                    .to_owned(),
+            ));
+        }
+
+        if self.ca_cert.is_none() {
+            return Err(AgentError::Config(
+                "server.ca_cert is required: the agent trusts the venue CA and nothing else"
+                    .to_owned(),
+            ));
+        }
+
+        check_range("server.heartbeat_secs", self.heartbeat_secs, 5, 3_600)?;
+        check_range(
+            "server.request_timeout_secs",
+            self.request_timeout_secs,
+            1,
+            60,
+        )?;
+        if self.request_timeout_secs >= self.heartbeat_secs {
+            return Err(AgentError::Config(
+                "server.request_timeout_secs must be shorter than server.heartbeat_secs: one \
+                 stalled call may not consume a whole heartbeat interval"
+                    .to_owned(),
+            ));
+        }
+        check_range(
+            "server.batch_size",
+            u64::try_from(self.batch_size).unwrap_or(u64::MAX),
+            1,
+            500,
+        )?;
+        check_range("server.retry_base_secs", self.retry_base_secs, 1, 60)?;
+        check_range("server.retry_max_secs", self.retry_max_secs, 1, 3_600)?;
+        if self.retry_max_secs < self.retry_base_secs {
+            return Err(AgentError::Config(
+                "server.retry_max_secs must not be shorter than server.retry_base_secs".to_owned(),
+            ));
+        }
+        check_range(
+            "server.rotate_after_hours",
+            self.rotate_after_hours,
+            1,
+            8_760,
+        )?;
+        Ok(())
+    }
 }
 
 impl Default for AgentConfig {
@@ -236,6 +396,7 @@ impl Default for AgentConfig {
             health: HealthConfig::default(),
             logging: LoggingConfig::default(),
             service: ServiceConfig::default(),
+            server: ServerConfig::default(),
         }
     }
 }
@@ -253,6 +414,8 @@ pub struct ResolvedPaths {
     pub health_file: PathBuf,
     /// Clean-shutdown marker used to detect a crash on the next start.
     pub shutdown_marker: PathBuf,
+    /// DPAPI-sealed agent credential, once the PC is enrolled.
+    pub credential_file: PathBuf,
 }
 
 impl AgentConfig {
@@ -347,6 +510,7 @@ impl AgentConfig {
             50,
         )?;
         check_range("service.reload_secs", self.service.reload_secs, 5, 3_600)?;
+        self.server.validate()?;
         check_range(
             "logging.max_files",
             u64::try_from(self.logging.max_files).unwrap_or(u64::MAX),
@@ -371,6 +535,7 @@ impl AgentConfig {
             outbox_db: data_dir.join("outbox.redb"),
             health_file: data_dir.join("health.json"),
             shutdown_marker: data_dir.join("clean-shutdown"),
+            credential_file: data_dir.join("credential.bin"),
             log_dir,
             data_dir,
         })

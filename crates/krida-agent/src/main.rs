@@ -161,6 +161,24 @@ fn probe(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> {
         "clean_shutdown_marker: {}",
         paths.shutdown_marker.exists()
     ));
+    print(&format!("server_url: {}", config.server.url));
+    match krida_agent::credential::Credential::load(&paths.credential_file) {
+        Ok(Some(credential)) => print(&format!("enrolment: enrolled pc_id={}", credential.pc_id)),
+        Ok(None) => print(&format!(
+            "enrolment: not enrolled (token {})",
+            if config
+                .server
+                .enrollment_token
+                .as_ref()
+                .is_some_and(|token| !token.trim().is_empty())
+            {
+                "present"
+            } else {
+                "absent"
+            }
+        )),
+        Err(error) => print(&format!("enrolment_unavailable: {error}")),
+    }
 
     if paths.outbox_db.exists() {
         match krida_agent::outbox::Outbox::open(&paths.outbox_db, config.outbox_limits()) {

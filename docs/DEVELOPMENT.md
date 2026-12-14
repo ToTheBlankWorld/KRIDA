@@ -153,19 +153,33 @@ $env:DATABASE_URL = "postgres://krida:krida_dev_only@127.0.0.1:5432/krida"
 ### 4.1 Running the server
 
 The server reads its configuration from the environment, validates it once, and refuses to start on a
-value it cannot honour. There is no configuration file yet; stage 04 deliberately kept this small.
+value it cannot honour. A plaintext listener on a non-loopback address is refused outright, so a LAN
+bind requires certificates.
 
 ```powershell
 docker compose -f deploy/dev/docker-compose.yml up -d
 
+# One-time: generate the venue CA and the server certificate.
+cargo run -p krida-server -- init .\dev-pki
+# Optional: KRIDA_TLS_NAMES="localhost,krida.lan,127.0.0.1" before `init` to change the SANs.
+
 $env:KRIDA_DATABASE_URL = "postgres://krida:krida_dev_only@127.0.0.1:5432/krida"
-$env:KRIDA_BIND         = "127.0.0.1:8080"
-$env:KRIDA_COOKIE_SECURE = "false"   # loopback over plain HTTP only
+$env:KRIDA_BIND         = "127.0.0.1:8443"
+$env:KRIDA_TLS_CERT     = ".\dev-pki\server.pem"
+$env:KRIDA_TLS_KEY      = ".\dev-pki\server.key"
+$env:KRIDA_COOKIE_SECURE = "false"   # loopback only; a browser without the venue CA needs this
 $env:RUST_LOG           = "krida_server=info,tower_http=info"
 
 cargo run -p krida-server            # debug
 cargo run -p krida-server --release  # what the measurements use
 ```
+
+`init` refuses to overwrite an existing directory, because regenerating a CA invalidates every enrolled
+agent. `venue-ca.key` is the trust anchor for the venue: it is created empty, its ACL is tightened to
+Administrators, SYSTEM and owner rights, and only then is the key written — but it is not
+passphrase-protected, so custody of the host is the remaining protection (D-032). `curl` against the
+listener needs `--cacert dev-pki\venue-ca.pem --ssl-no-revoke`, since the machine's trust store does not
+know this CA — which is the point.
 
 Migrations run automatically before the listener binds. A schema that cannot be migrated is a startup
 failure, because serving requests against a half-migrated database produces failures that look like
@@ -243,8 +257,9 @@ cargo build --release -p krida-agent
 | `status` | Prints the SCM state | No |
 | `probe` | Prints the health file and the outbox contents, read-only. Reports `outbox_unavailable` while the service holds the database open | No |
 
-State lives in `%ProgramData%\KRIDA`: `agent.toml`, `outbox.redb`, `health.json`, `logs\`, and the
-`clean-shutdown` marker that tells the next start whether the previous one was orderly.
+State lives in `%ProgramData%\KRIDA`: `agent.toml`, `outbox.redb`, `health.json`, `logs\`,
+`credential.bin` (DPAPI-sealed, restricted ACL) and the `clean-shutdown` marker that tells the next start
+whether the previous one was orderly.
 
 ```powershell
 # Elevated. Wipes %ProgramData%\KRIDA unless you pass -KeepData.
@@ -252,17 +267,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/service-lifecy
 
 # Not elevated. Uses a temporary data directory and sends a real Ctrl+C.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/console-lifecycle.ps1
+
+# Not elevated. Needs a running TLS server; owns the krida_s5_smoke database and drops it.
+cargo build --release -p krida-server -p krida-agent
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/agent-transport.ps1
 ```
 
-Both print one `PASS`/`FAIL` line per assertion and exit non-zero on any failure. They poll for each
+All three print one `PASS`/`FAIL` line per assertion and exit non-zero on any failure. They poll for each
 state rather than sleeping, so a slow machine produces a slow pass, not a flaky one. The console script
 starts a runner in its own console because a `Ctrl+C` can only be delivered to a process group that is
-attached to a console.
+attached to a console. The transport script starts its own server and agent and does not use a data
+directory you already have.
 
 Configuration is `%ProgramData%\KRIDA\agent.toml`; the commented reference is
 `crates/krida-agent/agent.toml.example`, and a test parses it so it cannot drift. `presence` timings,
-`outbox` limits, `health` and `logging.level` apply on the next reload; `data_dir` and
-`logging.directory` need a restart and a change to them is logged and ignored (D-026).
+`outbox` limits, `health`, `logging.level` and the `[server]` block apply on the next reload; `data_dir`
+and `logging.directory` need a restart and a change to them is logged and ignored (D-026).
+
+The `[server]` block is what turns the queue into a delivered stream: `url`, `ca_cert`,
+`enrollment_token` (removed once the PC has a credential), `heartbeat_secs`, `request_timeout_secs`,
+`batch_size`, the retry bounds and `rotate_after_hours`. Without `url` the agent runs in `Disabled` mode
+and only queues. With a `ca_cert` that is not the venue CA, every call fails the handshake — which is the
+intended behaviour, not a configuration bug to work around by trusting the system store.
 
 ---
 
@@ -279,16 +305,30 @@ the target.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KRIDA_DATABASE_URL` | *(required)* | PostgreSQL connection string, `postgres://` or `postgresql://` |
-| `KRIDA_BIND` | `127.0.0.1:8080` | Listener address. Loopback by default, on purpose |
+| `KRIDA_BIND` | `127.0.0.1:8080` | Listener address. Loopback by default, on purpose; a non-loopback value requires TLS |
+| `KRIDA_TLS_CERT` | *(unset)* | Path to the server certificate. Required for a non-loopback bind |
+| `KRIDA_TLS_KEY` | *(unset)* | Path to the server private key |
 | `KRIDA_SESSION_TTL_HOURS` | `12` | Dashboard session lifetime, 1–720 |
 | `KRIDA_HEARTBEAT_SECS` | `15` | Interval advertised to agents, 5–3600 |
 | `KRIDA_OFFLINE_AFTER_SECS` | `45` | Silence before a PC is offline; must be ≥ the heartbeat interval |
 | `KRIDA_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie |
 | `RUST_LOG` | `info` | Tracing filter |
 
+`krida-server init` reads two more, both only for that subcommand:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KRIDA_PKI_DIR` | `pki` (overridden by the positional argument) | Where `init` writes the CA and server certificate |
+| `KRIDA_TLS_NAMES` | `localhost` | Comma-separated SANs on the server certificate. A venue deployment must add its LAN name and address |
+
+The bootstrap binary reads `KRIDA_BOOTSTRAP_EMAIL`, `KRIDA_BOOTSTRAP_PASSWORD` (minimum 12 characters) and
+`KRIDA_BOOTSTRAP_NAME`; it also accepts the values as positional arguments.
+
 ```powershell
 $env:KRIDA_DATABASE_URL = "postgres://krida@127.0.0.1:5432/krida"
 $env:KRIDA_BIND = "0.0.0.0:8443"
+$env:KRIDA_TLS_CERT = "C:\ProgramData\KRIDA\pki\server.pem"
+$env:KRIDA_TLS_KEY = "C:\ProgramData\KRIDA\pki\server.key"
 $env:RUST_LOG = "krida_server=debug,tower_http=info"
 ```
 

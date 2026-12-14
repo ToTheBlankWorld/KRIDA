@@ -72,6 +72,11 @@ pub struct PcRecord {
     pub last_seen_at: Option<DateTime<Utc>>,
     /// When the agent enrolled.
     pub enrolled_at: DateTime<Utc>,
+    /// When an operator revoked this PC's credential, if they did.
+    ///
+    /// A revoked PC keeps its history and devices; it simply cannot authenticate
+    /// as an agent again until an operator enrols it afresh.
+    pub revoked_at: Option<DateTime<Utc>>,
 }
 
 /// A peripheral recorded against a PC.
@@ -346,7 +351,7 @@ pub async fn find_pc_id_by_credential(
     pool: &PgPool,
     digest: &[u8],
 ) -> anyhow::Result<Option<PcId>> {
-    let row = sqlx::query("SELECT id FROM pcs WHERE credential_hash = $1")
+    let row = sqlx::query("SELECT id FROM pcs WHERE credential_hash = $1 AND revoked_at IS NULL")
         .bind(digest)
         .fetch_optional(pool)
         .await?;
@@ -355,17 +360,58 @@ pub async fn find_pc_id_by_credential(
 
 /// Resolves an agent credential digest to its PC.
 pub async fn find_pc_by_credential(pool: &PgPool, digest: &[u8]) -> anyhow::Result<Option<PcId>> {
-    let row = sqlx::query("SELECT id FROM pcs WHERE credential_hash = $1")
+    let row = sqlx::query("SELECT id FROM pcs WHERE credential_hash = $1 AND revoked_at IS NULL")
         .bind(digest)
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|row| PcId::from_uuid(row.get("id"))))
 }
 
+/// Replaces a PC's credential digest.
+///
+/// The old credential stops working in the same statement that installs the new
+/// one, so there is no window in which both are valid. A revoked PC is not
+/// rotated: `false` means the caller authenticated with a credential that has
+/// since been revoked, and the answer is `401`, not a new secret.
+pub async fn rotate_credential(
+    pool: &PgPool,
+    id: PcId,
+    credential_hash: &[u8],
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE pcs SET credential_hash = $2, credential_rotated_at = now() \
+         WHERE id = $1 AND revoked_at IS NULL",
+    )
+    .bind(id.as_uuid())
+    .bind(credential_hash)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Revokes a PC's credential and marks the PC offline.
+///
+/// The stored digest is replaced with one derived from a secret nobody holds,
+/// so the old credential cannot match even if a future query forgets the
+/// `revoked_at` filter. Revocation is therefore two independent facts, and
+/// neither one alone is a bypass.
+pub async fn revoke_pc(pool: &PgPool, id: PcId, replacement_hash: &[u8]) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE pcs SET revoked_at = now(), status = 'offline', credential_hash = $2 \
+         WHERE id = $1 AND revoked_at IS NULL",
+    )
+    .bind(id.as_uuid())
+    .bind(replacement_hash)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Lists the fleet, most recently seen first.
 pub async fn list_pcs(pool: &PgPool) -> anyhow::Result<Vec<PcRecord>> {
     let rows = sqlx::query(
-        "SELECT id, name, os_version, agent_version, location, status, last_seen_at, enrolled_at \
+        "SELECT id, name, os_version, agent_version, location, status, last_seen_at, enrolled_at, \
+                revoked_at \
          FROM pcs ORDER BY name ASC",
     )
     .fetch_all(pool)
@@ -376,7 +422,8 @@ pub async fn list_pcs(pool: &PgPool) -> anyhow::Result<Vec<PcRecord>> {
 /// Fetches one PC.
 pub async fn get_pc(pool: &PgPool, id: PcId) -> anyhow::Result<Option<PcRecord>> {
     let row = sqlx::query(
-        "SELECT id, name, os_version, agent_version, location, status, last_seen_at, enrolled_at \
+        "SELECT id, name, os_version, agent_version, location, status, last_seen_at, enrolled_at, \
+                revoked_at \
          FROM pcs WHERE id = $1",
     )
     .bind(id.as_uuid())
@@ -395,6 +442,7 @@ fn pc_from_row(row: PgRow) -> PcRecord {
         status: row.get("status"),
         last_seen_at: row.get("last_seen_at"),
         enrolled_at: row.get("enrolled_at"),
+        revoked_at: row.get("revoked_at"),
     }
 }
 
@@ -713,6 +761,11 @@ pub async fn count_open_alerts(pool: &PgPool) -> anyhow::Result<i64> {
 pub enum Actor {
     /// A signed-in operator.
     User(UserId),
+    /// An enrolled PC acting for itself, for example rotating its credential.
+    ///
+    /// Recorded as `agent` so the trail distinguishes "the PC did this" from
+    /// "the server did this", which is the question asked after an incident.
+    Agent(PcId),
     /// The enrolment endpoint, which runs before a PC has an identity.
     Anonymous,
 }
@@ -740,6 +793,7 @@ pub async fn record_audit(
 ) -> anyhow::Result<()> {
     let (actor_kind, actor_user_id) = match actor {
         Actor::User(id) => ("user", Some(id.as_uuid())),
+        Actor::Agent(_) => ("agent", None),
         Actor::Anonymous => ("system", None),
     };
     let (target_type, target_id) = match target {
@@ -809,7 +863,7 @@ pub struct PcSummary {
 pub async fn list_pcs_summary(pool: &PgPool) -> anyhow::Result<Vec<PcSummary>> {
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.os_version, p.agent_version, p.location, p.status, \
-                p.last_seen_at, p.enrolled_at, \
+                p.last_seen_at, p.enrolled_at, p.revoked_at, \
                 coalesce(d.n, 0) AS devices_present, \
                 coalesce(a.n, 0) AS open_alerts \
          FROM pcs p \

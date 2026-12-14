@@ -381,9 +381,21 @@ Connect the two halves securely: venue PKI, one-time provisioning, per-agent cre
 - Enrolment time, heartbeat round-trip latency on the LAN.
 
 ### Completion criteria
-- [ ] Full provisioning flow demonstrated end to end.
-- [ ] Revocation demonstrated.
-- [ ] Offline queue drain demonstrated with duplicate-free result.
+- [x] Full provisioning flow demonstrated end to end.
+- [x] Revocation demonstrated.
+- [x] Offline queue drain demonstrated with duplicate-free result.
+
+### Verification (completed)
+`scripts/smoke/agent-transport.ps1`: 47 checks, 0 failures, on the reference machine with release
+binaries and a scratch database (`PROJECT_STATUS.md` §7). The implementation deviates from the file
+list above in layout, not in behaviour: the PKI lives in `krida-server/src/pki.rs` with the `init`
+subcommand rather than a `tls.rs`; enrolment, heartbeat, ingest and rotation are handlers in
+`routes/agent.rs` over `store.rs`; the agent's transport is one `transport.rs` module and the scheduler
+is `link.rs`, with credentials in `credential.rs` and `platform/dpapi.rs`.
+
+Two items from the feature list are deliberately not in this stage: inventory sync and config fetch.
+Both need a server-side model to sync against, which is Stage 07/08 work; the agent already carries
+inventory in its events, so nothing is blocked by the omission.
 
 ### Git commit strategy
 `feat(server): add venue PKI and TLS termination`, `feat(server): implement agent enrollment and credentials`, `feat(agent): implement authenticated transport with backoff`, `feat(server): add idempotent event ingestion`, `test(security): verify agent isolation and revocation`.

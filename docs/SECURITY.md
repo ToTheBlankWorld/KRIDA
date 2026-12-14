@@ -193,7 +193,7 @@ Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS 
 
 | Purpose | Primitive | Implemented parameters | Status |
 | --- | --- | --- | --- |
-| Transport | TLS 1.3 (rustls) | — | **Not implemented** (S05) |
+| Transport | TLS 1.3 (rustls) | Venue CA issued by `rcgen` (10-year CA, 1-year leaf, SANs from `KRIDA_TLS_NAMES`, default `localhost`); rustls defaults for cipher suites; agent trusts only the venue CA (`tls_certs_only`) and requires HTTPS off loopback | **Implemented** (S05) |
 | Password hashing | Argon2id | `argon2` crate defaults: version 0x13, `m = 19 456 KiB`, `t = 2`, `p = 1`, per-user random salt, PHC string encoding. OWASP's current floor; revalidated in S11 | **Implemented** |
 | Agent credential | 256-bit CSPRNG | Stored as raw SHA-256 digest, unique-indexed; resolved by a single indexed lookup rather than a comparison loop, so no timing signal exists to compare against | **Implemented** |
 | Enrolment token | 256-bit CSPRNG | Stored as SHA-256 digest, single-use, 24 h default TTL (1 h – 30 d) | **Implemented** |
@@ -225,7 +225,11 @@ one actually stands, so that a reader does not have to infer it.
 | Login throttling | **Implemented** | Per-email in-memory bucket, 5 failures per 15 minutes, then 429 + `Retry-After`; each further refused attempt doubles the wait up to 1 hour; verified by probe and unit tests |
 | Session cookies `HttpOnly` + `SameSite` | **Implemented** | `Secure` defaults true and must be explicitly disabled for loopback HTTP |
 | Security headers | **Partially implemented** | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. No CSP yet — there is no frontend to protect |
-| TLS | **Not implemented** | Stage 05. The listener binds loopback for this reason |
+| TLS | **Implemented** (S05) | `krida-server init` generates the venue CA and leaf; `bind_rustls` terminates TLS; `ensure_listener_is_safe` refuses a plaintext bind on a non-loopback address (unit-tested). The system store rejects the venue certificate (`SEC_E_UNTRUSTED_ROOT`) and the venue CA validates it — measured with `curl` |
+| Server identity pinning in the agent | **Implemented** (S05) | `Transport` builds its client from `server.ca_cert` only. Smoke phase 6: an agent pinned to an unrelated CA fails the handshake, writes no credential and enrols no PC |
+| Agent credential sealed at rest | **Implemented** (S05) | DPAPI machine scope (`CRYPTPROTECT_LOCAL_MACHINE`); unit tests for round-trip and for a tampered ciphertext. Smoke phase 1: `credential.bin` is not JSON on disk and its ACL is non-inherited, holding only SYSTEM, Administrators and LOCAL SERVICE |
+| Credential rotation | **Implemented** (S05) | Agent rotates when the sealed file is older than `server.rotate_after_hours`; the server replaces the digest and the old copy stops authenticating. Smoke phase 3: aged file rotated, `credential_rotated_at` recorded, restored old file rejected and deleted |
+| Credential revocation | **Implemented** (S05) | `revoke_pc` sets `revoked_at` and replaces `credential_hash` with the digest of a discarded secret; every lookup filters `revoked_at IS NULL`. Smoke phase 5: the agent reports "enrolment is required", deletes the file, and `last_seen_at` stops advancing |
 | Rate limiting (network-wide) | **Not implemented** | Stage 11 |
 | Request size caps | **Not implemented** | Stage 11 |
 | Signed updates | **Not implemented** | Stage 13 |
@@ -261,9 +265,10 @@ one actually stands, so that a reader does not have to infer it.
 | --- | --- |
 | **Issuance** | Token minted; raw value shown once in the UI and never retrievable again |
 | **Consumption** | Token marked used inside the same transaction that mints the agent secret |
-| **Expiry** | Unused tokens expire after the TTL and are rejected |
-| **Rotation** | Agent requests a new secret over its authenticated channel; both remain valid for a short overlap, then the old is revoked |
-| **Revocation** | Immediate; the next request returns `401 credential_revoked`; the agent stops transmitting and logs a clear local error |
+| **Agent storage** | Sealed with DPAPI machine scope in `credential.bin`, ACL applied to the empty temporary file before any secret bytes are written, then atomically renamed into place |
+| **Expiry** | Unused tokens expire after the TTL and are rejected. Agent credentials have no server-side expiry; rotation is what bounds their age |
+| **Rotation** | Agent-requested when its sealed file is older than `server.rotate_after_hours` (default 720 h). The server replaces the digest and returns the new secret once, so there is **no overlap window**: the previous secret stops working at the moment of rotation. A queued event lost in that window would be retried and refused, which is why the rotation happens before a batch is sent rather than after |
+| **Revocation** | Immediate; `revoked_at` is set and the digest is replaced with one whose secret was discarded. The next request returns `401`, the agent deletes its sealed file, logs that enrolment is required, and stops calling. The PC stays in the fleet, marked revoked, with its history intact |
 | **Compromise** | Revoke, re-enrol, review the audit trail and the affected PC's event history |
 
 User credentials follow the same discipline: password change invalidates all other sessions; role change invalidates sessions so the new permissions apply immediately.
@@ -281,11 +286,16 @@ Target state:
 | 5432 | `127.0.0.1` | PostgreSQL | Database | Loopback only |
 | — | none | — | Agent listeners | None — outbound only |
 
-**Current state (Stage 04).** The server listens on **plain HTTP**, `KRIDA_BIND` default
-`127.0.0.1:8080`, serving both `/healthz` and the API on that one socket. Binding loopback by default is
-the control: a fresh installation is not reachable from the LAN until an operator changes it, and
-changing it before Stage 05 would expose credentials and session cookies in clear text. The default
-must move to `0.0.0.0:8443` **only together with** TLS.
+**Current state (Stage 05).** The server serves `/healthz` and the API on one socket, TLS-terminated
+with the venue certificate, default bind `127.0.0.1:8443`. A plaintext bind on any non-loopback address
+is **refused at startup** (`ensure_listener_is_safe`), so the LAN port cannot be opened without
+certificates — the default and the control cannot drift apart. Moving the default to `0.0.0.0:8443` is
+a deployment decision for Stage 13, and the agent never listens on any port.
+
+Certificate lifecycle is an operator procedure, not an automated one: `krida-server init` writes
+`venue-ca.pem`, `venue-ca.key`, `server.pem` and `server.key` into a directory it refuses to overwrite,
+and the agent's `server.ca_cert` must point at the venue CA. Rotating the server leaf while keeping the
+CA does not disturb enrolled agents; replacing the CA re-enrols the fleet (D-032).
 
 No inbound port is opened by the agent. The server never binds `0.0.0.0` for the database. A firewall guidance document ships with the deployment guide (S13) and the port set is verified by enumeration during that stage.
 
@@ -426,7 +436,7 @@ These are known and explicitly accepted for the current stage. They are re-exami
 | Single-venue data model | Matches the product; multi-tenant isolation is not assumed | S15 |
 | Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery | S13 |
 | No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S11 |
-| **Plain HTTP on loopback** | No encryption exists until Stage 05. Accepted *only* because the listener defaults to `127.0.0.1`: the traffic never leaves the host. The moment the bind address changes, this becomes an unacceptable risk, not an accepted one | S05 — **blocking for LAN use** |
+| **Plain HTTP on loopback** | Allowed for development only. The listener refuses a non-loopback plaintext bind, so the plaintext case cannot reach the LAN by configuration | S05 — **closed** for LAN use |
 | **Login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart. A cross-account limiter needs shared state and is Stage 11 work | S11 |
 | **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S11 |
 | **No global rate limit or body-size cap** | The API is loopback-only, so the exposure is a local process. This is a consequence of the row above, not an independent decision | S11 |

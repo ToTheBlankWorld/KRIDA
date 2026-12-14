@@ -46,7 +46,7 @@ A device disappearing is **not** proof of theft. Dongles get reseated, hubs lose
 │   │              │   │              │   │              │                     │
 │   │ KRIDA Agent  │   │ KRIDA Agent  │   │ KRIDA Agent  │                     │
 │   └──────┬───────┘   └──────┬───────┘   └──────┬───────┘                     │
-│          │  mutual TLS + per-agent credentials │                             │
+│          │ TLS + per-agent credentials (CA-pinned)     │                             │
 │          └──────────────────┼──────────────────┘                             │
 │                             ▼                                                │
 │                    ┌─────────────────┐          ┌──────────────────┐         │
@@ -79,7 +79,7 @@ KRIDA/
 ├── Cargo.toml              Rust workspace manifest
 ├── crates/
 │   ├── krida-core/         Domain model, protocol contracts, shared errors (no I/O)
-│   ├── krida-agent/        Device detection engine (service host: Stage 03)
+│   ├── krida-agent/        Device detection engine, service host, authenticated transport
 │   ├── krida-server/       Central server binary
 │   └── krida-cli/          Operator CLI for provisioning            (planned)
 ├── web/                    React dashboard                          (planned)

@@ -37,6 +37,7 @@ use tracing::{debug, error, info, warn};
 use crate::config::AgentConfig;
 use crate::error::AgentError;
 use crate::health::{HealthSampler, HealthSnapshot, write_snapshot};
+use crate::link::{AgentLink, LinkReport, LinkState};
 use crate::logging::LogHandle;
 use crate::monitor::{Monitor, MonitorEventKind};
 use crate::outbox::{Outbox, QueuedEvent};
@@ -146,6 +147,8 @@ pub struct TickReport {
     pub sampled: bool,
     /// Whether the configuration was re-read and applied.
     pub reloaded: bool,
+    /// What the link to the server did.
+    pub link: LinkReport,
 }
 
 /// What a completed run did.
@@ -167,6 +170,7 @@ pub struct RunSummary {
 pub struct Runtime<S: DeviceSource> {
     monitor: Monitor<S>,
     outbox: Outbox,
+    link: AgentLink,
     sampler: HealthSampler,
     config: AgentConfig,
     config_path: PathBuf,
@@ -180,6 +184,7 @@ pub struct Runtime<S: DeviceSource> {
     started_at: DateTime<Utc>,
     previous_run_crashed: bool,
     counters: Counters,
+    last_link_state: LinkState,
 }
 
 impl<S: DeviceSource> std::fmt::Debug for Runtime<S> {
@@ -232,6 +237,8 @@ impl<S: DeviceSource> Runtime<S> {
         }
 
         let outbox = Outbox::open(&paths.outbox_db, config.outbox_limits())?;
+        let link = AgentLink::open(&config.server, &paths.credential_file)?;
+        let link_state = link.state();
         let monitor = Monitor::open(
             source,
             config.presence.timing(),
@@ -242,6 +249,7 @@ impl<S: DeviceSource> Runtime<S> {
         let mut runtime = Self {
             monitor,
             outbox,
+            link,
             sampler: HealthSampler::new(),
             config,
             config_path: config_path.to_path_buf(),
@@ -255,6 +263,7 @@ impl<S: DeviceSource> Runtime<S> {
             started_at: now,
             previous_run_crashed,
             counters: Counters::default(),
+            last_link_state: link_state,
         };
         runtime.schedule_config_check(now);
         runtime.record(EventKind::AgentStarted, None, now);
@@ -290,6 +299,12 @@ impl<S: DeviceSource> Runtime<S> {
     #[must_use]
     pub const fn outbox(&self) -> &Outbox {
         &self.outbox
+    }
+
+    /// The link to the venue server, for tests and diagnostics.
+    #[must_use]
+    pub const fn link(&self) -> &AgentLink {
+        &self.link
     }
 
     /// The monitor, for tests and diagnostics.
@@ -354,12 +369,52 @@ impl<S: DeviceSource> Runtime<S> {
 
         let sampled = self.sample_if_due(now)?;
 
+        // The link runs last so that a slow call cannot delay noticing a device
+        // change in this tick, and so that an event queued in this tick is
+        // delivered by the next one rather than half-way through.
+        let uptime_secs = now
+            .signed_duration_since(self.started_at)
+            .num_seconds()
+            .max(0)
+            .unsigned_abs();
+        let device_count =
+            u32::try_from(self.monitor.inventory().entries.len()).unwrap_or(u32::MAX);
+        let link = self.link.poll(now, &self.outbox, uptime_secs, device_count);
+        if link.state != self.last_link_state {
+            match link.state {
+                LinkState::Rejected => error!(
+                    from = self.last_link_state.as_str(),
+                    to = link.state.as_str(),
+                    "the server link stopped: an operator must re-enrol this PC"
+                ),
+                LinkState::Disabled => info!("server link disabled: no server.url configured"),
+                _ => info!(
+                    from = self.last_link_state.as_str(),
+                    to = link.state.as_str(),
+                    "server link state changed"
+                ),
+            }
+            self.last_link_state = link.state;
+        }
+        if link.enrolled {
+            info!(pc_id = ?self.link.pc_id(), "the fleet now includes this PC");
+        }
+        if link.events_delivered > 0 {
+            debug!(
+                events = link.events_delivered,
+                duplicates = link.duplicates,
+                outbox_depth = self.outbox.len().unwrap_or(0),
+                "delivered events to the server"
+            );
+        }
+
         Ok(TickReport {
             enqueued,
             resynced: step.resynced,
             snapshot_failed: step.snapshot_error.is_some(),
             sampled,
             reloaded,
+            link,
         })
     }
 
@@ -553,6 +608,31 @@ impl<S: DeviceSource> Runtime<S> {
         if loaded.logging.directory != self.config.logging.directory {
             warn!("logging.directory change requires a restart; ignored");
             return false;
+        }
+
+        // A changed server section is reopened rather than patched: the
+        // transport owns a client built from the pinned CA and a timeout, and
+        // rebuilding it is the only way to be sure no old value survives.
+        if loaded.server != self.config.server {
+            match AgentLink::open(&loaded.server, &self.paths.credential_file) {
+                Ok(link) => {
+                    self.last_link_state = link.state();
+                    info!(
+                        url = %loaded.server.url,
+                        enabled = link.is_enabled(),
+                        state = link.state().as_str(),
+                        "server settings reloaded"
+                    );
+                    self.link = link;
+                }
+                Err(error) => {
+                    warn!(
+                        error = %error,
+                        "server settings rejected: the existing link stays in use"
+                    );
+                    return false;
+                }
+            }
         }
 
         self.monitor.set_timing(loaded.presence.timing());

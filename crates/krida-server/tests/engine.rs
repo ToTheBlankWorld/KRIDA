@@ -45,6 +45,7 @@ impl Db {
             heartbeat_interval_secs: 15,
             offline_after: std::time::Duration::from_secs(45),
             cookie_secure: false,
+            tls: None,
         };
         let state = AppState::new(pool.clone(), config);
         Self {

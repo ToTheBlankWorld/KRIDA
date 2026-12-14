@@ -27,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/agent/register", post(register))
         .route("/agent/heartbeat", post(heartbeat))
         .route("/agent/events", post(ingest))
+        .route("/agent/credential/rotate", post(rotate_credential))
 }
 
 async fn register(
@@ -111,8 +112,11 @@ async fn ingest(
     validate_batch(&body.events)
         .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
 
-    // Every event is checked before anything is written, so a batch that fails
-    // part-way leaves no partial history behind.
+    // Every event is validated before anything is written, so a rejected batch
+    // leaves no trace. A database failure part-way through the writes below is a
+    // different case: the surviving rows are real, the response is a 500, and the
+    // agent retries the whole batch — which is safe because each event carries its
+    // own identifier and re-delivery is recognised as a duplicate.
     for event in &body.events {
         event
             .validate()
@@ -173,4 +177,47 @@ async fn ingest(
         duplicates,
         rejected: 0,
     }))
+}
+
+/// Replaces the caller's credential with a freshly generated one.
+///
+/// Rotation is authenticated with the credential it replaces, so an attacker
+/// needs the current secret to obtain the next one. The new secret is returned
+/// exactly once, in the response body, and is never stored in plaintext
+/// anywhere on the server: like enrolment, this is a hand-off, not a lookup.
+async fn rotate_credential(
+    State(state): State<AppState>,
+    agent: AgentAuth,
+) -> ApiResult<Json<serde_json::Value>> {
+    let (credential, digest) = generate_secret().map_err(ApiError::Internal)?;
+
+    let rotated = store::rotate_credential(&state.db, agent.pc_id, &digest)
+        .await
+        .map_err(ApiError::Internal)?;
+
+    if !rotated {
+        // The PC was revoked between extraction and this statement. Reported as
+        // unauthorised rather than as a conflict: from the agent's point of
+        // view the credential it presented is no longer good for anything.
+        warn!(pc_id = %agent.pc_id, "credential rotation refused: the PC is revoked");
+        return Err(ApiError::Unauthorized);
+    }
+
+    info!(pc_id = %agent.pc_id, "agent rotated its credential");
+
+    store::record_audit(
+        &state.db,
+        Actor::Agent(agent.pc_id),
+        "agent.credential.rotate",
+        Some(AuditTarget {
+            kind: "pc",
+            id: &agent.pc_id.to_string(),
+        }),
+        &serde_json::json!({}),
+        None,
+    )
+    .await
+    .map_err(ApiError::Internal)?;
+
+    Ok(Json(serde_json::json!({ "credential": credential })))
 }
