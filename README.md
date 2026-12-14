@@ -23,7 +23,7 @@ Everything runs on the venue's own local network. No internet connection, no clo
 
 | Risk | KRIDA response |
 | --- | --- |
-| A registered peripheral is unplugged and carried out of the venue | Event-driven device monitoring produces an immediate, attributed alert while the customer is still on the premises |
+| A registered peripheral is unplugged and carried out of the venue | Event-driven device monitoring raises an attributed alert as soon as the removal outlives the venue's verification window, so a reseated cable stays quiet and a real removal does not |
 | A customer swaps the centre's mouse for an identical-looking one | Device identity is tracked by hardware identity (instance ID, VID/PID, serial where available), not by appearance |
 | An unknown USB device is plugged in | Unknown-device detection reports the arrival for owner review |
 | A PC goes down or the agent stops reporting | Liveness tracking flags silent PCs instead of silently ignoring them |

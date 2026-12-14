@@ -1,11 +1,17 @@
-//! Alert-engine and ingestion checks against a real database.
+//! Alert-engine, lifecycle and event-history checks against a real database.
 #![cfg(feature = "integration")]
 // A skipped test must say so; suppressing output is what makes a silent skip
 // possible in the first place.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-use krida_core::alert::AlertKind;
-use krida_core::ids::{DeviceId, PcId};
+use std::time::Instant;
+
+use chrono::Utc;
+use krida_core::alert::{AlertKind, AlertState};
+use krida_core::device::{DeviceCategory, DeviceSnapshot, IdentityTier};
+use krida_core::event::{DeviceEvent, EventKind};
+use krida_core::ids::{AlertId, DeviceId, EventId, PcId};
+use krida_server::alerts;
 use krida_server::engine;
 use krida_server::{AppState, Config, db, store};
 use sqlx::PgPool;
@@ -54,6 +60,21 @@ impl Db {
             schema,
         }
     }
+
+    /// Counts alerts, optionally filtered by kind.
+    async fn alert_count(&self, kind: Option<&str>) -> i64 {
+        match kind {
+            Some(kind) => sqlx::query_scalar("SELECT count(*) FROM alerts WHERE kind = $1")
+                .bind(kind)
+                .fetch_one(&self.pool)
+                .await
+                .expect("alert count"),
+            None => sqlx::query_scalar("SELECT count(*) FROM alerts")
+                .fetch_one(&self.pool)
+                .await
+                .expect("alert count"),
+        }
+    }
 }
 
 impl Drop for Db {
@@ -93,158 +114,723 @@ fn require_database() -> Option<String> {
 }
 
 /// Enrols a PC directly through the store, returning its identifier.
+///
+/// The credential hash must be unique per PC (the schema enforces it), so it is
+/// derived from the identifier rather than a constant.
 async fn enrol(pool: &PgPool, name: &str) -> PcId {
     let id = PcId::new();
-    store::insert_pc(pool, id, name, "Windows 11 Pro", "0.1.0", &[0u8; 32])
+    let mut digest = [0u8; 32];
+    digest[..16].copy_from_slice(id.as_uuid().as_bytes());
+    store::insert_pc(pool, id, name, "Windows 11 Pro", "0.1.0", &digest)
         .await
         .expect("enrol");
     id
 }
 
-#[tokio::test]
-async fn repeated_removals_raise_exactly_one_alert() {
-    let Some(base) = require_database() else {
-        return;
-    };
-    let db = Db::new(&base).await;
-    let pc = enrol(&db.pool, "PC-1").await;
-    // The evidence must exist as a device row before events and alerts can point
-    // at it, so the test creates one exactly as ingestion would.
-    let device = DeviceId::from_uuid(uuid::Uuid::now_v7());
-    sqlx::query(
-        "INSERT INTO devices (id, pc_id, stable_key, tier, category, name, vendor_id, product_id) \
-         VALUES ($1, $2, 'serial:KB-1', 'serial', 'keyboard', 'Test Keyboard', 1133, 50076)",
-    )
-    .bind(device.as_uuid())
-    .bind(pc.as_uuid())
-    .execute(&db.pool)
-    .await
-    .expect("device");
+fn snapshot(key: &str, category: DeviceCategory, name: &str) -> DeviceSnapshot {
+    DeviceSnapshot {
+        key: key.to_owned(),
+        tier: IdentityTier::Serial,
+        category,
+        name: name.to_owned(),
+        vendor_id: 1133,
+        product_id: 50076,
+        port: Some("USB 1".to_owned()),
+    }
+}
 
-    for n in 0..engine::REPEAT_THRESHOLD {
-        let event_id: krida_core::ids::EventId = format!("01920000-0000-7000-8000-{n:012}")
-            .parse()
-            .expect("event id");
-        sqlx::query(
-            "INSERT INTO device_events (id, pc_id, device_id, kind, occurred_at) \
-             VALUES ($1, $2, $3, 'device_disconnected', now())",
-        )
-        .bind(event_id.as_uuid())
-        .bind(pc.as_uuid())
-        .bind(device.as_uuid())
-        .execute(&db.pool)
+/// Records a device exactly as ingestion does, returning its identifier.
+async fn attach(pool: &PgPool, pc: PcId, device: &DeviceSnapshot) -> DeviceId {
+    let id = store::upsert_device(pool, pc, device)
+        .await
+        .expect("device");
+    store::set_device_presence(pool, id, true)
+        .await
+        .expect("presence");
+    id
+}
+
+/// Removes a device exactly as ingestion does.
+async fn detach(pool: &PgPool, device_id: DeviceId) {
+    store::set_device_presence(pool, device_id, false)
+        .await
+        .expect("absence");
+}
+
+/// Stores an event and applies the rules to it, returning the stored event.
+async fn observe(
+    db: &Db,
+    pc: PcId,
+    kind: EventKind,
+    device: Option<&DeviceSnapshot>,
+) -> DeviceEvent {
+    let event = DeviceEvent {
+        event_id: EventId::new(),
+        pc_id: pc,
+        occurred_at: Utc::now(),
+        kind,
+        device: device.cloned(),
+    };
+    let device_id = match device {
+        Some(snapshot) => {
+            let id = store::upsert_device(&db.pool, pc, snapshot)
+                .await
+                .expect("device");
+            store::set_device_presence(&db.pool, id, kind != EventKind::DeviceDisconnected)
+                .await
+                .expect("presence");
+            Some(id)
+        }
+        None => None,
+    };
+    let payload = serde_json::to_value(&event).expect("payload");
+    let inserted = store::insert_event(&db.pool, &event, device_id, &payload)
         .await
         .expect("event");
-    }
-
-    let count = store::count_recent_disconnects(&db.pool, device, engine::REPEAT_WINDOW_MINUTES)
+    assert!(inserted, "a fresh event must be stored");
+    alerts::on_event(&db.state, &event, device_id)
         .await
-        .expect("count");
-    assert_eq!(
-        count,
-        engine::REPEAT_THRESHOLD,
-        "the window must count every removal it can see"
-    );
+        .expect("rules");
+    event
+}
 
-    // Deduplication is what keeps a flapping cable from raising an alert per event.
-    let first = store::create_alert(
+/// Sets a rule's policy directly, as the settings endpoint would.
+async fn set_rule(db: &Db, kind: AlertKind, severity: &str, verification: i32, cooldown: i32) {
+    store::update_alert_rule(
         &db.pool,
-        pc,
-        Some(device),
-        AlertKind::RepeatedRemovals.code(),
-        "critical",
-        "repeated",
-        Some("repeat:test"),
+        kind.code(),
+        store::AlertRuleUpdate {
+            severity: Some(severity),
+            verification_secs: Some(verification),
+            cooldown_secs: Some(cooldown),
+            enabled: Some(true),
+            actor: None,
+        },
     )
     .await
-    .expect("alert");
-    let second = store::create_alert(
-        &db.pool,
-        pc,
-        Some(device),
-        AlertKind::RepeatedRemovals.code(),
-        "critical",
-        "repeated",
-        Some("repeat:test"),
-    )
-    .await
-    .expect("alert");
-    assert!(first.is_some(), "the first alert must be created");
-    assert!(
-        second.is_none(),
-        "an open alert with the same key must be reused"
-    );
-
-    let alerts = store::list_alerts(&db.pool, Some("open"), 100)
-        .await
-        .expect("list");
-    assert_eq!(alerts.len(), 1);
-    assert_eq!(alerts[0].kind, AlertKind::RepeatedRemovals.code());
+    .expect("rule");
 }
 
 #[tokio::test]
-async fn a_reconnecting_device_resolves_its_removal_alert() {
+async fn a_removal_alerts_only_after_the_verification_window() {
     let Some(base) = require_database() else {
         return;
     };
     let db = Db::new(&base).await;
     let pc = enrol(&db.pool, "PC-1").await;
-    let device = DeviceId::from_uuid(uuid::Uuid::now_v7());
-    sqlx::query(
-        "INSERT INTO devices (id, pc_id, stable_key, tier, category, name, vendor_id, product_id) \
-         VALUES ($1, $2, 'serial:KB-1', 'serial', 'keyboard', 'Test Keyboard', 1133, 50076)",
-    )
-    .bind(device.as_uuid())
-    .bind(pc.as_uuid())
-    .execute(&db.pool)
-    .await
-    .expect("device");
-    let key = format!("removed:{pc}:{device}:serial:KB-1");
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Test Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
 
-    store::create_alert(
+    // A long window is the "cable knocked out and pushed back in" case: the
+    // removal is recorded as evidence, but nothing is raised.
+    set_rule(&db, AlertKind::PeripheralRemoved, "critical", 3600, 0).await;
+    let event = observe(&db, pc, EventKind::DeviceDisconnected, Some(&keyboard)).await;
+    engine::sweep(&db.state).await.expect("sweep");
+    assert_eq!(db.alert_count(None).await, 0, "the window must suppress it");
+
+    // With the window elapsed the same absence is reported. Zero is the
+    // elapsed form of "the delay has passed", not a shortened test of the rule.
+    set_rule(&db, AlertKind::PeripheralRemoved, "critical", 0, 0).await;
+    engine::sweep(&db.state).await.expect("sweep");
+    assert_eq!(db.alert_count(Some("peripheral_removed")).await, 1);
+
+    let alert = store::list_alerts(&db.pool, None, 10)
+        .await
+        .expect("alerts")
+        .into_iter()
+        .next()
+        .expect("alert");
+    assert_eq!(alert.severity, "critical");
+    assert_eq!(alert.state, "open");
+
+    // The chain alert -> event must be reconstructable, which is what makes the
+    // alert explainable rather than a notification with no evidence.
+    let event_id = alert.event_id.expect("the alert must reference its event");
+    assert_eq!(event_id, event.event_id);
+    let event_row = store::event_by_id(&db.pool, event_id)
+        .await
+        .expect("event")
+        .expect("event row");
+    assert_eq!(event_row.kind, "device_disconnected");
+    assert_eq!(event_row.device_id, Some(device));
+
+    // Every alert the engine raises is audited as the system actor.
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'alert.created' AND actor_kind = 'system'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .expect("audit");
+    assert_eq!(audited, 1);
+}
+
+#[tokio::test]
+async fn a_device_that_returns_before_the_window_raises_nothing() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Test Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
+
+    detach(&db.pool, device).await;
+    // The device is back before the sweep runs with a zero window, so it is not
+    // in the absent set at all: nothing was ever raised, so nothing is resolved.
+    attach(&db.pool, pc, &keyboard).await;
+    engine::sweep(&db.state).await.expect("sweep");
+
+    assert_eq!(db.alert_count(None).await, 0);
+    let state: Option<chrono::DateTime<Utc>> =
+        sqlx::query_scalar("SELECT absent_since FROM devices WHERE id = $1")
+            .bind(device.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("device");
+    assert!(state.is_none(), "a present device is not absent");
+}
+
+#[tokio::test]
+async fn a_hub_removal_raises_one_alert_and_suppresses_its_children() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let hub = snapshot("serial:HUB-1", DeviceCategory::Hub, "Powered Hub");
+    let mouse = snapshot("serial:MS-1", DeviceCategory::Mouse, "Gaming Mouse");
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Keyboard");
+    let hub_id = attach(&db.pool, pc, &hub).await;
+    let mouse_id = attach(&db.pool, pc, &mouse).await;
+    let keyboard_id = attach(&db.pool, pc, &keyboard).await;
+
+    set_rule(&db, AlertKind::PeripheralRemoved, "critical", 0, 0).await;
+    // The operating system reports the whole tree within one notification burst.
+    detach(&db.pool, hub_id).await;
+    detach(&db.pool, mouse_id).await;
+    detach(&db.pool, keyboard_id).await;
+    engine::sweep(&db.state).await.expect("sweep");
+
+    let alerts = store::list_alerts(&db.pool, None, 10)
+        .await
+        .expect("alerts");
+    assert_eq!(
+        alerts.len(),
+        1,
+        "one unplugged hub is one alert, not one per child: {alerts:?}"
+    );
+    assert_eq!(alerts[0].device_id, Some(hub_id));
+    assert!(alerts[0].detail.contains("Powered Hub"));
+}
+
+#[tokio::test]
+async fn a_flapping_hub_is_reported_as_repeated_removals() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let hub = snapshot("serial:HUB-1", DeviceCategory::Hub, "Powered Hub");
+    attach(&db.pool, pc, &hub).await;
+
+    // A hub that keeps dropping takes its children down with it every time, so
+    // it is counted by the same rule as a peripheral even though it is not a
+    // protected category.
+    for _ in 0..alerts::REPEAT_THRESHOLD {
+        observe(&db, pc, EventKind::DeviceDisconnected, Some(&hub)).await;
+    }
+
+    let alerts = store::list_alerts(&db.pool, None, 10)
+        .await
+        .expect("alerts");
+    assert_eq!(alerts.len(), 1, "one hub, one alert: {alerts:?}");
+    assert_eq!(alerts[0].kind, "repeated_removals");
+    assert!(
+        alerts[0].detail.contains("Powered Hub"),
+        "the alert must name the device: {}",
+        alerts[0].detail
+    );
+}
+
+#[tokio::test]
+async fn a_registered_peripheral_on_a_new_pc_is_reported_as_moved() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let first = enrol(&db.pool, "PC-1").await;
+    let second = enrol(&db.pool, "PC-2").await;
+    let mouse = snapshot("serial:MS-1", DeviceCategory::Mouse, "Gaming Mouse");
+    attach(&db.pool, first, &mouse).await;
+
+    let event = observe(&db, second, EventKind::DeviceConnected, Some(&mouse)).await;
+
+    let alerts = store::list_alerts(&db.pool, None, 10)
+        .await
+        .expect("alerts");
+    assert_eq!(alerts.len(), 1, "one appearance, one alert: {alerts:?}");
+    assert_eq!(alerts[0].kind, "peripheral_moved");
+    assert_eq!(alerts[0].pc_id, second);
+    assert!(
+        alerts[0].detail.contains("PC-1"),
+        "the alert must say where it came from: {}",
+        alerts[0].detail
+    );
+    assert_eq!(alerts[0].event_id, Some(event.event_id));
+}
+
+#[tokio::test]
+async fn acknowledgement_records_actor_and_reason_and_cannot_repeat() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let user = store::create_user(
+        &db.pool,
+        "op@test.local",
+        "Operator",
+        &krida_server::auth::hash_password("test-password").expect("hash"),
+        krida_core::rbac::Role::Owner,
+    )
+    .await
+    .expect("user");
+
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
+    let alert_id = store::create_alert_with_evidence(
         &db.pool,
         pc,
         Some(device),
         AlertKind::PeripheralRemoved.code(),
         "critical",
-        "removed",
-        Some(&key),
+        "gone",
+        Some("removed:test"),
+        None,
     )
     .await
-    .expect("alert");
+    .expect("alert")
+    .expect("created");
 
-    let resolved = store::resolve_alert_by_dedupe(&db.pool, &key)
-        .await
-        .expect("resolve");
-    assert_eq!(resolved, 1, "reconnecting must resolve the open alert");
+    let first = store::transition_alert_with_reason(
+        &db.pool,
+        alert_id,
+        AlertState::Acknowledged,
+        "user",
+        Some(user),
+        "  reviewed camera footage  ",
+    )
+    .await
+    .expect("ack");
+    assert_eq!(
+        first,
+        store::TransitionOutcome::Applied {
+            from: AlertState::Open
+        }
+    );
 
-    let again = store::resolve_alert_by_dedupe(&db.pool, &key)
+    let history = store::alert_transitions(&db.pool, alert_id)
         .await
-        .expect("resolve");
-    assert_eq!(again, 0, "resolving twice must not touch history");
+        .expect("history");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].actor_kind, "user");
+    assert_eq!(history[0].actor_user_id, Some(user));
+    assert_eq!(history[0].reason, "reviewed camera footage");
+    assert_eq!(history[0].from_state, "open");
+    assert_eq!(history[0].to_state, "acknowledged");
+
+    // A second acknowledgement is not a transition; the caller must be told it
+    // is a conflict rather than shown a success for a change that did not happen.
+    let second = store::transition_alert_with_reason(
+        &db.pool,
+        alert_id,
+        AlertState::Acknowledged,
+        "user",
+        Some(user),
+        "again",
+    )
+    .await
+    .expect("ack");
+    assert_eq!(
+        second,
+        store::TransitionOutcome::Illegal {
+            from: AlertState::Acknowledged
+        }
+    );
+
+    let missing = store::transition_alert_with_reason(
+        &db.pool,
+        AlertId::new(),
+        AlertState::Resolved,
+        "user",
+        Some(user),
+        "nothing",
+    )
+    .await
+    .expect("ack");
+    assert_eq!(missing, store::TransitionOutcome::Missing);
+
+    let resolved = store::transition_alert_with_reason(
+        &db.pool,
+        alert_id,
+        AlertState::Resolved,
+        "user",
+        Some(user),
+        "peripheral returned to the shelf",
+    )
+    .await
+    .expect("resolve");
+    assert_eq!(
+        resolved,
+        store::TransitionOutcome::Applied {
+            from: AlertState::Acknowledged
+        }
+    );
+    let row: String = sqlx::query_scalar("SELECT state FROM alerts WHERE id = $1")
+        .bind(alert_id.as_uuid())
+        .fetch_one(&db.pool)
+        .await
+        .expect("state");
+    assert_eq!(row, "resolved");
 }
 
 #[tokio::test]
-async fn going_offline_raises_one_alert_per_transition() {
+async fn repeated_removals_alert_closes_when_the_pattern_ends() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Test Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
+
+    let mut last = EventId::new();
+    for _ in 0..alerts::REPEAT_THRESHOLD {
+        let event = observe(&db, pc, EventKind::DeviceDisconnected, Some(&keyboard)).await;
+        last = event.event_id;
+    }
+    assert_eq!(db.alert_count(Some("repeated_removals")).await, 1);
+
+    // Still inside the window: the pattern is ongoing and must stay open.
+    engine::sweep(&db.state).await.expect("sweep");
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM alerts WHERE kind = 'repeated_removals'")
+            .fetch_one(&db.pool)
+            .await
+            .expect("state");
+    assert_eq!(state, "open");
+
+    // Age the evidence past the window; the count now says the pattern ended.
+    sqlx::query(
+        "UPDATE device_events SET occurred_at = now() - interval '1 hour' \
+         WHERE device_id = $1 AND kind = 'device_disconnected'",
+    )
+    .bind(device.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("age");
+    engine::sweep(&db.state).await.expect("sweep");
+
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM alerts WHERE kind = 'repeated_removals'")
+            .fetch_one(&db.pool)
+            .await
+            .expect("state");
+    assert_eq!(state, "resolved");
+
+    let reason: String = sqlx::query_scalar(
+        "SELECT reason FROM alert_transitions WHERE to_state = 'resolved' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .expect("reason");
+    assert!(
+        reason.contains("no further removals"),
+        "the closure must say why: {reason}"
+    );
+    let audited: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'alert.resolved'")
+            .fetch_one(&db.pool)
+            .await
+            .expect("audit");
+    assert_eq!(
+        audited, 1,
+        "an automatic resolution is still an alert action"
+    );
+    assert_ne!(last, EventId::new());
+}
+
+#[tokio::test]
+async fn cooldown_suppresses_a_repeat_of_the_same_cause() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let stranger = snapshot("serial:UNKNOWN-1", DeviceCategory::Other, "Unknown Device");
+
+    // A ten-minute cooldown is the venue's protection against one flapping
+    // device producing an alert per reconnect.
+    set_rule(&db, AlertKind::UnknownDevice, "warning", 0, 600).await;
+    observe(&db, pc, EventKind::UnknownDevice, Some(&stranger)).await;
+
+    let alerts = store::list_alerts(&db.pool, None, 10)
+        .await
+        .expect("alerts");
+    assert_eq!(alerts.len(), 1);
+    let dedupe_key = format!("unknown:{pc}:serial:UNKNOWN-1");
+
+    // The operator closes it; five seconds later the same device is attached
+    // again. That is one incident, not two.
+    let resolved = store::auto_resolve_by_dedupe(&db.pool, &dedupe_key, "operator closed it")
+        .await
+        .expect("resolve");
+    assert_eq!(resolved.len(), 1);
+
+    observe(&db, pc, EventKind::UnknownDevice, Some(&stranger)).await;
+    assert_eq!(db.alert_count(Some("unknown_device")).await, 1);
+}
+
+#[tokio::test]
+async fn severity_comes_from_the_rule_not_the_agent_payload() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Test Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
+
+    // The venue turns a removal down to `info` through the API.
+    set_rule(&db, AlertKind::PeripheralRemoved, "info", 0, 0).await;
+    detach(&db.pool, device).await;
+    engine::sweep(&db.state).await.expect("sweep");
+    let severity: String = sqlx::query_scalar("SELECT severity FROM alerts LIMIT 1")
+        .fetch_one(&db.pool)
+        .await
+        .expect("severity");
+    assert_eq!(severity, "info", "the rule, not the kind, decides severity");
+
+    // An agent cannot escalate through its payload: the field is ignored on the
+    // way in and the alert uses the stored rule.
+    let stranger = snapshot("serial:UNKNOWN-2", DeviceCategory::Other, "Unknown Device");
+    let mut event = DeviceEvent {
+        event_id: EventId::new(),
+        pc_id: pc,
+        occurred_at: Utc::now(),
+        kind: EventKind::UnknownDevice,
+        device: Some(stranger.clone()),
+    };
+    let mut payload = serde_json::to_value(&event).expect("payload");
+    payload["severity"] = serde_json::json!("critical");
+    payload["alert_severity"] = serde_json::json!("critical");
+    // Tolerating the extra fields proves they reach no decision; the severity
+    // below proves it came from `alert_rules`.
+    let from_json: DeviceEvent =
+        serde_json::from_value(payload.clone()).expect("unknown fields are tolerated");
+    assert_eq!(from_json.kind, EventKind::UnknownDevice);
+    event.event_id = from_json.event_id;
+    let device_id = store::upsert_device(&db.pool, pc, &stranger)
+        .await
+        .expect("device");
+    store::insert_event(&db.pool, &event, Some(device_id), &payload)
+        .await
+        .expect("event");
+    alerts::on_event(&db.state, &from_json, Some(device_id))
+        .await
+        .expect("rules");
+
+    let severity: String =
+        sqlx::query_scalar("SELECT severity FROM alerts WHERE kind = 'unknown_device' LIMIT 1")
+            .fetch_one(&db.pool)
+            .await
+            .expect("severity");
+    assert_eq!(severity, "warning");
+}
+
+#[tokio::test]
+async fn a_disabled_rule_raises_nothing() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
+
+    store::update_alert_rule(
+        &db.pool,
+        AlertKind::PeripheralRemoved.code(),
+        store::AlertRuleUpdate {
+            enabled: Some(false),
+            verification_secs: Some(0),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("rule");
+    detach(&db.pool, device).await;
+    engine::sweep(&db.state).await.expect("sweep");
+    assert_eq!(db.alert_count(None).await, 0);
+}
+
+#[tokio::test]
+async fn an_offline_pc_alerts_and_the_alert_clears_when_it_returns() {
     let Some(base) = require_database() else {
         return;
     };
     let db = Db::new(&base).await;
     let pc = enrol(&db.pool, "PC-1").await;
 
-    let first = store::mark_pcs_offline(&db.pool, 0).await.expect("sweep");
-    assert_eq!(first.len(), 1, "the silent PC must be reported once");
-    let second = store::mark_pcs_offline(&db.pool, 0).await.expect("sweep");
-    assert!(second.is_empty(), "an already-offline PC must not re-alert");
+    store::mark_pcs_offline(&db.pool, 0).await.expect("offline");
+    alerts::on_pc_offline(&db.state, pc, "PC-1", 0)
+        .await
+        .expect("alert");
+    assert_eq!(db.alert_count(Some("pc_offline")).await, 1);
+
+    // Still offline: the live alert is not raised twice.
+    engine::sweep(&db.state).await.expect("sweep");
+    assert_eq!(db.alert_count(Some("pc_offline")).await, 1);
 
     store::touch_pc(&db.pool, pc, "0.1.1")
         .await
         .expect("heartbeat");
-    let third = store::mark_pcs_offline(&db.pool, 0).await.expect("sweep");
+    engine::sweep(&db.state).await.expect("sweep");
+    let state: String = sqlx::query_scalar("SELECT state FROM alerts WHERE kind = 'pc_offline'")
+        .fetch_one(&db.pool)
+        .await
+        .expect("state");
+    assert_eq!(state, "resolved", "a heartbeat closes the offline alert");
+}
+
+#[tokio::test]
+async fn event_history_pages_without_skipping_or_repeating() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+
+    // Five events in the same millisecond is what a batch produces, and it is
+    // the case a timestamp-only cursor gets wrong.
+    let at: chrono::DateTime<Utc> = "2026-01-01T00:00:00Z".parse().expect("time");
+    let mut ids = Vec::new();
+    for _ in 0..5u128 {
+        let event = DeviceEvent {
+            event_id: EventId::new(),
+            pc_id: pc,
+            occurred_at: at,
+            kind: EventKind::AgentStarted,
+            device: None,
+        };
+        let payload = serde_json::to_value(&event).expect("payload");
+        store::insert_event(&db.pool, &event, None, &payload)
+            .await
+            .expect("event");
+        ids.push(event.event_id.to_string());
+    }
+
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    for _ in 0..5 {
+        let page = store::list_events(
+            &db.pool,
+            store::EventFilter {
+                pc_id: Some(pc),
+                limit: 2,
+                before: cursor,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("page");
+        if page.is_empty() {
+            break;
+        }
+        cursor = page.last().map(|event| (event.occurred_at, event.id));
+        seen.extend(page.iter().map(|event| event.id.to_string()));
+    }
+
+    assert_eq!(seen.len(), 5, "every event must appear exactly once");
+    let mut unique = seen.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 5, "no event may repeat across pages");
+    for id in &ids {
+        assert!(seen.contains(id), "{id} was skipped");
+    }
+}
+
+#[tokio::test]
+async fn a_two_hundred_event_burst_raises_one_alert_and_stores_every_event() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+    let keyboard = snapshot("serial:KB-1", DeviceCategory::Keyboard, "Test Keyboard");
+    let device = attach(&db.pool, pc, &keyboard).await;
+    detach(&db.pool, device).await;
+
+    let started = Instant::now();
+    for _ in 0..200 {
+        observe(&db, pc, EventKind::DeviceDisconnected, Some(&keyboard)).await;
+    }
+    let elapsed = started.elapsed();
+
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM device_events")
+        .fetch_one(&db.pool)
+        .await
+        .expect("events");
+    assert_eq!(events, 200, "every event is evidence and must be stored");
     assert_eq!(
-        third.len(),
+        db.alert_count(Some("repeated_removals")).await,
         1,
-        "a heartbeat makes the PC offline-eligible again"
+        "one flapping device is one alert under burst"
+    );
+    println!(
+        "burst: 200 events in {} ms ({:.2} ms/event)",
+        elapsed.as_millis(),
+        elapsed.as_secs_f64() * 1000.0 / 200.0
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(30),
+        "200 events took {elapsed:?}; the rule path is not usable at that rate"
+    );
+}
+
+#[tokio::test]
+async fn alert_latency_from_event_to_row() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-1").await;
+
+    let mut samples = Vec::new();
+    for n in 0..50 {
+        let device = snapshot(
+            &format!("serial:UNKNOWN-{n}"),
+            DeviceCategory::Other,
+            "Unknown Device",
+        );
+        let started = Instant::now();
+        observe(&db, pc, EventKind::UnknownDevice, Some(&device)).await;
+        samples.push(started.elapsed());
+    }
+    samples.sort();
+    let median = samples[samples.len() / 2];
+    let p95 = samples[samples.len() * 95 / 100];
+    println!(
+        "alert latency (ingestion -> row, loopback PostgreSQL): median {} ms, p95 {} ms, max {} ms",
+        median.as_millis(),
+        p95.as_millis(),
+        samples.last().expect("sample").as_millis()
+    );
+    assert_eq!(db.alert_count(Some("unknown_device")).await, 50);
+    assert!(
+        p95 < std::time::Duration::from_secs(2),
+        "p95 alert latency was {p95:?} on loopback"
     );
 }
 
@@ -262,11 +848,11 @@ async fn a_structurally_invalid_batch_is_rejected_before_it_is_stored() {
     };
     // A device event without a device snapshot is internally inconsistent and
     // must never reach the database.
-    request.events.push(krida_core::event::DeviceEvent {
+    request.events.push(DeviceEvent {
         event_id: "01920000-0000-7000-8000-0000000000c1".parse().expect("id"),
         pc_id: "01920000-0000-7000-8000-0000000000c2".parse().expect("id"),
-        occurred_at: chrono::Utc::now(),
-        kind: krida_core::event::EventKind::DeviceConnected,
+        occurred_at: Utc::now(),
+        kind: EventKind::DeviceConnected,
         device: None,
     });
     assert!(

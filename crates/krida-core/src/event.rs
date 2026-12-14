@@ -56,6 +56,24 @@ impl EventKind {
             Self::DeviceConnected | Self::DeviceDisconnected | Self::UnknownDevice
         )
     }
+
+    /// Parses a wire code back into an event kind.
+    ///
+    /// The event history filters by kind, so a value from a query string must be
+    /// validated rather than compared as raw text: an unknown code would silently
+    /// return an empty page, which reads as "nothing happened".
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "device_connected" => Some(Self::DeviceConnected),
+            "device_disconnected" => Some(Self::DeviceDisconnected),
+            "unknown_device" => Some(Self::UnknownDevice),
+            "agent_started" => Some(Self::AgentStarted),
+            "agent_stopped" => Some(Self::AgentStopped),
+            "agent_resync" => Some(Self::AgentResync),
+            _ => None,
+        }
+    }
 }
 
 /// One immutable observation reported by an agent.
@@ -180,6 +198,23 @@ mod tests {
         let json = serde_json::to_string(&original).expect("serialise");
         let back: DeviceEvent = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(original, back);
+    }
+
+    #[test]
+    fn every_event_kind_round_trips_through_its_code() {
+        for kind in [
+            EventKind::DeviceConnected,
+            EventKind::DeviceDisconnected,
+            EventKind::UnknownDevice,
+            EventKind::AgentStarted,
+            EventKind::AgentStopped,
+            EventKind::AgentResync,
+        ] {
+            assert_eq!(EventKind::from_code(kind.code()), Some(kind));
+        }
+        // An invented kind is refused, so a history filter cannot look valid and
+        // return an empty page.
+        assert_eq!(EventKind::from_code("device_stolen"), None);
     }
 
     #[test]

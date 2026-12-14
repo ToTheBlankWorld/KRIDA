@@ -3,9 +3,9 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-14 |
-| Completed stages | **00, 01, 02, 03, 04** |
-| In progress | none — Stage 03 is complete except for the items listed in §6.9 |
-| Product readiness | Not production-ready. The server works over TLS, the agent runs as a Windows service on real hardware and delivers events to it, and there is no dashboard. |
+| Completed stages | **00, 01, 02, 03, 04, 05, 06** |
+| In progress | none — Stage 06 is complete except for the items listed in §8.7 |
+| Product readiness | Not production-ready. The server turns agent events into governed alerts over TLS, and there is no dashboard and no live push channel. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -21,7 +21,7 @@
 | 03 | Windows Client Agent Service | **Complete** with stated limitations | Service host, durable outbox, live reload, health sampling, redacted logs. §6 |
 | 04 | Central Server Foundation | **Complete** | §4 |
 | 05 | Secure Agent Transport and Provisioning | **Complete** with stated limitations | Venue PKI and TLS with pinned server identity, sealed agent credentials, rotation, revocation, heartbeat and duplicate-free offline drain, verified end to end on hardware. §7 |
-| 06 | Alert and Event Engine | Partially implemented | Removal, repeat and offline rules with dedupe and auto-resolve. Remaining rules and dashboard-side notification are pending |
+| 06 | Alert and Event Engine | **Complete** with stated limitations | All six rules seeded as data in `alert_rules`, verification windows, hub correlation, repetition counting, moved-device detection, offline detection, lifecycle with a required reason, event history with keyset pagination, audit for every alert action. §8 |
 | 07–15 | Dashboard, health UI, sessions, hardening, performance, packaging, demonstration, readiness | Not started | |
 
 Stages are listed by the order in the roadmap, which places the server before the agent transport
@@ -34,11 +34,11 @@ as the server half — the half that can be verified without an agent.
 
 | Component | State |
 | --- | --- |
-| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine. 94 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation, three alert rules, offline sweep, health endpoints |
+| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind. 96 unit tests |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. 33 unit tests, 15 engine and 16 HTTP integration tests |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 100 unit tests |
 | `web/` | **Does not exist** |
-| Database | Three migrations apply cleanly from empty to a working schema |
+| Database | Four migrations apply cleanly from empty to a working schema |
 | Deployment | A development-compose file. No installer, no release artefact |
 
 ---
@@ -170,7 +170,7 @@ The fix path is `sqlx` 0.8.6 → 0.9.1, which resolves both (`libsqlite3-sys >=0
 `rsa ^0.10.0-rc.18`). That is a breaking upgrade of the server's data layer and belongs to a Stage 04
 follow-up; doing it inside a device-detection stage would put an untested data-layer migration in a
 commit whose report is about hardware. The gate is therefore reported as **failed**, with the
-reachability analysis above, and the item is carried in §8.
+reachability analysis above, and the item is carried in §9.
 
 `serde` was bumped 1.0.229 → 1.0.230 in this stage, which removed three `yanked` warnings.
 
@@ -484,7 +484,7 @@ marker absent and the outbox intact — every committed event was still readable
 | Physical unplug / port change on hardware | **Not tested** | Unchanged from Stage 02; needs a cable on the reference machine |
 | The agent refusing to run after a hand-damaged ACL | **Not tested** | The failure path is implemented and logged, but not exercised |
 | `redb` file behaviour at the 50 000-event cap | **Not tested** | Space is not reclaimed; the 38 MB figure is arithmetic from the measured record size |
-| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§8) |
+| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§9) |
 
 ---
 
@@ -517,7 +517,7 @@ Test suites, all green in this tree:
 | `krida-core` doctest | 1 | **Passed** |
 
 The ignored test is the pre-existing hardware test that needs a physical device change; it is unchanged
-by this stage and is still listed under §8.
+by this stage and is still listed under §9.
 
 ### 7.2 What was implemented
 
@@ -603,7 +603,7 @@ pooled client, and the heartbeat is ~12 ms.
 
 Recording it as unexplained is deliberate. The obvious next step is to time the handler's stages
 separately, which is Stage 12 work; inventing a cause here would be the kind of claim this document
-exists to prevent (§8.17).
+exists to prevent (§9.20).
 
 ### 7.6 Defects found during the stage and fixed
 
@@ -617,7 +617,7 @@ exists to prevent (§8.17).
 3. **The running agent's log was unreadable.** `File.ReadAllText` fails while the agent holds the file,
    which made every wait in the harness time out even when the agent had logged the line. The reader now
    opens with an explicit share mode. This is also an operational limitation for anyone tailing the file
-   (§8).
+   (§9).
 4. **The replay assertion read one batch.** When a replay is delivered as two calls, summing only the
    first line under-counted and the arithmetic check failed on a correct run. It now sums every delivery
    line in the run.
@@ -652,7 +652,152 @@ exists to prevent (§8.17).
 
 ---
 
-## 8. Known limitations
+## 8. Stage 06 verification results
+
+**Scope.** Turn the events the agent already delivers into governed alerts: rules as data, a verification
+window, hub correlation, repetition counting, moved-device detection, heartbeat-lapse detection, a
+lifecycle that requires a reason, and a paged event history. Everything below ran on the reference
+Windows 11 machine against PostgreSQL 16 in the development container; the integration suites create and
+drop their own schema per test.
+
+### 8.1 Quality gate
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | **Passed** |
+| Lints | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed**, 0 warnings |
+| Tests | `cargo test --workspace --features krida-server/integration` | **Passed**, 261 passed, 1 ignored, 0 failed |
+| Release build | `cargo build --release -p krida-server` | **Passed** |
+| Dependency advisories | `cargo audit` | **Failed** — unchanged from §7.7; no new advisory was introduced by this stage |
+
+Test suites, all green in this tree:
+
+| Suite | Tests | Result |
+| --- | --- | --- |
+| `krida-core` unit | 96 | **Passed** |
+| `krida-agent` unit | 100 (1 ignored) | **Passed** |
+| `krida-server` unit | 33 | **Passed** |
+| `krida-server` `tests/engine.rs` (integration) | 15 | **Passed** |
+| `krida-server` `tests/http.rs` (integration) | 16 | **Passed** |
+| `krida-core` doctest | 1 | **Passed** |
+
+The ignored test is still the physical-device-change test of Stage 02; it is unchanged by this stage.
+
+### 8.2 What was implemented
+
+- **Schema.** Migration `0004_alert_engine.sql`: `alert_rules` seeded with all six kinds and their
+  defaults, `devices.absent_since` with a partial index, `alerts.event_id` (FK to `device_events`),
+  `alert_transitions` (append-only, `CHECK` on reason length and actor kind), and the two keyset cursor
+  indexes `device_events_cursor_idx` / `device_events_pc_cursor_idx`.
+- **Engine.** `crates/krida-server/src/alerts.rs`: `on_event`, `on_disconnect`, `on_connect`,
+  `on_unknown_device`, `on_pc_offline`, `reconcile`, `reconcile_removals`,
+  `reconcile_repeated_removals`, `raise`, `audit_alert_action`, `audit_resolved`,
+  `removal_is_alertable`. `engine.rs` was reduced to the loop and the sweep that calls it.
+- **Store.** One write path for alerts: `create_alert_with_evidence`, `transition_alert_with_reason`
+  (row-locked, returns `TransitionOutcome`), `auto_resolve_by_dedupe`, `resolve_offline_alerts`,
+  `list_alert_rules`/`alert_rule`/`update_alert_rule`, `devices_absent_for` with hub correlation,
+  `previous_holder`, `alert_raised_within`, `alert_transitions`, `list_events`/`event_by_id` with a
+  `(occurred_at, id)` cursor. The older `create_alert`, `transition_alert` and `resolve_alert_by_dedupe`
+  helpers were **deleted** so that no second write path can bypass the audit trail.
+- **API.** `GET /api/v1/alerts/{id}` returns the alert, its transitions and the linked event with the
+  agent's original payload. `POST /alerts/{id}/{acknowledge,resolve}` require a 3–500 character reason and
+  map `TransitionOutcome` to 200/404/409. `GET /alert-rules` and `PATCH /alert-rules/{kind}` expose and
+  change policy (owner only, audited). `GET /api/v1/events` filters by `pc_id`, `kind`, `since`, `until`
+  and pages by `cursor`/`limit` with a `next_cursor` returned only when the page is full.
+- **Core.** `AlertKind::PeripheralMoved` and `code`/`from_code` round-trips for `AlertKind`, `AlertState`,
+  `Severity` and `EventKind`, with unit tests. The typed enums are now the only source of wire codes.
+
+### 8.3 Functional tests
+
+`tests/engine.rs` (15 tests, real PostgreSQL, real sweep) and `tests/http.rs` (16 tests, real router):
+
+| Test | What it proves | Result |
+| --- | --- | --- |
+| `a_removal_alerts_only_after_the_verification_window` | A 3600 s window suppresses; a 0 s window raises; the alert references the disconnect event and is audited as `system` | **Passed** |
+| `a_device_that_returns_before_the_window_raises_nothing` | A device back before the sweep is never a candidate, and `absent_since` is cleared | **Passed** |
+| `a_hub_removal_raises_one_alert_and_suppresses_its_children` | Hub plus two children → one alert naming the hub | **Passed** |
+| `a_flapping_hub_is_reported_as_repeated_removals` | Three hub disconnects → one `repeated_removals` alert naming the hub, so a hub is not exempt from the repetition rule | **Passed** |
+| `a_registered_peripheral_on_a_new_pc_is_reported_as_moved` | `peripheral_moved` naming the source PC, with the connect event as evidence | **Passed** |
+| `repeated_removals_alert_closes_when_the_pattern_ends` | Threshold raises once; the count keeps it open; ageing the evidence resolves it with a reason naming the measurement, and the resolution is audited | **Passed** |
+| `cooldown_suppresses_a_repeat_of_the_same_cause` | A second cause inside a 600 s cooldown adds no row | **Passed** |
+| `a_disabled_rule_raises_nothing` | `enabled = false` is a real off switch | **Passed** |
+| `an_offline_pc_alerts_and_the_alert_clears_when_it_returns` | Raised once, not twice, and resolved by a heartbeat | **Passed** |
+| `acknowledgement_records_actor_and_reason_and_cannot_repeat` | Reason trimmed and stored, second ack is `Illegal`, unknown id is `Missing`, resolve moves the row | **Passed** |
+| `event_history_pages_without_skipping_or_repeating` | Five events in the same millisecond are paged two at a time with no skip or repeat | **Passed** |
+| `event_history_filters_pages_and_rejects_bad_input` (HTTP) | Cursor round-trip, `kind` filter, original payload present, and five invalid inputs rejected with distinct codes | **Passed** |
+| `alert_lifecycle_requires_a_reason_and_records_the_actor` (HTTP) | 400 for empty/short reasons, 200 with `from`, 409 on repeat, 403 for a viewer, 404 for an unknown alert, two audit rows carrying the reason | **Passed** |
+| `alert_rules_are_data_and_changing_one_needs_settings_permission` (HTTP) | Six rules listed with defaults, 403 for a technician, 200 with the new values for the owner, four invalid bodies rejected by code, 404 for an unknown kind, one audit row | **Passed** |
+| `removing_a_protected_peripheral_raises_an_alert` (HTTP) | End-to-end: agent batch → sweep → alert with `event_id` | **Passed** |
+
+### 8.4 Security tests
+
+| Test | Method | Result |
+| --- | --- | --- |
+| A client cannot escalate severity | `severity_comes_from_the_rule_not_the_agent_payload`: payload carries `severity: critical` for an `unknown_device`, the stored alert is `warning` | **Passed** |
+| A viewer cannot act on an alert | `POST /alerts/{id}/resolve` as Viewer → 403 | **Passed** |
+| A technician cannot change policy | `PATCH /alert-rules/{kind}` as Technician → 403 | **Passed** |
+| Alert actions require a reason | Two-character and empty reasons → 400; the stored reason is the trimmed text | **Passed** |
+| Illegal transitions are conflicts | Repeat acknowledge → 409; unknown id → 404 | **Passed** |
+| Every alert action is audited | `alert.created`, `alert.acknowledged`, `alert.resolved` with `actor_kind` and metadata reason | **Passed** |
+| Audit remains append-only | `the_audit_log_cannot_be_edited` still passes against the grown schema | **Passed** |
+| Unknown filter codes are refused, not ignored | `invalid_state`, `invalid_kind`, `invalid_limit`, `invalid_since`, `invalid_range`, `invalid_cursor` | **Passed** |
+
+### 8.5 Performance
+
+Method and hardware in `TESTING_STRATEGY.md` §5.6: numbers measured in-process inside the integration
+test binary (debug profile), loopback PostgreSQL, one machine.
+
+| Scenario | Result |
+| --- | --- |
+| Alert latency, ingestion → row (50 samples) | median **26 ms**, p95 **42 ms**, max 44 ms |
+| 200-event burst on one flapping device | 200 events stored, **1** `repeated_removals` alert, 4 140 ms (20.7 ms/event) |
+
+An earlier run of the same tests on the same machine gave median 21 ms, p95 22 ms and 3 671 ms for the
+burst, so the run-to-run spread is roughly 20 %, which is larger than any difference the code changed
+between the two runs. The numbers are reported rather than smoothed.
+
+The roadmap's metric is "ingestion → WebSocket delivery". There is no WebSocket until Stage 07, so that
+measurement is **not tested**; what was measured is the server-side path up to the alert row.
+
+### 8.6 Defects found during the stage and fixed
+
+1. **`store::EventRecord` collided with the existing per-PC row of the same name.** Two types with one
+   name in one module is an invitation to import the wrong one; the compile failed and the new type is
+   `HistoryEvent`.
+2. **The integration tests' `enrol` helper used a constant credential hash,** which the unique index
+   rejected as soon as a test enrolled two PCs. The failure looked like an engine bug — two tests failed
+   on the second enrolment — and the cause was in the test. The hash is now derived from the identifier.
+3. **The repetition rule skipped hubs.** `on_disconnect` gated on `is_protected_peripheral`, so a hub
+   dropping three times raised nothing even though losing a hub is alertable under the removal rule. It
+   now uses `removal_is_alertable`, the same predicate as the sweep, and
+   `a_flapping_hub_is_reported_as_repeated_removals` covers it. Found while reviewing the module against
+   its own documentation, not by a failing test.
+4. **An unused `severity_from_code` wrapper survived the route rewrite.** It duplicated
+   `Severity::from_code` without a caller; deleted rather than left as a second way to parse a severity.
+5. **Three older store helpers were still exported.** `create_alert`, `transition_alert` and
+   `resolve_alert_by_dedupe` had no reason column and no audit entry. They were deleted so that one write
+   path exists; two of them were still called by `tests/engine.rs`, which is how they were noticed.
+
+### 8.7 Not tested or blocked in this stage
+
+- **Session-scoped severity is not implemented.** The roadmap asks for "removal in session" to be a
+  high-severity alert and "outside a session" a lower one. There is no gaming-session domain in the
+  product yet — no session entity, no start/end, no attribution to a customer — so there is nothing to
+  compare an event against. Implementing it now would mean inventing a session model inside the alert
+  engine, which is the wrong place for it and cannot be verified. It is recorded as blocked, not faked.
+- **`cargo audit` still fails the gate** for the two advisories described in §7.7. Neither is reachable
+  from this stage's code, and neither is waived.
+- **The 200-event burst is single-threaded.** It proves deduplication under repetition, not throughput;
+  the concurrent figure remains the Stage 04 measurement.
+- **Hub correlation is time-based and untested against real hardware.** It is exercised by detaching a
+  hub and its children in one sequence, which is what Windows does, but no physical hub was unplugged as
+  part of this stage.
+- **`tamper_suspected` has a rule row and no producer.** It is seeded so the settings surface is complete;
+  the inventory rules that would raise it belong to a later stage, and the row is inert.
+
+---
+
+## 9. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
@@ -660,50 +805,59 @@ exists to prevent (§8.17).
    identity behaviour that follows still rest on unit tests (D-021).
 2. **No dashboard.** The API is the only interface.
 3. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
-4. **Alert rules are incomplete** — three of the designed set. Severity escalation, repeated-offline
-   suppression and notification delivery are not built.
-5. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
+4. **Session-scoped severity is not implemented.** "In session" versus "outside session" is one of the
+   roadmap's severity inputs, but the product has no gaming-session domain to compare an event against
+   (§8.7). Severity is currently per rule, per venue.
+5. **No live push.** Alerts are read by polling `GET /alerts`; no WebSocket exists until Stage 07, so
+   nothing tells a dashboard that an alert was raised.
+6. **`tamper_suspected` has a rule and no producer.** The row exists so the settings surface is complete;
+   the inventory rules that would raise it are a later stage (§8.7).
+7. **Hub correlation is a ten-second time window.** A hub and an unrelated device removed seconds apart on
+   the same PC collapse into one alert, which lists both in its detail (D-036).
+8. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
    Stage 11 and is a genuine gap for anything reachable from the LAN.
-6. **No request body size cap** on the agent event endpoint beyond the framework default.
-7. **Internal peripherals are reported.** A card reader or fingerprint reader on the internal USB bus is
-   indistinguishable from a peripheral by bus evidence alone. The dashboard must present classification
-   as a classification and let the owner correct it.
-8. **Bluetooth identity falls back to the instance tier.** Bluetooth devices are recognised as external
-   but are not resolved to their Bluetooth address yet (Stage 03 follow-up).
-9. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
-10. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
+9. **No request body size cap** on the agent event endpoint beyond the framework default.
+10. **Internal peripherals are reported.** A card reader or fingerprint reader on the internal USB bus is
+    indistinguishable from a peripheral by bus evidence alone. The dashboard must present classification
+    as a classification and let the owner correct it.
+11. **Bluetooth identity falls back to the instance tier.** Bluetooth devices are recognised as external
+    but are not resolved to their Bluetooth address yet (Stage 03 follow-up).
+12. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
+13. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
     has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
-11. **Two dependency advisories are open** (§5.2, §7.7) and `cargo deny` has not been run against the grown
+14. **Two dependency advisories are open** (§5.2, §7.7) and `cargo deny` has not been run against the grown
     tree.
-12. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
+15. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
     high-water mark until it is deleted. At the default cap that is tens of megabytes on a gaming PC.
-13. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
+16. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
     mistyped edit that parses is applied and the previous value is gone.
-14. **The one-hour idle measurement is not done.** 95 s is enough to catch a runaway loop, not enough to
+17. **The one-hour idle measurement is not done.** 95 s is enough to catch a runaway loop, not enough to
     characterise a service that runs for a month.
-15. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
+18. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
     property; the CLI reports `outbox_unavailable` rather than an empty queue.
-16. **The venue CA is a manual, single-host secret.** `krida-server init` writes the CA key beside the
+19. **The venue CA is a manual, single-host secret.** `krida-server init` writes the CA key beside the
     certificate, tightens its ACL to Administrators, SYSTEM and owner rights, and applies no passphrase;
     no rotation procedure beyond re-enrolment is built. A venue CA key is the trust anchor for every
     agent in the venue, so custody of the host is a deployment obligation that the product does not yet
     help with (D-032).
-17. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the smoke run against
+20. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the smoke run against
     ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5). The
     spread does not track batch size or duplicate count, so the cost sits in the insert or the alert
     engine rather than in the transport, but no stage-level timing exists yet (§7.5, Stage 12).
-18. **Agent credentials never expire server-side.** Rotation is driven by the agent's file age, so an
+21. **Agent credentials never expire server-side.** Rotation is driven by the agent's file age, so an
     agent that never polls, or a file whose mtime keeps being preserved, can hold the same secret
     indefinitely. Revocation is the only server-side control today (D-034).
-19. **The active agent log cannot be opened by a naive reader.** The running agent holds the file, so
+22. **The active agent log cannot be opened by a naive reader.** The running agent holds the file, so
     `ReadAllText` and friends fail until it stops; a share-mode-aware reader works (§7.6). An operator
     tailing the log with a tool that assumes shared access will see an error, not a stream.
-20. **Agent transport was measured on loopback only.** No switch, no venue firewall, no real NIC, and no
+23. **Agent transport was measured on loopback only.** No switch, no venue firewall, no real NIC, and no
     run at the default heartbeat cadence (§7.7).
+24. **The alert engine was measured on a debug build.** The 21 ms median in §8.5 is a floor from an
+    unoptimised test binary; the release figure is unmeasured, so no capacity claim is made from it.
 
 ---
 
-## 9. Open items carried forward
+## 10. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
@@ -716,7 +870,10 @@ exists to prevent (§8.17).
 | Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated | 12 |
 | Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 11 |
 | Real-LAN transport measurement | Medium — loopback only so far | 13 |
-| Remaining alert rules | Medium | 06 |
+| Session-scoped alert severity | Medium — blocked on a gaming-session domain that does not exist | when sessions are designed |
+| Live alert delivery (WebSocket) | Medium — the queue is poll-only until then | 07 |
+| `tamper_suspected` has a rule and no producer | Low — the row is inert until inventory rules exist | later |
+| Alert engine measured on a debug build only | Low — 21 ms median is a floor, not a capacity claim | 12 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
 | Bluetooth identity resolution | Low | 03 follow-up |
 | One-hour idle CPU measurement | Low | 12 |
@@ -726,17 +883,23 @@ exists to prevent (§8.17).
 
 ---
 
-## 10. Next recommended task
+## 11. Next recommended task
 
-**Stage 06 — Alert and Event Engine.** The transport is now complete end to end (§7), so the server
-receives real event streams from a real agent, and what it does with them is the next thing worth
-doing. Three rules exist; severity escalation, repeated-offline suppression, correlation on device
-return, the alert lifecycle with required actor and reason, and audit entries for every alert action
-are the remaining work.
+**Stage 07 — Owner Dashboard Foundation.** The server now turns events into governed, explainable alerts
+and exposes the three surfaces a dashboard needs (`GET /alerts`, `GET /alerts/{id}` with transitions and
+evidence, `GET /events` with filters and a cursor, plus `GET/PATCH /alert-rules`). Nothing renders them:
+`web/` does not exist, so every one of those endpoints is currently reachable only with `curl`. The next
+stage should establish the frontend — Vite, React, TypeScript strict, tokens and primitives, login and
+shell, a typed client with runtime validation — and serve the alert queue it was built for.
 
-Two smaller items would be closed as part of it because they touch the same code: the event-batch
-latency gap (§8.17) is paid on every alert-producing batch, and the offline sweep that produces
-`agent_unresponsive` is the rule that a real transport finally makes possible.
+Two things are worth doing inside it because they meet in the same browser session: the WebSocket channel
+(`/api/v1/ws` with a single-use ticket) is what turns the 21 ms alert row into a live row without polling,
+and it is the first measurement the roadmap's "ingestion → delivery" metric can actually be taken against.
+The dashboard is also where the session-scoped severity that §8.7 records as blocked would first have a
+session to reference — but only once the gaming-session domain exists, which is not part of Stage 07.
+
+The event-batch latency gap (§9.17) stays open: it is a server-side question, not a UI one, and belongs
+with the Stage 12 handler-stage timing rather than bundled into a frontend stage.
 
 A physical unplug remains the only hardware gap in the detection engine: `Remove` and `Disable` both
 exercise the notification and the decision, so one cable pulling a device out of the reference machine
@@ -744,7 +907,7 @@ would close the last two **Not tested** lines.
 
 ---
 
-## 11. How this document is maintained
+## 12. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

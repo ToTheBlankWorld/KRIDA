@@ -221,11 +221,13 @@ and event upload (Stage 05).
 │                                                                       │
 │  Routes — IMPLEMENTED                                                 │
 │    /healthz           liveness probe                                  │
-│    POST /api/v1/agent/{register,heartbeat,events}                     │
+│    POST /api/v1/agent/{register,heartbeat,events,credential/rotate}   │
 │      register: enrolment token; others: bearer credential, per-PC     │
 │    POST /api/v1/auth/{login,logout}  GET /api/v1/auth/me              │
-│    GET  /api/v1/{overview,pcs,pcs/:id,alerts,audit}                   │
-│    POST /api/v1/alerts/:id/{acknowledge,resolve}                      │
+│    GET  /api/v1/{overview,pcs,pcs/:id,alerts,alerts/:id,audit}        │
+│    GET  /api/v1/{alert-rules,events}                                  │
+│    PATCH /api/v1/alert-rules/:kind                                    │
+│    POST /api/v1/alerts/:id/{acknowledge,resolve}   (reason required)  │
 │    POST /api/v1/enrollment-tokens · /api/v1/users · …/deactivate      │
 │  Planned, NOT implemented: /api/v1/ws, static SPA hosting             │
 │                                                                       │
@@ -245,25 +247,42 @@ build a router directly and have no socket.
 
 | Worker | Interval | Responsibility | Status |
 | --- | --- | --- | --- |
-| Liveness sweeper | 15 s | Flips silent PCs to offline and raises `pc_offline` | **Implemented** |
+| Maintenance sweep | 15 s | Expire sessions; flip silent PCs to offline and raise `pc_offline`; raise removals whose verification window elapsed; close repeated-removal alerts whose pattern ended; resolve offline alerts for PCs reporting again; prune the login throttle | **Implemented** |
 | Retention | hourly | Purges telemetry beyond the configured horizon | Not implemented |
 | Outbox broadcaster | event-driven | Fans domain events to the WebSocket hub | Not implemented |
 
-The sweeper is a single task spawned at startup that holds a `JoinHandle` and stops when the process
-shuts down. It is not a scheduler: there is nothing to schedule yet.
+The sweeper is a single task spawned at startup. It is not a scheduler: there is nothing to schedule yet.
 
-**The alert engine** (`engine.rs`) is not a separate service. `on_event` is called inline by the
-ingestion handler for each event that was actually stored — a duplicate cannot raise a second alert,
-because the event that would have justified it was never applied. Rules implemented:
+**The alert engine** (`alerts.rs`, driven by `engine.rs`) is not a separate service. There are two
+entry points and one policy source:
 
-| Rule | Trigger | Dedupe |
-| --- | --- | --- |
-| `peripheral_removed` | Protected category disconnected | One live alert per (pc, device) |
-| repeated removal | ≥ 3 disconnects of one device within 10 min | Collapses into the same alert, escalated once |
-| `pc_offline` | No heartbeat for the grace period | One per offline transition |
+- `alerts::on_event` is called inline by the ingestion handler for each event that was actually stored —
+  a duplicate cannot raise a second alert, because the event that would have justified it was never
+  applied.
+- `alerts::reconcile` is called by the sweep for the rules that need time rather than an event.
+- Every severity, verification window and cooldown is read from `alert_rules` (D-035). The agent never
+  sends a severity and the server never derives one from a payload.
 
-Resolution is automatic: a reconnect resolves the removal alert, and a heartbeat resolves the offline
-alert. Alerts are never deleted — `state` moves.
+| Rule | Trigger | Window / cooldown | Dedupe |
+| --- | --- | --- | --- |
+| `peripheral_removed` | A protected peripheral — or a hub — is absent when the sweep runs | `verification_secs` (20 s default) before raising; `cooldown_secs` 300 | `removed:{device}` |
+| `repeated_removals` | ≥ 3 disconnects of one device in 10 min | Raised immediately; closed by the sweep once the count falls back below the threshold; `cooldown_secs` 600 | `repeat:{device}` |
+| `unknown_device` | An unrecognised device is attached | `cooldown_secs` 0 (every distinct device is its own story) | `unknown:{pc}:{device key}` |
+| `pc_offline` | No heartbeat for the configured grace period | Raised by the sweep; resolved by the sweep when the PC reports again | `pc_offline:{pc}` |
+| `peripheral_moved` | A known identity key appears on a different PC within 24 h | `cooldown_secs` 3600 | `moved:{key}:{from PC}:{to PC}` |
+| `tamper_suspected` | Reserved for the inventory rules of a later stage | — | — |
+
+**Correlation.** A hub that disappears and takes its children with it raises one alert: the removal of a
+child whose PC also lost a hub within ten seconds is suppressed, and the hub's own alert explains the
+loss. A device that returns closes its removal alert automatically; a repeated-removal alert is closed by
+the sweep only when the measured count says the pattern stopped, so the closure is evidence rather than a
+guess. Alerts are never deleted — `state` moves, and `alert_transitions` keeps every move with its actor
+and reason (D-037).
+
+**The lifecycle** is `open -> acknowledged -> resolved` (reopening a resolved alert is permitted), and a
+transition requires a signed-in operator holding `acknowledge_alerts` plus a reason of 3–500 characters.
+The reason is stored on the transition and repeated in the audit trail. Engine transitions are recorded
+as the `system` actor with the fact that justified them.
 
 ### 3.4 `web` — the owner dashboard
 
@@ -501,7 +520,24 @@ not mutate: a malformed request must not prove that a machine is running.
 
 REST for reads and all mutations; WebSocket for server-push. The socket authenticates with a short-lived single-use ticket fetched over the authenticated HTTP session, so the session cookie is never exposed to the WebSocket handshake and cannot be replayed by a third-party origin.
 
-Server-push message types are versioned and additive: clients must ignore unknown `type` values.
+**Implemented (S06):** the read and lifecycle surfaces the dashboard will call —
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/v1/alerts?state=` | Queue, newest first, capped at 200; an unrecognised `state` is `400`, never ignored |
+| GET | `/api/v1/alerts/{id}` | The alert, its transition chain, and the linked event with the agent's original payload |
+| POST | `/api/v1/alerts/{id}/acknowledge` | `{"reason": "…"}` required; 200 / 404 / 409 |
+| POST | `/api/v1/alerts/{id}/resolve` | Same contract |
+| GET | `/api/v1/alert-rules` | Every rule with its live value and the built-in default |
+| PATCH | `/api/v1/alert-rules/{kind}` | Owner only; validated against the same bounds as the `CHECK` constraints; audited |
+| GET | `/api/v1/events` | `pc_id`, `kind`, `since`, `until`, `cursor`, `limit`; keyset-paged |
+
+Pagination is keyset on `(occurred_at, id)`, not `OFFSET`: several events routinely share a millisecond,
+and an offset would shift every page whenever a new event arrived. The cursor is opaque to the client and
+is only returned when the page is full, so a client stops rather than polling for an empty page.
+
+Server-push message types are versioned and additive: clients must ignore unknown `type` values. The push
+channel itself is **not implemented** (Stage 07); until then the queue is read by polling.
 
 ---
 
@@ -514,6 +550,9 @@ users ──< sessions
 users ──< enrollment_tokens ──> pcs (used_by_pc)
 pcs ───< devices ─< device_events
 pcs ───< alerts ──> devices (device_id)
+alerts ──> device_events (event_id, the evidence)
+alerts ──< alert_transitions (append-only lifecycle log)
+alert_rules (one row per alert kind: the policy the engine reads)
 audit_log (no foreign key required; actor_kind says who)
 ```
 
@@ -528,9 +567,11 @@ design notes elsewhere in this repository still describe the intended shape.
 | `sessions` | Dashboard sessions | `token_hash` (SHA-256, unique), `expires_at`, `last_seen_at` | Rows follow the user (`ON DELETE CASCADE`); expiry sweep is Stage 11 |
 | `pcs` | Registered gaming PCs | `name`, `os_version`, `status`, `credential_hash` (unique), `last_seen_at`, `revoked_at`, `credential_rotated_at` | Permanent |
 | `enrollment_tokens` | One-time provisioning | `token_hash` (unique), `expires_at`, `used_at`, `used_by_pc` | 30 days |
-| `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present` | Permanent |
+| `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present`, `absent_since` | Permanent |
 | `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d; no purge job yet |
-| `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `acknowledged_by`, `resolved_by` | Permanent |
+| `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `event_id`, `acknowledged_by`, `resolved_by` | Permanent |
+| `alert_rules` | Alert policy as data (D-035) | `kind` (primary key), `severity`, `verification_secs`, `cooldown_secs`, `enabled`, `updated_at` | Permanent; seeded by migration `0004` |
+| `alert_transitions` | Append-only lifecycle log (D-037) | `alert_id`, `from_state`, `to_state`, `actor_kind` (`user`/`system`), `actor_user_id`, `reason` (`CHECK` 3–500 characters) | Permanent |
 | `audit_log` | Append-only admin trail | `actor_user_id`, `actor_kind`, `action`, `target_type`, `target_id`, `metadata` (jsonb), `ip` | Permanent |
 
 The agent credential lives on `pcs.credential_hash` rather than in its own table, and a single
@@ -562,8 +603,12 @@ As migrated, each with the query that justifies it:
 | `devices_pc_id_stable_key_key` (unique) | Upsert a device by identity key |
 | `devices_pc_idx (pc_id, category)` | List a PC's peripherals by category |
 | `device_events_pc_time_idx`, `device_events_time_idx` | Per-PC history and global recent-events feed |
+| `device_events_cursor_idx (occurred_at DESC, id DESC)`, `device_events_pc_cursor_idx (pc_id, occurred_at DESC, id DESC)` | Keyset pagination of event history; the single-column indexes cannot serve the `id` tiebreak, so a batch sharing one timestamp would skip or repeat rows through a timestamp-only cursor |
+| `devices_absent_idx` (partial, `absent_since IS NOT NULL`) | The sweep's removal candidates: only rows that are currently absent |
 | `alerts_state_idx (state, created_at DESC)` | Open alert list |
 | `alerts_live_dedupe_idx` (partial unique) | Makes a duplicate live alert *impossible* rather than merely unlikely |
+| `alerts_device_idx (device_id, created_at DESC)` | "What has happened to this device" in the device detail and the moved-device lookup |
+| `alert_transitions_alert_idx (alert_id, created_at ASC)` | The detail chain, in the order the moves happened |
 | `audit_created_idx`, `audit_actor_idx` | Audit feed and per-operator history |
 
 Every index above exists because the application issues that query. Unreferenced indexes are removed
@@ -602,7 +647,7 @@ Targets are **design budgets**. Rows marked *measured* have been verified; the r
 | Fleet size | 100 PCs per server without configuration changes | not yet measured end to end |
 | Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured:** 388 req/s, 55× headroom |
 | Event ingestion | 100 bursts/s peak | **measured:** 2 347 events/s of 50-event batches |
-| Alert latency | p95 < 2 s observation → dashboard | not measurable until the dashboard exists |
+| Alert latency | p95 < 2 s observation → dashboard | **server side measured (S06):** p95 42 ms ingestion → alert row (21–42 ms across two runs), debug build, loopback. The dashboard leg is unmeasurable until Stage 07 |
 | Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **measured over 95 s:** 0.54 % of one core, 0.05 % of the machine (§6.6 of PROJECT_STATUS; a 1 h window is still open) |
 | Agent RAM | < 40 MiB working set | **measured:** 18.6 MiB working set, 7.8 MiB private after 3.5 min |
 | Server RAM | < 300 MiB steady state at 100 agents | not yet measured |

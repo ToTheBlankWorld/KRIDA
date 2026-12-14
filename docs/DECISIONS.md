@@ -674,3 +674,150 @@ revoked, and how does an agent stop being a load generator once it is no longer 
 - *Deferred*: a scheduled *server-driven* expiry (the server refusing a credential older than N days)
   is not built. It would let an operator force rotation without wall-clock cooperation from the agent,
   and it belongs with the same rotation policy work as Stage 11's credential hardening.
+
+---
+
+## D-035: Alert policy is rows in `alert_rules`, and the engine reads it on every evaluation
+
+**Status:** Accepted · **Stage:** 06
+
+**Context.** The roadmap asks for severity thresholds that a venue can configure. The tempting
+alternative — a `match` on the alert kind inside the evaluator — makes severity a compile-time constant
+and turns every policy tweak into a server release. The other tempting alternative — a config file — only
+moves the constant into a file that needs a restart and leaves the dashboard with nothing to display.
+
+**Decision.** The rule *is* a database row. `alert_rules` holds one row per `AlertKind`: `severity`,
+`verification_secs`, `cooldown_secs`, `enabled`, and `updated_at`. The engine loads the row for the kind
+it is about to raise, at the moment of the decision, and uses those values; it never falls back to a
+hard-coded severity. `AlertKind::default_severity()` survives only as the seed value for migration 0004
+and as the `default_severity` shown next to the live value, so an operator can see what they changed.
+The mapping between the wire code in the row (`critical`) and the typed value (`Severity::Critical`) is
+`Severity::from_code`/`code`; an unparseable code is treated as the kind's default and logged, because a
+rule table must never be able to silence the engine by holding a typo.
+
+**Consequences.**
+
+- *Positive:* changing a venue's policy is `PATCH /api/v1/alert-rules/{kind}` plus an audit entry, with no
+  restart. The change is visible to the operator the next time the rule fires — not "next release".
+- *Positive:* `enabled = false` is a real off switch per rule, so a venue can turn off `unknown_device`
+  noise without touching the removals that matter.
+- *Negative:* every raise costs one small `SELECT` against `alert_rules`. It is a primary-key lookup on six
+  rows and is dwarfed by the alert `INSERT`; the latency measurement in `PROJECT_STATUS.md` §8 confirms it.
+- *Negative:* the engine's behaviour is no longer fully described by the source. That is the point, but it
+  means the seeded defaults in migration 0004 are part of the contract and are documented in
+  `ARCHITECTURE.md` §3.3.
+
+---
+
+## D-036: Removal is raised by the sweep after a verification window, and a hub's children are suppressed
+
+**Status:** Accepted · **Stage:** 06
+
+**Context.** A disconnection event means "the operating system says this device is gone **now**". It does
+not mean "this device will still be gone in a moment". In a gaming centre the commonest disconnection is
+a controller cable knocked out and pushed back in within seconds, and an alert for each one trains the
+operator to ignore the queue — which is the failure that matters, because the queue also carries theft.
+The second problem is arithmetic: unplugging a powered hub disconnects the hub and typically four to six
+children in one notification burst, so a naive evaluator turns one theft into six alerts.
+
+**Decision.**
+
+- **Absence is a column, not an event.** `devices.absent_since` records when the server first saw the
+  device missing; `set_device_presence(false)` sets it, and a return clears it. The removal rule raises
+  from the sweep, not from ingestion, and only for rows whose `absent_since` is older than the rule's
+  `verification_secs`. A device that returns inside the window is never in the candidate set, so there is
+  nothing to raise *and nothing to withdraw*. The event is still stored as evidence in every case.
+- **The window is a rule, not a constant.** Default 20 s (`peripheral_removed`), configurable 0–3600 s.
+  Zero is meaningful: it means "raise on the next sweep", which is what the tests use rather than sleeping.
+- **Hub correlation is a ten-second join.** When a candidate's PC also lost a device in the `hub` category
+  within ±10 s, the candidate is suppressed. The hub itself is alertable — the rule is "protected
+  category **or** hub" — so the operator gets exactly one alert that names the hub and, in its detail, the
+  children that went with it. Ten seconds is the burst window of the Windows device notification, not a
+  policy knob; a longer window would let an unrelated yanked keyboard silence a genuine removal.
+
+**Consequences.**
+
+- *Positive:* the "cable knocked out" case produces evidence and no alert, which is the behaviour that
+  keeps the queue worth reading. Verified by `a_device_that_returns_before_the_window_raises_nothing`.
+- *Positive:* one unplugged hub is one alert naming the hub, verified by
+  `a_hub_removal_raises_one_alert_and_suppresses_its_children`.
+- *Negative:* a removal alert can be up to one sweep interval plus the window late (15 s + 20 s by
+  default). That is the deliberate cost of not crying wolf; the event timestamp, not the alert timestamp,
+  is what the report shows.
+- *Negative:* the correlation is by time and PC only. A hub removed and a keyboard removed by two
+  different people eight seconds apart on the same PC collapses into one alert. The detail line lists both,
+  so an operator can see it was two devices, but they get one ticket.
+
+---
+
+## D-037: Repetition is counted from the event log, and a closing alert must state why
+
+**Status:** Accepted · **Stage:** 06
+
+**Context.** A faulty peripheral produces a disconnection every few seconds, and a venue needs to know
+that a *device* is failing rather than that six separate incidents happened. The obvious implementation —
+a counter column on `devices` — is a second source of truth that drifts from the event log the first time
+an event is stored by a path that forgets to increment it. Separately, an alert that closes itself must
+say why, or the resolved tab becomes a list of questions.
+
+**Decision.**
+
+- **Counting is a query.** `repeated_removals` fires when `device_events` holds at least
+  `REPEAT_THRESHOLD = 3` disconnections of one device inside `REPEAT_WINDOW_MINUTES = 10`. Nothing is
+  incremented anywhere; the events are the count. Ingestion raises the alert the moment the third event
+  lands, and the sweep closes it when the same query returns fewer than three.
+- **Cooldown is a dedupe-key query.** Before raising, the engine asks whether an alert carrying the same
+  `dedupe_key` was raised inside `cooldown_secs` (a primary-key lookup on the existing index). If so it
+  does nothing. Dedupe keys are shaped `kind:subject`, e.g. `removed:{device}`, `repeat:{device}`,
+  `unknown:{pc}:{key}`, `moved:{key}:{from}:{to}`, `pc_offline:{pc}`.
+- **Every close carries a reason.** `alert_transitions` is append-only and every row has a non-empty
+  reason of 3–500 characters (a `CHECK` constraint, mirrored by the API). Operator transitions store the
+  operator's sentence; engine transitions store a generated sentence that states the measurement, e.g.
+  "2 removals in the last 10 minutes, below the threshold of 3", not "auto-resolved".
+- **The state column and the transition log are written together.** One data-modifying CTE updates
+  `alerts.state`, inserts the transition and returns the previous state, under `SELECT … FOR UPDATE`. The
+  caller gets `TransitionOutcome::{Applied{from}, Missing, Illegal{from}}`, which the HTTP layer maps to
+  200/404/409 rather than reporting success for a move that did not happen.
+
+**Consequences.**
+
+- *Positive:* there is one write path for an alert state change, so the audit trail cannot miss a
+  transition and a duplicate acknowledgement is a 409 instead of a silent second row.
+- *Positive:* the repetition count is always exactly the number of stored disconnections; a backfilled or
+  replayed event batch changes the count the next time the sweep runs, as it should.
+- *Negative:* the count query runs per candidate device per sweep. With the `(device_id, occurred_at)`
+  index that is cheap at venue scale (hundreds of devices) and is measured under a 200-event burst in
+  `PROJECT_STATUS.md` §8. It would not be the right shape at ten thousand devices; that is a pooler and
+  partitioning conversation, not a reason to add a drifting counter now.
+- *Negative:* a resolved alert stays resolved until a new incident raises a new one; the engine does not
+  reopen. An operator who resolves a still-present theft gets no second alert for it, which is correct —
+  they have asserted it is handled — and the device row still says the device is absent.
+
+---
+
+## D-038: A PC is offline when its heartbeat lapses, and returning resolves the alert
+
+**Status:** Accepted · **Stage:** 06
+
+**Context.** The agent can fail in ways that are not a disconnection: the machine is switched off, the
+service is stopped, the network drops, the credential is rejected. None of these produce an event, because
+nothing is running to send one. Silence is the only signal.
+
+**Decision.** Offline detection is derived from `pcs.last_seen_at` and the configured grace period
+(`offline_after`, 45 s by default; the agent heartbeats every 15 s). The sweep marks silent PCs offline and,
+for each PC that transitioned, calls `alerts::on_pc_offline`, which raises `pc_offline` under dedupe key
+`pc_offline:{pc}` at the rule's severity. When a PC reports again — heartbeat, registration or an event
+batch — the sweep resolves the live `pc_offline` alert with the reason that the PC is reporting again.
+The alert therefore describes an outage interval, not a moment.
+
+**Consequences.**
+
+- *Positive:* the operator learns that a machine is unreachable even though the machine said nothing, which
+  is the case that most often hides a real problem.
+- *Positive:* the alert closes itself on return, so the queue shows current state without the operator
+  having to remember to clear it.
+- *Negative:* a network blip longer than 45 s raises and resolves an alert, and the pair is noise. The
+  cooldown of 0 is deliberate here: a PC that flaps ten times in an hour is itself the finding, and
+  suppressing the repeats would hide it. The transitions make the flapping visible as a count.
+- *Negative:* the grace period is server-wide, not per PC. A venue with a slow wireless bridge needs the
+  whole fleet's grace raised. Per-PC policy is deferred until there is evidence it is needed.

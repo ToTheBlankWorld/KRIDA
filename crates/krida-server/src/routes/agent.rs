@@ -164,7 +164,7 @@ async fn ingest(
 
         if inserted {
             accepted += 1;
-            if let Err(error) = crate::engine::on_event(&state, event, device_id).await {
+            if let Err(error) = crate::alerts::on_event(&state, event, device_id).await {
                 warn!(error = %error, "alert rule failed");
             }
         } else {

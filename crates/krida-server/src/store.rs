@@ -10,9 +10,10 @@
 //! the query will actually run on.
 
 use chrono::{DateTime, Utc};
+use krida_core::alert::AlertState;
 use krida_core::device::{DeviceSnapshot, IdentityTier};
 use krida_core::event::DeviceEvent;
-use krida_core::ids::{AlertId, DeviceId, PcId, SessionId, UserId};
+use krida_core::ids::{AlertId, DeviceId, EventId, PcId, SessionId, UserId};
 use krida_core::rbac::Role;
 use sqlx::PgPool;
 use sqlx::Row;
@@ -125,6 +126,8 @@ pub struct AlertRecord {
     pub state: String,
     /// Explanation.
     pub detail: String,
+    /// The event that justified the alert, when one exists.
+    pub event_id: Option<EventId>,
     /// When raised.
     pub created_at: DateTime<Utc>,
     /// When last changed.
@@ -619,17 +622,32 @@ pub async fn list_devices(pool: &PgPool, pc_id: PcId) -> anyhow::Result<Vec<Devi
         .collect())
 }
 
-/// Sets whether a device is currently attached.
+/// Sets whether a device is currently attached, and records when it went away.
+///
+/// `absent_since` is the input to the verification window: the removal alert is
+/// raised only after the device has stayed gone for the rule's delay, and the
+/// sweep can only enforce that if the server remembers when it first noticed the
+/// device missing. Marking present clears it, which is what makes a cable
+/// knocked out and pushed back in raise nothing at all (D-036).
 pub async fn set_device_presence(
     pool: &PgPool,
     device_id: DeviceId,
     present: bool,
 ) -> anyhow::Result<()> {
-    sqlx::query("UPDATE devices SET present = $2, last_seen = now() WHERE id = $1")
-        .bind(device_id.as_uuid())
-        .bind(present)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "UPDATE devices SET \
+             present = $2, \
+             last_seen = now(), \
+             absent_since = CASE \
+                 WHEN $2 THEN NULL \
+                 ELSE COALESCE(absent_since, now()) \
+             END \
+         WHERE id = $1",
+    )
+    .bind(device_id.as_uuid())
+    .bind(present)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -658,36 +676,6 @@ pub async fn insert_event(
     Ok(result.rows_affected() == 1)
 }
 
-/// Raises an alert unless an unresolved one with the same dedupe key exists.
-///
-/// Returns the new alert's identifier, or `None` when the alert was deduplicated.
-pub async fn create_alert(
-    pool: &PgPool,
-    pc_id: PcId,
-    device_id: Option<DeviceId>,
-    kind: &str,
-    severity: &str,
-    detail: &str,
-    dedupe_key: Option<&str>,
-) -> anyhow::Result<Option<AlertId>> {
-    let row = sqlx::query(
-        "INSERT INTO alerts (id, pc_id, device_id, kind, severity, state, detail, dedupe_key) \
-         VALUES ($1, $2, $3, $4, $5, 'open', $6, $7) \
-         ON CONFLICT (dedupe_key) WHERE state <> 'resolved' AND dedupe_key IS NOT NULL DO NOTHING \
-         RETURNING id",
-    )
-    .bind(AlertId::new().as_uuid())
-    .bind(pc_id.as_uuid())
-    .bind(device_id.map(DeviceId::as_uuid))
-    .bind(kind)
-    .bind(severity)
-    .bind(detail)
-    .bind(dedupe_key)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|row| AlertId::from_uuid(row.get("id"))))
-}
-
 /// Lists alerts, newest first, optionally filtered by state.
 pub async fn list_alerts(
     pool: &PgPool,
@@ -696,7 +684,7 @@ pub async fn list_alerts(
 ) -> anyhow::Result<Vec<AlertRecord>> {
     let rows = sqlx::query(
         "SELECT a.id, a.pc_id, p.name AS pc_name, a.device_id, a.kind, a.severity, a.state, \
-                a.detail, a.created_at, a.updated_at \
+                a.detail, a.event_id, a.created_at, a.updated_at \
          FROM alerts a JOIN pcs p ON p.id = a.pc_id \
          WHERE ($1::text IS NULL OR a.state = $1) \
          ORDER BY a.created_at DESC LIMIT $2",
@@ -705,47 +693,43 @@ pub async fn list_alerts(
     .bind(limit)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| AlertRecord {
-            id: AlertId::from_uuid(row.get("id")),
-            pc_id: PcId::from_uuid(row.get("pc_id")),
-            pc_name: row.get("pc_name"),
-            device_id: row
-                .get::<Option<Uuid>, _>("device_id")
-                .map(DeviceId::from_uuid),
-            kind: row.get("kind"),
-            severity: row.get("severity"),
-            state: row.get("state"),
-            detail: row.get("detail"),
-            created_at: row.get("created_at"),
-            updated_at: row.get("updated_at"),
-        })
-        .collect())
+    Ok(rows.iter().map(alert_record_from_row).collect())
 }
 
-/// Moves an alert to a new state, recording who did it.
-///
-/// Returns `false` when the alert does not exist or is already in that state,
-/// which the caller reports as a conflict rather than silently accepting.
-pub async fn transition_alert(
-    pool: &PgPool,
-    alert_id: AlertId,
-    next_state: &str,
-    actor: UserId,
-) -> anyhow::Result<bool> {
-    let result = sqlx::query(
-        "UPDATE alerts SET state = $2, updated_at = now(), \
-             acknowledged_by = CASE WHEN $2 = 'acknowledged' THEN $3 ELSE acknowledged_by END, \
-             resolved_by = CASE WHEN $2 = 'resolved' THEN $3 ELSE resolved_by END \
-         WHERE id = $1 AND state <> $2",
+/// Reads one alert with its PC context.
+pub async fn get_alert(pool: &PgPool, alert_id: AlertId) -> anyhow::Result<Option<AlertRecord>> {
+    let row = sqlx::query(
+        "SELECT a.id, a.pc_id, p.name AS pc_name, a.device_id, a.kind, a.severity, a.state, \
+                a.detail, a.event_id, a.created_at, a.updated_at \
+         FROM alerts a JOIN pcs p ON p.id = a.pc_id \
+         WHERE a.id = $1",
     )
     .bind(alert_id.as_uuid())
-    .bind(next_state)
-    .bind(actor.as_uuid())
-    .execute(pool)
+    .fetch_optional(pool)
     .await?;
-    Ok(result.rows_affected() == 1)
+    Ok(row.as_ref().map(alert_record_from_row))
+}
+
+/// Parses an alert row, which both list and detail share so the two cannot
+/// disagree about a column.
+fn alert_record_from_row(row: &PgRow) -> AlertRecord {
+    AlertRecord {
+        id: AlertId::from_uuid(row.get("id")),
+        pc_id: PcId::from_uuid(row.get("pc_id")),
+        pc_name: row.get("pc_name"),
+        device_id: row
+            .get::<Option<Uuid>, _>("device_id")
+            .map(DeviceId::from_uuid),
+        kind: row.get("kind"),
+        severity: row.get("severity"),
+        state: row.get("state"),
+        detail: row.get("detail"),
+        event_id: row
+            .get::<Option<Uuid>, _>("event_id")
+            .map(EventId::from_uuid),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    }
 }
 
 /// Counts unresolved alerts.
@@ -768,6 +752,11 @@ pub enum Actor {
     Agent(PcId),
     /// The enrolment endpoint, which runs before a PC has an identity.
     Anonymous,
+    /// The server itself: the alert engine raising or closing an alert.
+    ///
+    /// Distinct from [`Actor::Anonymous`] even though both are recorded as
+    /// `system`: this one documents that no request was involved at all.
+    System,
 }
 
 /// What an audited action was performed on.
@@ -794,7 +783,7 @@ pub async fn record_audit(
     let (actor_kind, actor_user_id) = match actor {
         Actor::User(id) => ("user", Some(id.as_uuid())),
         Actor::Agent(_) => ("agent", None),
-        Actor::Anonymous => ("system", None),
+        Actor::Anonymous | Actor::System => ("system", None),
     };
     let (target_type, target_id) = match target {
         Some(spec) => (Some(spec.kind), Some(spec.id)),
@@ -1080,21 +1069,6 @@ pub async fn set_user_active(pool: &PgPool, user_id: UserId, active: bool) -> an
     Ok(result.rows_affected() == 1)
 }
 
-/// Resolves any live alert carrying this dedupe key.
-///
-/// Used when the condition that raised an alert stops being true, for example
-/// when a removed peripheral is plugged back in.
-pub async fn resolve_alert_by_dedupe(pool: &PgPool, dedupe_key: &str) -> anyhow::Result<u64> {
-    let result = sqlx::query(
-        "UPDATE alerts SET state = 'resolved', updated_at = now() \
-         WHERE dedupe_key = $1 AND state <> 'resolved'",
-    )
-    .bind(dedupe_key)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected())
-}
-
 /// Refreshes liveness for a PC without touching its version data.
 ///
 /// Kept separate from `touch_pc` because the credential check does not know the
@@ -1137,4 +1111,604 @@ pub async fn count_recent_disconnects(
 #[must_use]
 pub fn evidence_tier(code: &str) -> IdentityTier {
     tier_from_code(code)
+}
+
+// ---------------------------------------------------------------------------
+// Alert engine (Stage 06)
+// ---------------------------------------------------------------------------
+
+/// A rule's stored policy.
+///
+/// The engine reads these rows instead of holding severities in code, so a venue
+/// can make a rule quieter or louder without a rebuild (D-035).
+#[derive(Debug, Clone)]
+pub struct AlertRuleRecord {
+    /// Rule kind, matching [`krida_core::alert::AlertKind::code`].
+    pub kind: String,
+    /// Severity code applied when the rule fires.
+    pub severity: String,
+    /// Seconds a removal must persist before its alert is raised.
+    pub verification_secs: i32,
+    /// Seconds after the previous alert in which the same cause is not re-raised.
+    pub cooldown_secs: i32,
+    /// Whether the rule may fire at all.
+    pub enabled: bool,
+    /// When the policy last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parses a rule row.
+fn alert_rule_from_row(row: &PgRow) -> AlertRuleRecord {
+    AlertRuleRecord {
+        kind: row.get("kind"),
+        severity: row.get("severity"),
+        verification_secs: row.get("verification_secs"),
+        cooldown_secs: row.get("cooldown_secs"),
+        enabled: row.get("enabled"),
+        updated_at: row.get("updated_at"),
+    }
+}
+
+/// Lists every rule, in a stable order.
+pub async fn list_alert_rules(pool: &PgPool) -> anyhow::Result<Vec<AlertRuleRecord>> {
+    let rows = sqlx::query(
+        "SELECT kind, severity, verification_secs, cooldown_secs, enabled, updated_at \
+         FROM alert_rules ORDER BY kind ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(alert_rule_from_row).collect())
+}
+
+/// Fetches one rule.
+pub async fn alert_rule(pool: &PgPool, kind: &str) -> anyhow::Result<Option<AlertRuleRecord>> {
+    let row = sqlx::query(
+        "SELECT kind, severity, verification_secs, cooldown_secs, enabled, updated_at \
+         FROM alert_rules WHERE kind = $1",
+    )
+    .bind(kind)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(alert_rule_from_row))
+}
+
+/// A partial change to a rule. `None` leaves the stored value alone.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AlertRuleUpdate<'a> {
+    /// New severity code.
+    pub severity: Option<&'a str>,
+    /// New verification window.
+    pub verification_secs: Option<i32>,
+    /// New cooldown.
+    pub cooldown_secs: Option<i32>,
+    /// New enabled flag.
+    pub enabled: Option<bool>,
+    /// Operator making the change.
+    pub actor: Option<UserId>,
+}
+
+/// Applies a partial rule change.
+pub async fn update_alert_rule(
+    pool: &PgPool,
+    kind: &str,
+    update: AlertRuleUpdate<'_>,
+) -> anyhow::Result<Option<AlertRuleRecord>> {
+    let row = sqlx::query(
+        "UPDATE alert_rules SET \
+             severity = COALESCE($2::text, severity), \
+             verification_secs = COALESCE($3::int, verification_secs), \
+             cooldown_secs = COALESCE($4::int, cooldown_secs), \
+             enabled = COALESCE($5::boolean, enabled), \
+             updated_at = now(), \
+             updated_by = $6 \
+         WHERE kind = $1 \
+         RETURNING kind, severity, verification_secs, cooldown_secs, enabled, updated_at",
+    )
+    .bind(kind)
+    .bind(update.severity)
+    .bind(update.verification_secs)
+    .bind(update.cooldown_secs)
+    .bind(update.enabled)
+    .bind(update.actor.map(UserId::as_uuid))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(alert_rule_from_row))
+}
+
+/// A device the server has seen disappear and has not seen return.
+#[derive(Debug, Clone)]
+pub struct AbsentDevice {
+    /// The PC that lost the device.
+    pub pc_id: PcId,
+    /// The device.
+    pub device_id: DeviceId,
+    /// Display name.
+    pub name: String,
+    /// Category code.
+    pub category: String,
+    /// When the absence was first observed.
+    pub absent_since: DateTime<Utc>,
+    /// Whether a hub on the same PC disappeared at the same moment.
+    ///
+    /// True means the absence is explained by the hub and must not raise its own
+    /// alert, which is what turns ten rows into one when a powered hub is
+    /// unplugged.
+    pub hub_correlated: bool,
+}
+
+/// Lists devices whose absence is older than `secs`.
+///
+/// The correlation window is deliberately narrow: a hub and its children are
+/// reported by the operating system within the same notification burst, and a
+/// ten-second allowance accommodates a batch boundary without swallowing an
+/// unrelated removal that happened to follow.
+pub async fn devices_absent_for(pool: &PgPool, secs: i32) -> anyhow::Result<Vec<AbsentDevice>> {
+    let rows = sqlx::query(
+        "SELECT d.id, d.pc_id, d.name, d.category, d.absent_since, \
+                EXISTS ( \
+                    SELECT 1 FROM devices h \
+                    WHERE h.pc_id = d.pc_id \
+                      AND h.id <> d.id \
+                      AND h.category = 'hub' \
+                      AND h.present = false \
+                      AND h.absent_since BETWEEN d.absent_since - interval '10 seconds' \
+                                             AND d.absent_since + interval '10 seconds' \
+                ) AS hub_correlated \
+         FROM devices d \
+         WHERE d.present = false \
+           AND d.absent_since IS NOT NULL \
+           AND d.absent_since <= now() - make_interval(secs => $1::int) \
+         ORDER BY d.absent_since ASC \
+         LIMIT 500",
+    )
+    .bind(secs)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AbsentDevice {
+            pc_id: PcId::from_uuid(row.get("pc_id")),
+            device_id: DeviceId::from_uuid(row.get("id")),
+            name: row.get("name"),
+            category: row.get("category"),
+            absent_since: row.get("absent_since"),
+            hub_correlated: row.get("hub_correlated"),
+        })
+        .collect())
+}
+
+/// The most recent disconnect event for a device, if one was recorded.
+pub async fn latest_disconnect_event(
+    pool: &PgPool,
+    device_id: DeviceId,
+) -> anyhow::Result<Option<EventId>> {
+    let row = sqlx::query(
+        "SELECT id FROM device_events \
+         WHERE device_id = $1 AND kind = 'device_disconnected' \
+         ORDER BY occurred_at DESC, id DESC LIMIT 1",
+    )
+    .bind(device_id.as_uuid())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| EventId::from_uuid(row.get("id"))))
+}
+
+/// Raises an alert linked to the event that justified it.
+///
+/// Returns `None` when an unresolved alert with the same dedupe key exists, which
+/// is the per-cause deduplication the partial unique index enforces.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_alert_with_evidence(
+    pool: &PgPool,
+    pc_id: PcId,
+    device_id: Option<DeviceId>,
+    kind: &str,
+    severity: &str,
+    detail: &str,
+    dedupe_key: Option<&str>,
+    event_id: Option<EventId>,
+) -> anyhow::Result<Option<AlertId>> {
+    let row = sqlx::query(
+        "INSERT INTO alerts (id, pc_id, device_id, kind, severity, state, detail, dedupe_key, event_id) \
+         VALUES ($1, $2, $3, $4, $5, 'open', $6, $7, $8) \
+         ON CONFLICT (dedupe_key) WHERE state <> 'resolved' AND dedupe_key IS NOT NULL DO NOTHING \
+         RETURNING id",
+    )
+    .bind(AlertId::new().as_uuid())
+    .bind(pc_id.as_uuid())
+    .bind(device_id.map(DeviceId::as_uuid))
+    .bind(kind)
+    .bind(severity)
+    .bind(detail)
+    .bind(dedupe_key)
+    .bind(event_id.map(EventId::as_uuid))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| AlertId::from_uuid(row.get("id"))))
+}
+
+/// Whether an alert with this dedupe key was raised recently.
+///
+/// Cooldown is measured from the alert's creation, not its resolution: a device
+/// that is unplugged, reattached and unplugged again within the window is still
+/// one incident as far as the operator's night is concerned (D-037).
+pub async fn alert_raised_within(
+    pool: &PgPool,
+    dedupe_key: &str,
+    cooldown_secs: i32,
+) -> anyhow::Result<bool> {
+    let row = sqlx::query(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM alerts \
+             WHERE dedupe_key = $1 \
+               AND created_at > now() - make_interval(secs => $2::int) \
+         ) AS recent",
+    )
+    .bind(dedupe_key)
+    .bind(cooldown_secs)
+    .fetch_one(pool)
+    .await?;
+    Ok(row.get("recent"))
+}
+
+/// The previous PC that held a device with this stable key.
+///
+/// Returns the PC and its display name when another machine saw the same key
+/// recently, which is what makes "this mouse came from PC-07" a fact rather than
+/// a guess.
+pub async fn previous_holder(
+    pool: &PgPool,
+    pc_id: PcId,
+    stable_key: &str,
+    within_hours: i32,
+) -> anyhow::Result<Option<(PcId, String)>> {
+    let row = sqlx::query(
+        "SELECT d.pc_id, p.name \
+         FROM devices d JOIN pcs p ON p.id = d.pc_id \
+         WHERE d.stable_key = $1 \
+           AND d.pc_id <> $2 \
+           AND d.last_seen > now() - make_interval(hours => $3::int) \
+         ORDER BY d.last_seen DESC LIMIT 1",
+    )
+    .bind(stable_key)
+    .bind(pc_id.as_uuid())
+    .bind(within_hours)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| (PcId::from_uuid(row.get("pc_id")), row.get("name"))))
+}
+
+/// One entry in an alert's state history.
+#[derive(Debug, Clone)]
+pub struct AlertTransitionRecord {
+    /// Previous state code.
+    pub from_state: String,
+    /// New state code.
+    pub to_state: String,
+    /// `user`, `agent` or `system`.
+    pub actor_kind: String,
+    /// Operator identifier when a person made the change.
+    pub actor_user_id: Option<UserId>,
+    /// Operator display name, when known.
+    pub actor_name: Option<String>,
+    /// Why the change was made.
+    pub reason: String,
+    /// When it happened.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Reads an alert's state history, oldest first.
+pub async fn alert_transitions(
+    pool: &PgPool,
+    alert_id: AlertId,
+) -> anyhow::Result<Vec<AlertTransitionRecord>> {
+    let rows = sqlx::query(
+        "SELECT t.from_state, t.to_state, t.actor_kind, t.actor_user_id, u.display_name AS actor_name, \
+                t.reason, t.created_at \
+         FROM alert_transitions t LEFT JOIN users u ON u.id = t.actor_user_id \
+         WHERE t.alert_id = $1 ORDER BY t.created_at ASC, t.id ASC",
+    )
+    .bind(alert_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AlertTransitionRecord {
+            from_state: row.get("from_state"),
+            to_state: row.get("to_state"),
+            actor_kind: row.get("actor_kind"),
+            actor_user_id: row
+                .get::<Option<Uuid>, _>("actor_user_id")
+                .map(UserId::from_uuid),
+            actor_name: row.get("actor_name"),
+            reason: row.get("reason"),
+            created_at: row.get("created_at"),
+        })
+        .collect())
+}
+
+/// What happened when a transition was attempted.
+///
+/// The three cases are reported separately because they are three different
+/// answers: a missing alert is a `404`, an alert that cannot move that way is a
+/// `409`, and a move that happened is a `200`. Collapsing them into a boolean
+/// would force the handler to guess, and guessing produces a conflict message
+/// for an identifier that does not exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionOutcome {
+    /// The alert moved; the previous state is reported so the response can show
+    /// where it came from.
+    Applied {
+        /// State the alert was in before the move.
+        from: AlertState,
+    },
+    /// No alert has that identifier.
+    Missing,
+    /// The alert exists but the move is not permitted from its current state.
+    Illegal {
+        /// State that refused the move.
+        from: AlertState,
+    },
+}
+
+/// Moves an alert to `next`, recording the actor and the reason.
+///
+/// The check reads the current state inside the same transaction that writes, so
+/// two operators acting at once cannot both claim a legal move.
+pub async fn transition_alert_with_reason(
+    pool: &PgPool,
+    alert_id: AlertId,
+    next: AlertState,
+    actor_kind: &str,
+    actor: Option<UserId>,
+    reason: &str,
+) -> anyhow::Result<TransitionOutcome> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query("SELECT state FROM alerts WHERE id = $1 FOR UPDATE")
+        .bind(alert_id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Ok(TransitionOutcome::Missing);
+    };
+    let current_code: String = row.get("state");
+    let Some(current) = AlertState::from_code(&current_code) else {
+        tx.rollback().await?;
+        anyhow::bail!("alert {alert_id} has unknown state {current_code:?}");
+    };
+    if !current.can_transition_to(next) {
+        tx.rollback().await?;
+        return Ok(TransitionOutcome::Illegal { from: current });
+    }
+
+    sqlx::query(
+        "UPDATE alerts SET state = $2, updated_at = now(), \
+             acknowledged_by = CASE WHEN $2 = 'acknowledged' THEN $3 ELSE acknowledged_by END, \
+             resolved_by = CASE WHEN $2 = 'resolved' THEN $3 ELSE resolved_by END \
+         WHERE id = $1",
+    )
+    .bind(alert_id.as_uuid())
+    .bind(next.code())
+    .bind(actor.map(UserId::as_uuid))
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO alert_transitions (id, alert_id, from_state, to_state, actor_kind, actor_user_id, reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(alert_id.as_uuid())
+    .bind(current.code())
+    .bind(next.code())
+    .bind(actor_kind)
+    .bind(actor.map(UserId::as_uuid))
+    .bind(reason.trim())
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(TransitionOutcome::Applied { from: current })
+}
+
+/// Resolves every open alert with this dedupe key, as the engine does when a
+/// device returns or a PC starts reporting again.
+///
+/// The transition is recorded with actor `system` and the engine's reason, so the
+/// history shows that nobody acknowledged it and why it closed. The identifiers
+/// are returned so the caller can audit each resolution: a transition row is the
+/// alert's own history, and the audit trail is the venue's.
+pub async fn auto_resolve_by_dedupe(
+    pool: &PgPool,
+    dedupe_key: &str,
+    reason: &str,
+) -> anyhow::Result<Vec<AlertId>> {
+    let rows = sqlx::query(
+        "WITH target AS ( \
+             SELECT id, state FROM alerts \
+             WHERE dedupe_key = $1 AND state <> 'resolved' \
+             FOR UPDATE \
+         ), updated AS ( \
+             UPDATE alerts SET state = 'resolved', updated_at = now() \
+             FROM target WHERE alerts.id = target.id \
+             RETURNING alerts.id, target.state AS from_state \
+         ), logged AS ( \
+             INSERT INTO alert_transitions (id, alert_id, from_state, to_state, actor_kind, reason) \
+             SELECT gen_random_uuid(), id, from_state, 'resolved', 'system', $2 FROM updated \
+         ) \
+         SELECT id FROM updated",
+    )
+    .bind(dedupe_key)
+    .bind(reason)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| AlertId::from_uuid(row.get("id")))
+        .collect())
+}
+
+/// Resolves open `pc_offline` alerts for PCs that are reporting again.
+///
+/// Driven by the sweep rather than by the heartbeat handler so there is one code
+/// path for "the PC came back", whether it came back through a heartbeat or an
+/// event batch.
+pub async fn resolve_offline_alerts(pool: &PgPool) -> anyhow::Result<Vec<AlertId>> {
+    let rows = sqlx::query(
+        "WITH target AS ( \
+             SELECT a.id, a.state FROM alerts a \
+             WHERE a.kind = 'pc_offline' AND a.state <> 'resolved' \
+               AND EXISTS (SELECT 1 FROM pcs p WHERE p.id = a.pc_id AND p.status = 'online') \
+             FOR UPDATE \
+         ), updated AS ( \
+             UPDATE alerts SET state = 'resolved', updated_at = now() \
+             FROM target WHERE alerts.id = target.id \
+             RETURNING alerts.id, target.state AS from_state \
+         ), logged AS ( \
+             INSERT INTO alert_transitions (id, alert_id, from_state, to_state, actor_kind, reason) \
+             SELECT gen_random_uuid(), id, from_state, 'resolved', 'system', 'the PC reported again' \
+             FROM updated \
+         ) \
+         SELECT id FROM updated",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| AlertId::from_uuid(row.get("id")))
+        .collect())
+}
+
+/// Lists live alerts of one kind with their device, for the sweep's settle check.
+pub async fn live_alerts_of_kind(
+    pool: &PgPool,
+    kind: &str,
+) -> anyhow::Result<Vec<(AlertId, Option<DeviceId>)>> {
+    let rows = sqlx::query(
+        "SELECT id, device_id FROM alerts WHERE kind = $1 AND state <> 'resolved' \
+         ORDER BY created_at ASC",
+    )
+    .bind(kind)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            (
+                AlertId::from_uuid(row.get("id")),
+                row.get::<Option<Uuid>, _>("device_id")
+                    .map(DeviceId::from_uuid),
+            )
+        })
+        .collect())
+}
+
+/// Filters for the event history.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EventFilter<'a> {
+    /// Restrict to one PC.
+    pub pc_id: Option<PcId>,
+    /// Restrict to one event kind code.
+    pub kind: Option<&'a str>,
+    /// Inclusive lower bound on `occurred_at`.
+    pub since: Option<DateTime<Utc>>,
+    /// Inclusive upper bound on `occurred_at`.
+    pub until: Option<DateTime<Utc>>,
+    /// Keyset cursor: return events strictly older than this pair.
+    pub before: Option<(DateTime<Utc>, EventId)>,
+    /// Maximum rows.
+    pub limit: i64,
+}
+
+/// One event as the history endpoint returns it.
+///
+/// Named `HistoryEvent` rather than `EventRecord` because the per-PC panel has an
+/// older, narrower row of the same shape; two types with one name invites the
+/// wrong one being imported.
+#[derive(Debug, Clone)]
+pub struct HistoryEvent {
+    /// Event identifier.
+    pub id: EventId,
+    /// PC the event happened on.
+    pub pc_id: PcId,
+    /// PC display name.
+    pub pc_name: String,
+    /// Device concerned, if any.
+    pub device_id: Option<DeviceId>,
+    /// Event kind code.
+    pub kind: String,
+    /// When the agent says it happened.
+    pub occurred_at: DateTime<Utc>,
+    /// When the server stored it.
+    pub received_at: DateTime<Utc>,
+    /// The agent's full report, retained as evidence.
+    pub payload: serde_json::Value,
+}
+
+/// Lists events newest first, paging by `(occurred_at, id)`.
+///
+/// The pair rather than the timestamp alone, because a batch routinely carries
+/// several events in the same millisecond and a cursor on time alone would skip
+/// or repeat them.
+pub async fn list_events(
+    pool: &PgPool,
+    filter: EventFilter<'_>,
+) -> anyhow::Result<Vec<HistoryEvent>> {
+    let (before_at, before_id) = match filter.before {
+        Some((at, id)) => (Some(at), Some(id.as_uuid())),
+        None => (None, None),
+    };
+    let rows = sqlx::query(
+        "SELECT e.id, e.pc_id, p.name AS pc_name, e.device_id, e.kind, e.occurred_at, \
+                e.received_at, e.payload \
+         FROM device_events e JOIN pcs p ON p.id = e.pc_id \
+         WHERE ($1::uuid IS NULL OR e.pc_id = $1) \
+           AND ($2::text IS NULL OR e.kind = $2) \
+           AND ($3::timestamptz IS NULL OR e.occurred_at >= $3) \
+           AND ($4::timestamptz IS NULL OR e.occurred_at <= $4) \
+           AND ($5::timestamptz IS NULL OR (e.occurred_at, e.id) < ($5, $6)) \
+         ORDER BY e.occurred_at DESC, e.id DESC \
+         LIMIT $7",
+    )
+    .bind(filter.pc_id.map(PcId::as_uuid))
+    .bind(filter.kind)
+    .bind(filter.since)
+    .bind(filter.until)
+    .bind(before_at)
+    .bind(before_id)
+    .bind(filter.limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(event_record_from_row).collect())
+}
+
+/// Reads one event by identifier, for the alert detail's evidence chain.
+pub async fn event_by_id(pool: &PgPool, event_id: EventId) -> anyhow::Result<Option<HistoryEvent>> {
+    let row = sqlx::query(
+        "SELECT e.id, e.pc_id, p.name AS pc_name, e.device_id, e.kind, e.occurred_at, \
+                e.received_at, e.payload \
+         FROM device_events e JOIN pcs p ON p.id = e.pc_id \
+         WHERE e.id = $1",
+    )
+    .bind(event_id.as_uuid())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(event_record_from_row))
+}
+
+/// Parses an event row; one definition for list and detail.
+fn event_record_from_row(row: &PgRow) -> HistoryEvent {
+    HistoryEvent {
+        id: EventId::from_uuid(row.get("id")),
+        pc_id: PcId::from_uuid(row.get("pc_id")),
+        pc_name: row.get("pc_name"),
+        device_id: row
+            .get::<Option<Uuid>, _>("device_id")
+            .map(DeviceId::from_uuid),
+        kind: row.get("kind"),
+        occurred_at: row.get("occurred_at"),
+        received_at: row.get("received_at"),
+        payload: row.get("payload"),
+    }
 }

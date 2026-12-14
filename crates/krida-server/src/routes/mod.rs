@@ -4,6 +4,7 @@ pub mod account;
 pub mod admin;
 pub mod agent;
 pub mod alerts;
+pub mod events;
 pub mod fleet;
 
 use std::time::Duration;
@@ -39,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .merge(agent::router())
         .merge(fleet::router())
         .merge(alerts::router())
+        .merge(events::router())
         .merge(admin::router());
 
     Router::new()

@@ -230,6 +230,11 @@ one actually stands, so that a reader does not have to infer it.
 | Agent credential sealed at rest | **Implemented** (S05) | DPAPI machine scope (`CRYPTPROTECT_LOCAL_MACHINE`); unit tests for round-trip and for a tampered ciphertext. Smoke phase 1: `credential.bin` is not JSON on disk and its ACL is non-inherited, holding only SYSTEM, Administrators and LOCAL SERVICE |
 | Credential rotation | **Implemented** (S05) | Agent rotates when the sealed file is older than `server.rotate_after_hours`; the server replaces the digest and the old copy stops authenticating. Smoke phase 3: aged file rotated, `credential_rotated_at` recorded, restored old file rejected and deleted |
 | Credential revocation | **Implemented** (S05) | `revoke_pc` sets `revoked_at` and replaces `credential_hash` with the digest of a discarded secret; every lookup filters `revoked_at IS NULL`. Smoke phase 5: the agent reports "enrolment is required", deletes the file, and `last_seen_at` stops advancing |
+| Alert severity comes from server policy, never the agent | **Implemented** (S06) | `alerts::severity_from_code` reads `alert_rules`; the event payload's severity fields are neither parsed into the decision nor stored on the alert. Test `severity_comes_from_the_rule_not_the_agent_payload` sends `severity: critical` in the payload and asserts `warning` |
+| Alert lifecycle requires an operator and a reason | **Implemented** (S06) | `POST /alerts/{id}/{acknowledge,resolve}` require `Permission::AcknowledgeAlerts`, a 3–500 character trimmed reason, and a legal transition. Duplicate or illegal moves are `409`, a missing alert is `404`. Test `alert_lifecycle_requires_a_reason_and_records_the_actor` |
+| Alert transitions are append-only | **Implemented** (S06) | `alert_transitions` has no update or delete path; engine and operator transitions both go through `transition_alert_with_reason`. The audit log records `alert.created` / `alert.acknowledged` / `alert.resolved` with the actor |
+| Alert rule changes are audited and privileged | **Implemented** (S06) | `PATCH /alert-rules/{kind}` requires `Permission::ManageSettings` (owner only), validates every field against the migration's `CHECK` bounds and writes `alert_rule.updated`. Test `alert_rules_are_data_and_changing_one_needs_settings_permission` |
+| A filter parameter is never silently ignored | **Implemented** (S06) | `GET /alerts?state=…` and `GET /events?kind=…` return `400 invalid_state` / `400 invalid_kind` for an unknown code instead of returning the unfiltered set |
 | Rate limiting (network-wide) | **Not implemented** | Stage 11 |
 | Request size caps | **Not implemented** | Stage 11 |
 | Signed updates | **Not implemented** | Stage 13 |
@@ -318,6 +323,11 @@ No inbound port is opened by the agent. The server never binds `0.0.0.0` for the
 
 Owner is unique-role-protected: the last owner account cannot be deleted or demoted, preventing an unrecoverable lockout.
 
+An alert transition is a privileged **and attributable** action. The reason is mandatory because the audit
+trail is the venue's forensic record: "resolved" alone cannot answer why a critical theft alert was closed.
+The server, not the dashboard, enforces the reason length, the permission and the legal transition; hiding
+a button in the UI would not be a control (§3.5 of `AGENTS.md`).
+
 ---
 
 ## 10. Logging, privacy and retention
@@ -387,6 +397,21 @@ machine (`PROJECT_STATUS.md` §6):
 | A killed agent cannot lose queued events | `taskkill /F` against a running console agent, then `probe`: the outbox still holds every event | **Passed** |
 | A killed service is restarted by the SCM | `taskkill /F` against the installed service: the SCM starts a new process after the configured 5 s delay | **Passed** |
 | The service refuses to run on a broken data directory | Not yet exercised with a hand-damaged ACL | **Not tested** |
+
+Stage 06 added the alert engine. These checks ran against a real database through the HTTP surface
+(`PROJECT_STATUS.md` §8):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| A client cannot escalate severity through the payload | Automated: payload carries `severity` and `alert_severity`; the stored alert uses the rule value | **Passed** |
+| A viewer cannot acknowledge or resolve | Automated: `POST /alerts/{id}/resolve` as Viewer → 403 | **Passed** |
+| A technician cannot change policy | Automated: `PATCH /alert-rules/{kind}` as Technician → 403 | **Passed** |
+| An acknowledgement without a reason is refused | Automated: empty and two-character reasons → 400; a valid one stores the trimmed text | **Passed** |
+| An illegal transition is a conflict, not a success | Automated: second acknowledge → 409; unknown alert → 404 | **Passed** |
+| Every alert action reaches the audit trail | Automated: `alert.created`, `alert.acknowledged`, `alert.resolved` rows with `actor_kind` and the reason | **Passed** |
+| `audit_log` still rejects `UPDATE` and `DELETE` | Automated, real database | **Passed** |
+| Event and alert history are read-only surfaces | `GET /events`, `GET /alerts/{id}` only; no write route exists. Cursor and filter input is validated (`invalid_kind`, `invalid_limit`, `invalid_since`, `invalid_range`, `invalid_cursor`) | **Passed** |
+| A rule that does not exist cannot be patched | Automated: `PATCH /alert-rules/not_a_kind` → 404 | **Passed** |
 
 ### 12.2 Planned for Stage 11
 

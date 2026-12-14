@@ -171,6 +171,41 @@ answering `404` instead of a conflict, was found while reviewing the diff before
 was in the protocol's security properties; all of them are recorded in `PROJECT_STATUS.md` §7.6 rather
 than silently fixed.
 
+### 3.8 Alert engine: time-dependent rules without sleeping (Stage 06)
+
+`crates/krida-server/tests/engine.rs` drives the real engine against a real PostgreSQL schema and the
+real sweep. The central problem is that three of the rules are about time — a verification window, a
+cooldown, a ten-minute repetition window — and the obvious way to test them is `sleep`, which makes a
+suite slow and flaky and proves only that a clock advanced.
+
+The protocol avoids waiting by moving the *policy* rather than the clock, and by moving the *evidence*
+when the policy cannot be moved:
+
+- **Verification window.** The rule's `verification_secs` is set to 3600 to prove suppression, then to 0
+  to prove the raise. Zero is the "window elapsed" form of the rule, so the same code path runs in both
+  cases. The device is never waited on.
+- **Cooldown.** `cooldown_secs` is set to 600 and an alert is closed, then the same cause is produced
+  again inside the window; the assertion is that no second row appears.
+- **Repetition.** Real disconnection events are inserted until the threshold is met, then the event rows'
+  `occurred_at` is moved an hour into the past with one `UPDATE` — the equivalent of waiting ten minutes,
+  and the same query the sweep runs then sees the count fall below the threshold.
+- **Offline.** `mark_pcs_offline(pool, 0)` forces the transition without a clock wait; recovery uses a
+  real `touch_pc` heartbeat and the assertion is that the alert row's state becomes `resolved`.
+- **Hub correlation.** The burst is produced by detaching hub and children in one sequence, which is what
+  the operating system does; no timing is simulated.
+
+Rules that keep the tests honest:
+
+- **Every assertion reads the database.** "The alert was raised" is a `SELECT` on `alerts`, not a returned
+  value. "The operator's reason was kept" is a `SELECT` on `alert_transitions`.
+- **Dedupe is asserted by counting rows**, not by inspecting a log. A suppression test that still shows
+  one row has failed even if the log says "suppressed".
+- **The chain is asserted.** Each engine alert must have an `event_id` that resolves to the event row whose
+  `device_id` is the removed device — a dangling or wrong reference fails the test.
+- **Audit is asserted by action and actor kind**, so an automatic resolution that skipped the audit fails.
+- **A skipped test says so.** Without `KRIDA_TEST_DATABASE_URL` every test prints
+  `skipped: KRIDA_TEST_DATABASE_URL is not set, nothing was verified`; it never passes silently.
+
 ---
 
 ## 4. Security testing
@@ -300,6 +335,37 @@ timestamps. The figure includes the whole round trip (request, server work, resp
 call, the TLS handshake; it excludes the agent's queueing and scheduling. What it cannot do is separate
 the server's database work from the network, which is why the Stage 05 results in `PROJECT_STATUS.md`
 §7.5 are reported as end-to-end call time and the batch figure is left unexplained rather than attributed.
+
+---
+
+### 5.6 Alert engine performance (Stage 06)
+
+The engine's cost is two database round trips per candidate: read the rule, check the cooldown, write the
+alert and its audit row. There is no WebSocket yet (Stage 07), so the roadmap's "ingestion → WebSocket
+delivery" metric cannot be measured; what is measured is **ingestion → alert row**, which is the whole
+server-side path the WebSocket would later carry. The difference is stated rather than papered over.
+
+- **Method.** `Instant::now()` around the real call sequence inside the integration test: store the event,
+  upsert the device, apply the rules. Fifty samples for latency; 200 sequential events for the burst. No
+  scripting host and no synthetic request loop, so the number is not the harness's startup cost.
+- **Context.** 2026-12-14, Windows 11 x64, test profile (**debug**, unoptimised — the numbers are a floor,
+  not a capacity claim), Intel Xeon E-2146G (6C/12T), 31.8 GiB RAM, PostgreSQL 16-alpine in Docker on
+  loopback, server and database on the same machine, no network between them.
+
+| Scenario | Result |
+| --- | --- |
+| Alert latency, ingestion → row (50 samples) | median **26 ms**, p95 **42 ms**, max 44 ms |
+| 200-event burst on one flapping device | 200 events stored, **one** `repeated_removals` alert, 4 140 ms total (**20.7 ms/event**) |
+
+Run-to-run spread is about 20 % on this machine (an earlier run gave median 21 ms, p95 22 ms and 3 671 ms
+for the burst), so these are order-of-magnitude figures, not a benchmark.
+
+Two caveats. The burst figure is dominated by the per-event device upsert and presence update, not by
+alert evaluation — the 200 events produce one alert, and the assertion that matters is the count of rows,
+not the speed. And ~20 ms/event sequential on one core is far below the throughput a real batch
+achieves, because the test deliberately runs one event at a time; the Stage 04 figure of 2 347 events/s
+through the authenticated ingest endpoint is the throughput measurement, and this one is the latency
+measurement.
 
 ---
 

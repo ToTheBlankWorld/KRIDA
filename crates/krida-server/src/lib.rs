@@ -4,6 +4,7 @@
 //! observations; operators state intentions; every rule that turns one into the
 //! other lives here, behind authentication and an audited write path.
 
+pub mod alerts;
 pub mod auth;
 pub mod config;
 pub mod db;

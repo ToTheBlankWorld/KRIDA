@@ -1,7 +1,17 @@
 //! Background maintenance.
 //!
-//! Two jobs run on a timer: expiring sessions, and noticing PCs that have stopped
-//! reporting. Both are idempotent, so a restart mid-cycle loses nothing.
+//! The loop runs every [`TICK`] and does four things, all idempotent so a restart
+//! mid-cycle loses nothing:
+//!
+//! 1. Expire operator sessions.
+//! 2. Notice PCs whose heartbeat lapsed and raise `pc_offline` for them.
+//! 3. Apply the alert engine's time-based rules: raise removals that survived
+//!    their verification window, close repeated-removal alerts whose pattern
+//!    ended, and resolve offline alerts for PCs that are reporting again.
+//! 4. Prune the in-memory login throttle.
+//!
+//! The rules themselves live in [`crate::alerts`]; this module owns the clock and
+//! the order of operations, not the policy.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,10 +19,7 @@ use std::time::Duration;
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::{info, warn};
 
-use krida_core::alert::{AlertKind, Severity};
-use krida_core::event::{DeviceEvent, EventKind};
-use krida_core::ids::DeviceId;
-
+use crate::alerts;
 use crate::state::AppState;
 use crate::store;
 
@@ -37,113 +44,6 @@ pub fn spawn(state: AppState) {
     });
 }
 
-/// How many removals in the window constitute repeated removals.
-pub const REPEAT_THRESHOLD: i64 = 3;
-/// Window, in minutes, for repeated-removal detection.
-pub const REPEAT_WINDOW_MINUTES: i32 = 10;
-
-/// Applies the alert rules to one ingested event.
-///
-/// Rules live here rather than in the ingestion handler so that the same
-/// decision is made no matter how an event arrived.
-///
-/// # Errors
-///
-/// Propagates database failures. The caller records the event regardless, so a
-/// rule failure costs an alert rather than the evidence.
-pub async fn on_event(
-    state: &AppState,
-    event: &DeviceEvent,
-    device_id: Option<DeviceId>,
-) -> anyhow::Result<()> {
-    match event.kind {
-        EventKind::DeviceDisconnected => {
-            let (Some(device), Some(device_id)) = (&event.device, device_id) else {
-                return Ok(());
-            };
-            if !device.category.is_protected_peripheral() {
-                return Ok(());
-            }
-
-            let dedupe = format!("removed:{}:{}:{}", event.pc_id, device_id, device.key);
-            let kind = AlertKind::PeripheralRemoved;
-            store::create_alert(
-                &state.db,
-                event.pc_id,
-                Some(device_id),
-                kind.code(),
-                severity_code(kind.default_severity()),
-                &format!("{} was disconnected", device.name),
-                Some(&dedupe),
-            )
-            .await?;
-
-            let removals =
-                store::count_recent_disconnects(&state.db, device_id, REPEAT_WINDOW_MINUTES)
-                    .await?;
-            if removals >= REPEAT_THRESHOLD {
-                let repeat = AlertKind::RepeatedRemovals;
-                let repeat_dedupe = format!("repeat:{}:{}:{}", event.pc_id, device_id, device.key);
-                store::create_alert(
-                    &state.db,
-                    event.pc_id,
-                    Some(device_id),
-                    repeat.code(),
-                    severity_code(repeat.default_severity()),
-                    &format!(
-                        "{} was disconnected {removals} times in {REPEAT_WINDOW_MINUTES} minutes",
-                        device.name
-                    ),
-                    Some(&repeat_dedupe),
-                )
-                .await?;
-            }
-        }
-        EventKind::DeviceConnected => {
-            if let (Some(device), Some(device_id)) = (&event.device, device_id) {
-                let dedupe = format!("removed:{}:{}:{}", event.pc_id, device_id, device.key);
-                let resolved = store::resolve_alert_by_dedupe(&state.db, &dedupe).await?;
-                if resolved > 0 {
-                    info!(%device_id, "peripheral returned; removal alert resolved");
-                }
-            }
-        }
-        EventKind::UnknownDevice => {
-            let Some(device) = &event.device else {
-                return Ok(());
-            };
-            let kind = AlertKind::UnknownDevice;
-            let dedupe = format!("unknown:{}:{}", event.pc_id, device.key);
-            store::create_alert(
-                &state.db,
-                event.pc_id,
-                device_id,
-                kind.code(),
-                severity_code(kind.default_severity()),
-                &format!(
-                    "Unrecognised {} was attached: {}",
-                    device.category.label(),
-                    device.name
-                ),
-                Some(&dedupe),
-            )
-            .await?;
-        }
-        EventKind::AgentStarted | EventKind::AgentStopped | EventKind::AgentResync => {}
-    }
-    Ok(())
-}
-
-/// Maps a severity to its wire code.
-#[must_use]
-pub const fn severity_code(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Info => "info",
-        Severity::Warning => "warning",
-        Severity::Critical => "critical",
-    }
-}
-
 /// One maintenance pass.
 ///
 /// # Errors
@@ -156,24 +56,17 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     }
 
     let threshold = i64::try_from(state.config.offline_after.as_secs()).unwrap_or(45);
-    let went_offline = store::mark_pcs_offline(&state.db, threshold).await?;
-
-    for (pc_id, name) in went_offline {
+    for (pc_id, name) in store::mark_pcs_offline(&state.db, threshold).await? {
         warn!(%pc_id, pc = %name, "PC went offline");
-        let detail = format!("No heartbeat from {name} for {threshold} seconds");
-        let dedupe = format!("pc_offline:{pc_id}");
-        store::create_alert(
-            &state.db,
-            pc_id,
-            None,
-            "pc_offline",
-            "warning",
-            &detail,
-            Some(&dedupe),
-        )
-        .await?;
+        // A rule failure costs one alert; the PC is already marked offline and
+        // the next tick sees it in the same state, so the alert is retried
+        // rather than lost.
+        if let Err(error) = alerts::on_pc_offline(state, pc_id, &name, threshold).await {
+            warn!(%pc_id, error = %error, "could not raise offline alert");
+        }
     }
 
+    alerts::reconcile(state).await?;
     state.throttle.prune();
 
     Ok(())

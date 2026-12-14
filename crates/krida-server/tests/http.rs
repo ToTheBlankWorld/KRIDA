@@ -14,7 +14,7 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use krida_core::rbac::Role;
 use krida_server::auth::hash_password;
-use krida_server::{AppState, Config, build_router, db, store};
+use krida_server::{AppState, Config, build_router, db, engine, store};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -268,6 +268,8 @@ async fn unauthenticated_requests_are_refused() {
     for path in [
         "/api/v1/pcs",
         "/api/v1/alerts",
+        "/api/v1/alert-rules",
+        "/api/v1/events",
         "/api/v1/overview",
         "/api/v1/audit",
         "/api/v1/users",
@@ -402,6 +404,21 @@ async fn removing_a_protected_peripheral_raises_an_alert() {
     });
     send_agent(&app, &credential, Some(removed)).await;
 
+    // Ingestion marks the device absent; the sweep is what turns that into an
+    // alert once the rule's verification window has passed. The test compresses
+    // the window instead of sleeping, and drives the same code the timer does.
+    store::update_alert_rule(
+        &harness.pool,
+        "peripheral_removed",
+        store::AlertRuleUpdate {
+            verification_secs: Some(0),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("rule");
+    engine::sweep(&harness.state).await.expect("sweep");
+
     let (status, body, _) = send(&app, "GET", "/api/v1/alerts", Some(&cookie), None).await;
     assert_eq!(status, StatusCode::OK);
     let alerts = body["alerts"].as_array().expect("alerts");
@@ -410,6 +427,10 @@ async fn removing_a_protected_peripheral_raises_an_alert() {
             .iter()
             .any(|alert| alert["kind"] == "peripheral_removed"),
         "expected a peripheral_removed alert, got {body}"
+    );
+    assert!(
+        alerts.iter().all(|alert| alert["event_id"].is_string()),
+        "an engine alert must point at the event that justified it"
     );
 }
 
@@ -784,4 +805,336 @@ async fn a_viewer_cannot_revoke_a_pc() {
         StatusCode::FORBIDDEN,
         "a viewer must not revoke a PC's credential"
     );
+}
+
+/// Creates one alert for the lifecycle tests, without needing a device event.
+async fn seed_alert(harness: &Harness, pc_id: &str, key: &str) -> String {
+    store::create_alert_with_evidence(
+        &harness.pool,
+        pc_id.parse().expect("pc id"),
+        None,
+        "peripheral_removed",
+        "critical",
+        "Test Keyboard was disconnected and has not returned",
+        Some(key),
+        None,
+    )
+    .await
+    .expect("alert")
+    .expect("created")
+    .to_string()
+}
+
+#[tokio::test]
+async fn alert_lifecycle_requires_a_reason_and_records_the_actor() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &cookie, "PC-1").await;
+    let alert_id = seed_alert(&harness, &pc_id, "test:lifecycle").await;
+
+    // A reason is required, and a two-character one is not a reason.
+    for body in [json!({ "reason": "" }), json!({ "reason": "ab" })] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            &format!("/api/v1/alerts/{alert_id}/acknowledge"),
+            Some(&cookie),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/alerts/{alert_id}/acknowledge"),
+        Some(&cookie),
+        Some(json!({ "reason": "  reviewing the camera footage  " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "acknowledged");
+    assert_eq!(body["from"], "open");
+
+    // The same move twice is a conflict, not a second success.
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/alerts/{alert_id}/acknowledge"),
+        Some(&cookie),
+        Some(json!({ "reason": "again" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // The detail carries the chain: the alert, its history, and (here absent)
+    // the evidence event.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/alerts/{alert_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let transitions = body["transitions"].as_array().expect("transitions");
+    assert_eq!(transitions.len(), 1);
+    assert_eq!(transitions[0]["actor_kind"], "user");
+    assert_eq!(transitions[0]["actor_name"], "Owner");
+    assert_eq!(transitions[0]["reason"], "reviewing the camera footage");
+
+    // A viewer sees the queue but cannot move an alert.
+    let hash = hash_password(PASSWORD).expect("hash");
+    store::create_user(
+        &harness.pool,
+        "viewer-alerts@test.local",
+        "Viewer",
+        &hash,
+        Role::Viewer,
+    )
+    .await
+    .expect("viewer");
+    let (status, _, viewer_cookie) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "viewer-alerts@test.local", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let viewer_cookie = viewer_cookie.expect("cookie");
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/alerts/{alert_id}/resolve"),
+        Some(&viewer_cookie),
+        Some(json!({ "reason": "viewer cannot do this" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/alerts/{alert_id}/resolve"),
+        Some(&cookie),
+        Some(json!({ "reason": "peripheral is back on the desk" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["from"], "acknowledged");
+
+    // Both operator actions are audited with their reason, which is the only
+    // record of why a critical alert was closed.
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log \
+         WHERE action IN ('alert.acknowledged', 'alert.resolved') \
+           AND actor_kind = 'user' AND metadata->>'reason' IS NOT NULL",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("audit");
+    assert_eq!(audited, 2);
+
+    let missing = krida_core::ids::AlertId::new();
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/alerts/{missing}/resolve"),
+        Some(&cookie),
+        Some(json!({ "reason": "does not exist" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn alert_rules_are_data_and_changing_one_needs_settings_permission() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/alert-rules", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rules = body["rules"].as_array().expect("rules");
+    assert_eq!(rules.len(), 6, "every alert kind has a rule: {body}");
+    let removal = rules
+        .iter()
+        .find(|rule| rule["kind"] == "peripheral_removed")
+        .expect("removal rule");
+    assert_eq!(removal["severity"], "critical");
+    assert_eq!(removal["default_severity"], "critical");
+
+    // A technician may acknowledge alerts but not change venue policy.
+    let hash = hash_password(PASSWORD).expect("hash");
+    store::create_user(
+        &harness.pool,
+        "technician-rules@test.local",
+        "Technician",
+        &hash,
+        Role::Technician,
+    )
+    .await
+    .expect("technician");
+    let (_, _, tech_cookie) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "technician-rules@test.local", "password": PASSWORD })),
+    )
+    .await;
+    let tech_cookie = tech_cookie.expect("cookie");
+    let (status, _, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/alert-rules/peripheral_removed",
+        Some(&tech_cookie),
+        Some(json!({ "severity": "info" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/alert-rules/peripheral_removed",
+        Some(&cookie),
+        Some(json!({ "severity": "info", "verification_secs": 5, "cooldown_secs": 60 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["severity"], "info");
+    assert_eq!(body["verification_secs"], 5);
+
+    // Invalid values are refused with a message, not a constraint violation.
+    for (body, code) in [
+        (json!({ "severity": "urgent" }), "invalid_severity"),
+        (json!({ "verification_secs": 7200 }), "invalid_verification"),
+        (json!({ "cooldown_secs": -1 }), "invalid_cooldown"),
+        (json!({}), "nothing_to_change"),
+    ] {
+        let (status, response, _) = send(
+            &app,
+            "PATCH",
+            "/api/v1/alert-rules/peripheral_removed",
+            Some(&cookie),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+        assert_eq!(response["code"], code);
+    }
+
+    let (status, _, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/alert-rules/not_a_kind",
+        Some(&cookie),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let audited: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'alert_rule.updated'")
+            .fetch_one(&harness.pool)
+            .await
+            .expect("audit");
+    assert_eq!(audited, 1);
+}
+
+#[tokio::test]
+async fn event_history_filters_pages_and_rejects_bad_input() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-1").await;
+
+    let batch = json!({
+        "protocol_version": 1,
+        "events": [
+            device_event(&event_id(10), &pc_id, "device_connected"),
+            device_event(&event_id(11), &pc_id, "device_disconnected")
+        ]
+    });
+    let (status, _, _) = send_agent(&app, &credential, Some(batch)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/events?limit=1", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["events"].as_array().expect("events").len(), 1);
+    let cursor = body["next_cursor"]
+        .as_str()
+        .expect("a full page reports a cursor");
+
+    // The cursor is opaque; it is encoded the way a client would send it.
+    let encoded = cursor.replace('+', "%2B").replace('|', "%7C");
+    let (status, second, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/events?limit=1&cursor={encoded}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    let second = second["events"].as_array().expect("events");
+    assert_eq!(second.len(), 1);
+    assert_ne!(
+        body["events"][0]["id"], second[0]["id"],
+        "the second page must not repeat the first"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/events?kind=device_disconnected",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = body["events"].as_array().expect("events");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "device_disconnected");
+    assert!(
+        events[0]["payload"]["device"]["key"].is_string(),
+        "the agent's original report is the evidence"
+    );
+
+    for (query, code) in [
+        ("kind=device_stolen", "invalid_kind"),
+        ("limit=0", "invalid_limit"),
+        ("since=yesterday", "invalid_since"),
+        (
+            "since=2026-01-02T00:00:00Z&until=2026-01-01T00:00:00Z",
+            "invalid_range",
+        ),
+        ("cursor=nonsense", "invalid_cursor"),
+    ] {
+        let (status, body, _) = send(
+            &app,
+            "GET",
+            &format!("/api/v1/events?{query}"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert_eq!(body["code"], code, "{query}");
+    }
 }

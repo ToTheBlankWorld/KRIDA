@@ -17,6 +17,8 @@ pub enum AlertKind {
     UnknownDevice,
     /// The PC stopped reporting.
     PcOffline,
+    /// A registered peripheral turned up on a different PC.
+    PeripheralMoved,
     /// The agent reported something inconsistent with the expected inventory.
     TamperSuspected,
 }
@@ -33,6 +35,32 @@ pub enum Severity {
     Critical,
 }
 
+impl Severity {
+    /// Canonical wire code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+        }
+    }
+
+    /// Parses a wire code back into a severity.
+    ///
+    /// A venue may set a rule's severity through the API, so the code it sends
+    /// is validated here before it reaches the `CHECK` constraint.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "info" => Some(Self::Info),
+            "warning" => Some(Self::Warning),
+            "critical" => Some(Self::Critical),
+            _ => None,
+        }
+    }
+}
+
 impl AlertKind {
     /// The severity this kind of alert is raised at.
     #[must_use]
@@ -42,6 +70,7 @@ impl AlertKind {
             Self::RepeatedRemovals => Severity::Critical,
             Self::UnknownDevice => Severity::Warning,
             Self::PcOffline => Severity::Warning,
+            Self::PeripheralMoved => Severity::Warning,
             Self::TamperSuspected => Severity::Critical,
         }
     }
@@ -54,7 +83,26 @@ impl AlertKind {
             Self::RepeatedRemovals => "repeated_removals",
             Self::UnknownDevice => "unknown_device",
             Self::PcOffline => "pc_offline",
+            Self::PeripheralMoved => "peripheral_moved",
             Self::TamperSuspected => "tamper_suspected",
+        }
+    }
+
+    /// Parses a wire code back into a kind.
+    ///
+    /// Alert kinds travel as text in the database and on the wire, so a value
+    /// read from either has to be validated before it can select a rule; unknown
+    /// text is not a kind.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "peripheral_removed" => Some(Self::PeripheralRemoved),
+            "repeated_removals" => Some(Self::RepeatedRemovals),
+            "unknown_device" => Some(Self::UnknownDevice),
+            "pc_offline" => Some(Self::PcOffline),
+            "peripheral_moved" => Some(Self::PeripheralMoved),
+            "tamper_suspected" => Some(Self::TamperSuspected),
+            _ => None,
         }
     }
 
@@ -66,6 +114,7 @@ impl AlertKind {
             Self::RepeatedRemovals => "Repeated peripheral removals",
             Self::UnknownDevice => "Unknown device attached",
             Self::PcOffline => "PC offline",
+            Self::PeripheralMoved => "Peripheral moved to another PC",
             Self::TamperSuspected => "Possible tampering",
         }
     }
@@ -84,6 +133,30 @@ pub enum AlertState {
 }
 
 impl AlertState {
+    /// Canonical wire code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Acknowledged => "acknowledged",
+            Self::Resolved => "resolved",
+        }
+    }
+
+    /// Parses a wire code back into a state.
+    ///
+    /// The database stores the code, so a transition request from the API is
+    /// validated here before it can be compared with the stored state.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "open" => Some(Self::Open),
+            "acknowledged" => Some(Self::Acknowledged),
+            "resolved" => Some(Self::Resolved),
+            _ => None,
+        }
+    }
+
     /// Whether the state permits a transition to `next`.
     ///
     /// A resolved alert can be reopened, because closing an alert by mistake must
@@ -156,6 +229,33 @@ mod tests {
     fn resolving_twice_is_not_a_transition() {
         assert!(!AlertState::Resolved.can_transition_to(AlertState::Resolved));
         assert!(!AlertState::Acknowledged.can_transition_to(AlertState::Acknowledged));
+    }
+
+    #[test]
+    fn every_kind_and_state_round_trips_through_its_code() {
+        for kind in [
+            AlertKind::PeripheralRemoved,
+            AlertKind::RepeatedRemovals,
+            AlertKind::UnknownDevice,
+            AlertKind::PcOffline,
+            AlertKind::PeripheralMoved,
+            AlertKind::TamperSuspected,
+        ] {
+            assert_eq!(AlertKind::from_code(kind.code()), Some(kind));
+        }
+        for state in [
+            AlertState::Open,
+            AlertState::Acknowledged,
+            AlertState::Resolved,
+        ] {
+            assert_eq!(AlertState::from_code(state.code()), Some(state));
+        }
+        for severity in [Severity::Info, Severity::Warning, Severity::Critical] {
+            assert_eq!(Severity::from_code(severity.code()), Some(severity));
+        }
+        assert_eq!(AlertKind::from_code("not_a_kind"), None);
+        assert_eq!(AlertState::from_code("pending"), None);
+        assert_eq!(Severity::from_code("urgent"), None);
     }
 
     #[test]

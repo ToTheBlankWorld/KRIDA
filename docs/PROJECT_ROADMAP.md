@@ -404,6 +404,9 @@ inventory in its events, so nothing is blocked by the omission.
 
 ## 9. Stage 06 — Alert and Event Engine
 
+**Status: complete** for everything that does not depend on a gaming-session domain or on hardware. Results
+are in [PROJECT_STATUS.md §8](PROJECT_STATUS.md); the decisions are D-035 to D-038.
+
 ### Objectives
 Turn raw events into correct, deduplicated, explainable alerts with a full lifecycle and audit trail.
 
@@ -423,28 +426,44 @@ Turn raw events into correct, deduplicated, explainable alerts with a full lifec
 - Alerts reference the events that caused them; the chain is always reconstructable.
 
 ### Files and modules
-`crates/krida-server/src/{alerts/*,events/*,liveness}.rs`.
+`crates/krida-server/src/alerts.rs` (the rule evaluator), `engine.rs` (the loop and the sweep),
+`routes/alerts.rs` (queue, detail, lifecycle, rules) and `routes/events.rs` (history),
+`migrations/0004_alert_engine.sql`, and `crates/krida-core/src/{alert,event}.rs` for the wire codes. The
+roadmap's planned `alerts/*`, `events/*` and `liveness.rs` modules were not needed at this size: one
+`alerts.rs` and one `routes/events.rs` are each under 400 lines and splitting them would add indirection,
+not clarity.
 
 ### Functional tests
-- Registered mouse removal in session produces a high-severity alert.
-- Removal outside a session produces a lower-severity alert.
-- Reinsertion inside the correlation window (server-side, still to be defined) produces no alert.
-- Hub removal produces one alert, not one per child.
-- Alert acknowledgement and resolution persist with actor and timestamp.
+- Registered mouse removal in session produces a high-severity alert. — **blocked**: there is no session
+  domain, so "in session" cannot be evaluated. A removal produces the severity the venue's rule says.
+- Removal outside a session produces a lower-severity alert. — **blocked** for the same reason.
+- Reinsertion inside the correlation window produces no alert. — **passed**: the window is server-side and
+  rule-driven, verified by `a_device_that_returns_before_the_window_raises_nothing`.
+- Hub removal produces one alert, not one per child. — **passed**:
+  `a_hub_removal_raises_one_alert_and_suppresses_its_children`.
+- Alert acknowledgement and resolution persist with actor and timestamp. — **passed**:
+  `alert_lifecycle_requires_a_reason_and_records_the_actor` and
+  `acknowledgement_records_actor_and_reason_and_cannot_repeat`.
 
 ### Security tests
-- A client cannot escalate severity through event payload manipulation.
-- Alert actions from a role without permission are rejected.
-- Audit entries are append-only (no update/delete path exists).
+- A client cannot escalate severity through event payload manipulation. — **passed**.
+- Alert actions from a role without permission are rejected. — **passed** (viewer → 403; technician
+  cannot change rules).
+- Audit entries are append-only (no update/delete path exists). — **passed**.
 
 ### Performance tests
-- Alert latency from ingestion to WebSocket delivery.
-- Deduplication behaviour under a 200-event burst.
+- Alert latency from ingestion to WebSocket delivery. — **not tested**: no WebSocket exists until Stage 07.
+  The server-side path (ingestion → alert row) was measured instead: median 26 ms, p95 42 ms.
+- Deduplication behaviour under a 200-event burst. — **passed**: 200 events stored, one alert.
 
 ### Completion criteria
-- [ ] Alert lifecycle verified for all required alert kinds.
-- [ ] Severity configurability verified.
-- [ ] False-positive window behaviour verified with real hardware.
+- [x] Alert lifecycle verified for all alert kinds that have a producer (removal, repetition, unknown
+      device, moved device, offline). `tamper_suspected` is seeded as data and has no producer yet.
+- [x] Severity configurability verified — through the API, with the engine reading the rule, and with the
+      agent unable to influence it.
+- [ ] False-positive window behaviour verified with **real hardware**. The window is verified with real
+      events from the ingestion path, but no cable was pulled and no physical unplug was part of this
+      stage. The criterion stays open until it is.
 
 ### Git commit strategy
 `feat(alerts): implement event classification and rules`, `feat(alerts): add verification windows and deduplication`, `feat(alerts): implement acknowledgement and resolution`, `test(alerts): cover lifecycle and suppression`.
