@@ -106,6 +106,36 @@ disabled or a driver that restarted. `Remove` deletes the node; the probe saw th
 three peripherals, announced the removal as `notified` after `REMOVAL_SETTLE`, and announced the
 arrival after the rescan. The verbatim output of each run is recorded in `PROJECT_STATUS.md` §5.4.
 
+### 3.5 Service and console lifecycle protocol (Stage 03)
+
+The service host is verified by two scripts that poll for each state instead of sleeping and hoping.
+Both print `PASS`/`FAIL` per assertion and exit non-zero on any failure, so a partial run cannot be read
+as a pass.
+
+| Script | Needs | What it proves |
+| --- | --- | --- |
+| `scripts/smoke/service-lifecycle.ps1` (elevated) | An elevated PowerShell; wipes `%ProgramData%\KRIDA` unless `-KeepData` | Install registers an autostart service under `NT AUTHORITY\LocalService` with restart actions; the SCM reports `RUNNING`; the agent writes `health.json`, `outbox.redb` and a log file; `sc pause`/`sc continue` reach `PAUSED`/`RUNNING` and the loop logs both transitions; `probe` against a running service reports the locked outbox honestly instead of failing; stop writes `clean-shutdown`; two restarts do not truncate the outbox; uninstall removes the registration |
+| `scripts/smoke/console-lifecycle.ps1` | Nothing elevated; uses a temporary data directory | A valid configuration edit is reloaded live, a `data_dir` change is refused, an unparsable file is rejected without stopping the agent, the new log level takes effect, and Ctrl+C drains the process and writes `clean-shutdown` |
+
+The console script runs in two modes for one reason: a `Ctrl+C` must be generated in the console the
+agent is attached to, and the process that generates it dies with the event unless it registers
+`SetConsoleCtrlHandler(NULL, TRUE)` first. The orchestrator starts a runner in its own console; the
+runner makes itself immune, starts the agent without a new window, edits the configuration, sends the
+event and then reports what it observed.
+
+That test found a real defect: `SetConsoleCtrlHandler` alone does not make a process interruptible if it
+was created with `CREATE_NEW_PROCESS_GROUP`, which is what `Start-Process` does for a console child. The
+handler was registered correctly and Ctrl+C was still ignored, because the ignore flag was inherited.
+The agent now clears the flag (`SetConsoleCtrlHandler(None, FALSE)`) before registering its handler.
+
+### 3.6 Kill durability
+
+`taskkill /F` is the Windows equivalent of `kill -9`: the process is terminated with no chance to flush.
+The protocol is: start console mode against a temporary directory, wait until events are queued, kill it,
+then run `krida-agent probe` and compare. The outbox retained every committed event and the
+`clean-shutdown` marker was absent, which is exactly what the next start reports as an unclean stop.
+A clean stop, by contrast, writes the marker and enqueues `agent_stopped`.
+
 ---
 
 ## 4. Security testing

@@ -236,6 +236,15 @@ impl<S: DeviceSource> Monitor<S> {
         self.tracker.timing()
     }
 
+    /// Applies new presence timings without disturbing tracked state.
+    ///
+    /// Called by a live configuration reload: phases keep their timestamps, so
+    /// a shorter settle window can make an already-staged device arrive and a
+    /// longer one delays the decision. Neither restarts a window.
+    pub fn set_timing(&mut self, timing: PresenceTiming) {
+        self.tracker.set_timing(timing);
+    }
+
     /// The underlying source, for diagnostics and for tests that script it.
     #[must_use]
     pub const fn source(&self) -> &S {

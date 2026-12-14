@@ -205,10 +205,10 @@ impl DeviceIdentity {
         // A serial made of a single repeated character carries no identity:
         // devices that report "AAAAA" or "00000" are common and indistinguishable.
         let mut chars = collapsed.chars();
-        if let Some(first) = chars.next() {
-            if chars.all(|c| c == first) {
-                return None;
-            }
+        if let Some(first) = chars.next()
+            && chars.all(|c| c == first)
+        {
+            return None;
         }
         Some(collapsed)
     }

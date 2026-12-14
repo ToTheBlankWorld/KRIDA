@@ -400,10 +400,10 @@ fn walk_up(
     // agent, so the walk is bounded by a depth no USB stack can exceed.
     for _ in 0..MAX_PARENT_DEPTH {
         let parent = current?;
-        if let Some(key) = owner.get(parent) {
-            if key != self_key {
-                return Some(key.clone());
-            }
+        if let Some(key) = owner.get(parent)
+            && key != self_key
+        {
+            return Some(key.clone());
         }
         current = parent_instances.get(parent);
     }

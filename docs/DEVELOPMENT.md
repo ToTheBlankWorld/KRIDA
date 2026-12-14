@@ -225,6 +225,47 @@ runs inside the same second collide and the second is correctly reported as a du
 
 ---
 
+### 4.4 The Windows agent
+
+The agent is a single binary with no installer of its own yet. Build it in release first; the smoke
+scripts run `target\release\krida-agent.exe` and do not build for you.
+
+```powershell
+cargo build --release -p krida-agent
+```
+
+| Subcommand | What it does | Needs elevation |
+| --- | --- | --- |
+| `console` | Runs the monitoring loop attached to the current console. `Ctrl+C` drains and exits | No |
+| `install` | Creates the `KRIDAAgent` service (`Automatic`, `NT AUTHORITY\LocalService`), sets its restart policy, writes the default configuration and grants the data-directory ACL | **Yes** |
+| `uninstall` | Stops the service and removes the registration. Data is kept unless you delete it | **Yes** |
+| `start` / `stop` | Drives the existing registration | **Yes** |
+| `status` | Prints the SCM state | No |
+| `probe` | Prints the health file and the outbox contents, read-only. Reports `outbox_unavailable` while the service holds the database open | No |
+
+State lives in `%ProgramData%\KRIDA`: `agent.toml`, `outbox.redb`, `health.json`, `logs\`, and the
+`clean-shutdown` marker that tells the next start whether the previous one was orderly.
+
+```powershell
+# Elevated. Wipes %ProgramData%\KRIDA unless you pass -KeepData.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/service-lifecycle.ps1
+
+# Not elevated. Uses a temporary data directory and sends a real Ctrl+C.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke/console-lifecycle.ps1
+```
+
+Both print one `PASS`/`FAIL` line per assertion and exit non-zero on any failure. They poll for each
+state rather than sleeping, so a slow machine produces a slow pass, not a flaky one. The console script
+starts a runner in its own console because a `Ctrl+C` can only be delivered to a process group that is
+attached to a console.
+
+Configuration is `%ProgramData%\KRIDA\agent.toml`; the commented reference is
+`crates/krida-agent/agent.toml.example`, and a test parses it so it cannot drift. `presence` timings,
+`outbox` limits, `health` and `logging.level` apply on the next reload; `data_dir` and
+`logging.directory` need a restart and a change to them is logged and ignored (D-026).
+
+---
+
 ## 5. Configuration
 
 Configuration is environment-only at present, later sources winning:

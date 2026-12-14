@@ -1,0 +1,665 @@
+//! Agent configuration: one TOML file, validated before it is used.
+//!
+//! The file is the only way an operator changes the agent's behaviour. It is
+//! read at start-up and re-read on a timer or on a service `ParamChange`
+//! request, and every value is checked before it replaces a running value: a
+//! half-valid file must never take the agent down or point it at a new path.
+//!
+//! ## Why paths are validated, not trusted
+//!
+//! The configuration lives in a directory only the service account and
+//! administrators can write, but a compromised configuration is not the only
+//! threat. A malformed file, a copy-paste mistake or a future feature that
+//! accepts a path from elsewhere must not let the agent create or truncate a
+//! file anywhere on the machine. The rule is therefore structural: the
+//! configuration chooses **one data root**, and every file the agent writes is
+//! derived from that root. A relative path is joined to it; an absolute path
+//! must be inside it; `..` is rejected in both. See
+//! [`AgentConfig::resolve_paths`].
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use krida_core::presence::PresenceTiming;
+use serde::{Deserialize, Serialize};
+
+use crate::error::AgentError;
+
+/// File name of the configuration inside the data directory.
+pub const CONFIG_FILE_NAME: &str = "agent.toml";
+
+/// Directory the agent stores its durable state in.
+///
+/// `%ProgramData%\KRIDA` on Windows. The installer creates it with an ACL that
+/// excludes interactive users; the service account owns it.
+#[must_use]
+pub fn default_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("ProgramData").map_or_else(
+            || PathBuf::from(r"C:\ProgramData\KRIDA"),
+            |root| PathBuf::from(root).join("KRIDA"),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::temp_dir().join("KRIDA")
+    }
+}
+
+/// Default configuration file path.
+#[must_use]
+pub fn default_config_path() -> PathBuf {
+    default_data_dir().join(CONFIG_FILE_NAME)
+}
+
+/// Minimum and maximum values accepted for the presence timings, in
+/// milliseconds. They are wide enough for a test configuration and narrow
+/// enough that a typo cannot disable a rule.
+const MIN_SETTLE_MS: u64 = 100;
+const MAX_SETTLE_MS: u64 = 60_000;
+const MIN_SILENT_GRACE_MS: u64 = 1_000;
+const MAX_SILENT_GRACE_MS: u64 = 600_000;
+
+/// Log verbosity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// Everything, including per-callback detail.
+    Trace,
+    /// Development detail.
+    Debug,
+    /// Normal operation.
+    Info,
+    /// Recoverable problems.
+    Warn,
+    /// Failures worth waking an operator for.
+    Error,
+}
+
+impl LogLevel {
+    /// Stable label, also accepted by `tracing`'s filter parser.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Trace => "trace",
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// Presence timings, expressed in milliseconds for the file format.
+///
+/// `Duration` has no TOML representation that an operator should have to write,
+/// so the file uses integers and this type converts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceConfig {
+    /// Delay before an arrival is announced.
+    pub arrival_settle_ms: u64,
+    /// Delay before a notified removal is announced.
+    pub removal_settle_ms: u64,
+    /// Delay before a silent disappearance is announced.
+    pub silent_disappearance_grace_ms: u64,
+}
+
+impl Default for PresenceConfig {
+    fn default() -> Self {
+        Self {
+            arrival_settle_ms: 2_000,
+            removal_settle_ms: 3_000,
+            silent_disappearance_grace_ms: 15_000,
+        }
+    }
+}
+
+impl PresenceConfig {
+    /// Converts to the domain timing value.
+    #[must_use]
+    pub const fn timing(self) -> PresenceTiming {
+        PresenceTiming {
+            arrival_settle: Duration::from_millis(self.arrival_settle_ms),
+            removal_settle: Duration::from_millis(self.removal_settle_ms),
+            silent_disappearance_grace: Duration::from_millis(self.silent_disappearance_grace_ms),
+        }
+    }
+}
+
+/// Bounds on the durable outbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutboxConfig {
+    /// Maximum number of queued events before eviction starts.
+    pub max_events: usize,
+    /// Maximum age of a low-value event before it is purged.
+    pub max_age_days: u32,
+}
+
+impl Default for OutboxConfig {
+    fn default() -> Self {
+        Self {
+            max_events: 50_000,
+            max_age_days: 30,
+        }
+    }
+}
+
+/// Health sampling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HealthConfig {
+    /// Seconds between samples.
+    pub sample_secs: u64,
+    /// Log a warning when a fixed disk has less than this percentage free.
+    pub disk_warn_free_percent: u8,
+}
+
+impl Default for HealthConfig {
+    fn default() -> Self {
+        Self {
+            sample_secs: 60,
+            disk_warn_free_percent: 10,
+        }
+    }
+}
+
+/// Structured log output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoggingConfig {
+    /// Minimum level written.
+    pub level: LogLevel,
+    /// Directory for rotated logs, relative to the data directory or inside it.
+    pub directory: PathBuf,
+    /// Number of daily files retained.
+    pub max_files: usize,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            level: LogLevel::Info,
+            directory: PathBuf::from("logs"),
+            max_files: 14,
+        }
+    }
+}
+
+/// Service behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceConfig {
+    /// Seconds between configuration file checks.
+    pub reload_secs: u64,
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self { reload_secs: 30 }
+    }
+}
+
+/// The agent's configuration file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConfig {
+    /// Root for every file the agent writes.
+    pub data_dir: PathBuf,
+    /// Presence timings.
+    #[serde(default)]
+    pub presence: PresenceConfig,
+    /// Outbox bounds.
+    #[serde(default)]
+    pub outbox: OutboxConfig,
+    /// Health sampling.
+    #[serde(default)]
+    pub health: HealthConfig,
+    /// Logging.
+    #[serde(default)]
+    pub logging: LoggingConfig,
+    /// Service timers.
+    #[serde(default)]
+    pub service: ServiceConfig,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            data_dir: default_data_dir(),
+            presence: PresenceConfig::default(),
+            outbox: OutboxConfig::default(),
+            health: HealthConfig::default(),
+            logging: LoggingConfig::default(),
+            service: ServiceConfig::default(),
+        }
+    }
+}
+
+/// Every path the runtime writes, derived from [`AgentConfig::data_dir`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPaths {
+    /// Root for all state.
+    pub data_dir: PathBuf,
+    /// redb outbox file.
+    pub outbox_db: PathBuf,
+    /// Rotated log directory.
+    pub log_dir: PathBuf,
+    /// Latest health sample.
+    pub health_file: PathBuf,
+    /// Clean-shutdown marker used to detect a crash on the next start.
+    pub shutdown_marker: PathBuf,
+}
+
+impl AgentConfig {
+    /// Reads and validates a configuration file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Io`] when the file cannot be read,
+    /// [`AgentError::Config`] when the TOML is malformed or a value is outside
+    /// its accepted range.
+    pub fn load(path: &Path) -> Result<Self, AgentError> {
+        let text = fs::read_to_string(path).map_err(|error| {
+            AgentError::Config(format!(
+                "cannot read configuration {}: {error}",
+                path.display()
+            ))
+        })?;
+        let config: Self = toml::from_str(&text).map_err(|error| {
+            AgentError::Config(format!("invalid configuration {}: {error}", path.display()))
+        })?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Serialises and replaces a configuration file atomically.
+    ///
+    /// A crash between writing and renaming leaves the previous file intact;
+    /// there is no state in which the file is half-written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Config`] when the value does not validate and
+    /// [`AgentError::Io`] when the file cannot be written.
+    pub fn save(&self, path: &Path) -> Result<(), AgentError> {
+        self.validate()?;
+        let text = toml::to_string_pretty(self)
+            .map_err(|error| AgentError::Config(format!("cannot encode configuration: {error}")))?;
+        write_atomic(path, text.as_bytes())?;
+        Ok(())
+    }
+
+    /// Checks every value and every path relationship.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Config`] naming the first invalid value.
+    pub fn validate(&self) -> Result<(), AgentError> {
+        let presence = self.presence;
+        check_range(
+            "presence.arrival_settle_ms",
+            presence.arrival_settle_ms,
+            MIN_SETTLE_MS,
+            MAX_SETTLE_MS,
+        )?;
+        check_range(
+            "presence.removal_settle_ms",
+            presence.removal_settle_ms,
+            MIN_SETTLE_MS,
+            MAX_SETTLE_MS,
+        )?;
+        check_range(
+            "presence.silent_disappearance_grace_ms",
+            presence.silent_disappearance_grace_ms,
+            MIN_SILENT_GRACE_MS,
+            MAX_SILENT_GRACE_MS,
+        )?;
+        if presence.silent_disappearance_grace_ms < presence.removal_settle_ms {
+            return Err(AgentError::Config(
+                "presence.silent_disappearance_grace_ms must not be shorter than \
+                 presence.removal_settle_ms"
+                    .to_owned(),
+            ));
+        }
+
+        check_range(
+            "outbox.max_events",
+            u64::try_from(self.outbox.max_events).unwrap_or(u64::MAX),
+            100,
+            500_000,
+        )?;
+        check_range(
+            "outbox.max_age_days",
+            u64::from(self.outbox.max_age_days),
+            1,
+            365,
+        )?;
+        check_range("health.sample_secs", self.health.sample_secs, 10, 3_600)?;
+        check_range(
+            "health.disk_warn_free_percent",
+            u64::from(self.health.disk_warn_free_percent),
+            1,
+            50,
+        )?;
+        check_range("service.reload_secs", self.service.reload_secs, 5, 3_600)?;
+        check_range(
+            "logging.max_files",
+            u64::try_from(self.logging.max_files).unwrap_or(u64::MAX),
+            1,
+            365,
+        )?;
+
+        self.resolve_paths().map(|_| ())
+    }
+
+    /// Resolves and validates every path derived from `data_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Config`] when `data_dir` is relative, contains
+    /// `..`, is a drive root, or when the log directory escapes it.
+    pub fn resolve_paths(&self) -> Result<ResolvedPaths, AgentError> {
+        let data_dir = checked_data_dir(&self.data_dir)?;
+        let log_dir = resolve_under(&data_dir, &self.logging.directory, "logging.directory")?;
+
+        Ok(ResolvedPaths {
+            outbox_db: data_dir.join("outbox.redb"),
+            health_file: data_dir.join("health.json"),
+            shutdown_marker: data_dir.join("clean-shutdown"),
+            log_dir,
+            data_dir,
+        })
+    }
+
+    /// Converts the configured limits into outbox limits.
+    #[must_use]
+    pub fn outbox_limits(&self) -> crate::outbox::OutboxLimits {
+        crate::outbox::OutboxLimits {
+            max_events: self.outbox.max_events,
+            max_age: Duration::from_secs(u64::from(self.outbox.max_age_days) * 86_400),
+        }
+    }
+}
+
+fn check_range(name: &str, value: u64, min: u64, max: u64) -> Result<(), AgentError> {
+    if value < min || value > max {
+        return Err(AgentError::Config(format!(
+            "{name} = {value} is outside the accepted range {min}..={max}"
+        )));
+    }
+    Ok(())
+}
+
+/// Rejects a data directory that could resolve somewhere unintended.
+fn checked_data_dir(path: &Path) -> Result<PathBuf, AgentError> {
+    if !path.is_absolute() {
+        return Err(AgentError::Config(format!(
+            "data_dir must be an absolute path, got {}",
+            path.display()
+        )));
+    }
+    if path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(AgentError::Config(format!(
+            "data_dir must not contain '..': {}",
+            path.display()
+        )));
+    }
+    // A drive root or `/` has no parent; writing the outbox there would put
+    // state next to unrelated files instead of in a directory of its own.
+    if path.parent().is_none() {
+        return Err(AgentError::Config(format!(
+            "data_dir must name a directory below a root, got {}",
+            path.display()
+        )));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// Resolves `candidate` against `root` and refuses to leave it.
+fn resolve_under(root: &Path, candidate: &Path, field: &str) -> Result<PathBuf, AgentError> {
+    if candidate
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(AgentError::Config(format!(
+            "{field} must not contain '..': {}",
+            candidate.display()
+        )));
+    }
+
+    let resolved = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+
+    if !resolved.starts_with(root) {
+        return Err(AgentError::Config(format!(
+            "{field} must stay inside data_dir ({}): {}",
+            root.display(),
+            resolved.display()
+        )));
+    }
+    Ok(resolved)
+}
+
+/// Writes `bytes` to `path` through a sibling temporary file.
+///
+/// The temporary file is in the same directory, so the rename is atomic on the
+/// same volume. It is removed on failure; a crash leaves either the old file or
+/// the new one, never a partial one.
+///
+/// # Errors
+///
+/// Returns an [`std::io::Error`] when the file cannot be written, synced or
+/// renamed.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "atomic write target has no parent directory",
+        )
+    })?;
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "atomic write target has no file name",
+        )
+    })?;
+    let mut temporary = file_name.to_os_string();
+    temporary.push(format!(".tmp-{}", std::process::id()));
+    let temporary = parent.join(temporary);
+
+    let result = (|| {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "krida-config-{}-{}-{id}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or_default()
+            ));
+            fs::create_dir_all(&path).expect("temp dir");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn config_in(dir: &Path) -> AgentConfig {
+        AgentConfig {
+            data_dir: dir.to_path_buf(),
+            ..AgentConfig::default()
+        }
+    }
+
+    #[test]
+    fn defaults_are_valid_and_inside_the_data_directory() {
+        let temp = TempDir::new();
+        let config = config_in(temp.path());
+        config.validate().expect("defaults must validate");
+        let paths = config.resolve_paths().expect("paths");
+        assert!(paths.outbox_db.starts_with(temp.path()));
+        assert!(paths.log_dir.starts_with(temp.path()));
+        assert!(paths.health_file.starts_with(temp.path()));
+    }
+
+    #[test]
+    fn a_relative_data_directory_is_rejected() {
+        let config = AgentConfig {
+            data_dir: PathBuf::from(r"relative\data"),
+            ..AgentConfig::default()
+        };
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains("absolute"));
+    }
+
+    #[test]
+    fn a_parent_component_in_data_dir_is_rejected() {
+        let config = AgentConfig {
+            data_dir: PathBuf::from(r"C:\ProgramData\KRIDA\..\..\Windows"),
+            ..AgentConfig::default()
+        };
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains(".."));
+    }
+
+    #[test]
+    fn a_log_directory_outside_the_data_root_is_rejected() {
+        let temp = TempDir::new();
+        let mut config = config_in(temp.path());
+        config.logging.directory = PathBuf::from(r"C:\Windows\Logs");
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains("inside data_dir"));
+    }
+
+    #[test]
+    fn a_relative_log_directory_is_joined_to_the_data_root() {
+        let temp = TempDir::new();
+        let config = config_in(temp.path());
+        let paths = config.resolve_paths().expect("paths");
+        assert_eq!(paths.log_dir, temp.path().join("logs"));
+    }
+
+    #[test]
+    fn an_unknown_field_is_a_parse_error_not_a_silent_default() {
+        let temp = TempDir::new();
+        let path = temp.path().join("agent.toml");
+        fs::write(
+            &path,
+            format!(
+                "data_dir = '{}'\nunknown_setting = true\n",
+                temp.path().display()
+            ),
+        )
+        .expect("write");
+        let error = AgentConfig::load(&path).expect_err("must reject");
+        assert!(error.to_string().contains("unknown"));
+    }
+
+    #[test]
+    fn out_of_range_presence_timings_are_rejected() {
+        let temp = TempDir::new();
+        let mut config = config_in(temp.path());
+        config.presence.removal_settle_ms = 0;
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains("removal_settle_ms"));
+    }
+
+    #[test]
+    fn the_silent_grace_must_not_be_shorter_than_the_removal_settle() {
+        let temp = TempDir::new();
+        let mut config = config_in(temp.path());
+        config.presence.removal_settle_ms = 10_000;
+        config.presence.silent_disappearance_grace_ms = 5_000;
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains("silent_disappearance_grace_ms"));
+    }
+
+    #[test]
+    fn an_outbox_cap_below_the_floor_is_rejected() {
+        let temp = TempDir::new();
+        let mut config = config_in(temp.path());
+        config.outbox.max_events = 10;
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains("max_events"));
+    }
+
+    #[test]
+    fn saving_and_loading_round_trips() {
+        let temp = TempDir::new();
+        let config = config_in(temp.path());
+        let path = temp.path().join(CONFIG_FILE_NAME);
+        config.save(&path).expect("save");
+        let loaded = AgentConfig::load(&path).expect("load");
+        assert_eq!(config, loaded);
+    }
+
+    #[test]
+    fn saving_replaces_an_existing_file_without_leaving_a_temporary() {
+        let temp = TempDir::new();
+        let path = temp.path().join(CONFIG_FILE_NAME);
+        let mut config = config_in(temp.path());
+        config.save(&path).expect("first save");
+        config.outbox.max_events = 12_345;
+        config.save(&path).expect("second save");
+
+        let loaded = AgentConfig::load(&path).expect("load");
+        assert_eq!(loaded.outbox.max_events, 12_345);
+        let temporary = fs::read_dir(temp.path())
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .count();
+        assert_eq!(temporary, 0, "temporary file must be renamed or removed");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_shipped_example_is_valid() {
+        let text = include_str!("../agent.toml.example");
+        let config: AgentConfig = toml::from_str(text).expect("example must parse");
+        config.validate().expect("example must validate");
+    }
+}

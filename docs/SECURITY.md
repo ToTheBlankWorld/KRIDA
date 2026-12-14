@@ -104,7 +104,7 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | T-01 | Attacker fabricates an agent and injects false events (for example, to mask a real theft) | Per-agent credential bound to a PC; unenrolled identities rejected; events attributed from the credential only | S05 |
 | T-02 | Agent A submits events attributed to PC B | PC identity derived from credential lookup; body-supplied PC IDs are ignored | S05 |
 | T-03 | A device removal is misreported as a theft, causing operator distrust | Verification window, hub correlation, shutdown awareness, evidence attached to every event | S02, S06 |
-| T-04 | Customer stops the agent to hide a theft | Service restart policy plus `agent_unresponsive` alert after heartbeat lapse | S03, S06 |
+| T-04 | Customer stops the agent to hide a theft | Autostart registration plus a failure-action restart policy, and an `agent_unresponsive` alert after a heartbeat lapse (S06) | S03 — **partially implemented**: `install` sets three restart actions with widening delays and reads them back; the alert is not built until S06 |
 | T-05 | Stolen agent credential replayed from another host | Credential is bearer-only; detection relies on export/revocation. Mitigation: revocation, credential rotation, anomaly in source IP surfaced (not enforced) | S05, S11 |
 
 ### 5.2 Network
@@ -128,7 +128,7 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | T-15 | Credential stuffing / brute force | Argon2id, per-account lockout with backoff, rate limiting, uniform error messages, constant-time verification | S04 |
 | T-16 | Privilege escalation through mass assignment | Explicit DTOs with allow-listed fields; no generic model binding into domain entities | S04 |
 | T-17 | Audit trail tampering | Append-only grant model; application role has no UPDATE/DELETE on `audit_log` | S04 |
-| T-18 | Sensitive data in logs | Structured fields with redaction allow-list; secrets never logged; verified by test | S03, S11 |
+| T-18 | Sensitive data in logs | Structured fields with redaction allow-list; secrets never logged; verified by test | S03 — **implemented** for the agent logger (`logging::redact`, `RedactingWriter`); S11 repeats the review including the server |
 | T-19 | Error responses leaking internals | One JSON envelope with stable codes; internal detail logged server-side only, never returned. Body-decode failures use a custom extractor so the framework cannot name internal types (D-014) | S01, S04 — **implemented** |
 | T-20 | XSS through device names, hostnames or notes | React escaping by default; `dangerouslySetInnerHTML` prohibited by lint; CSP with no `unsafe-inline` for scripts | S07, S11 |
 
@@ -181,7 +181,7 @@ Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS 
 | 11 | Audit logging | Append-only administrative trail with actor, action, target, metadata | S04 |
 | 12 | Replay protection | TLS plus application-level idempotency keys on ingestion | S05 |
 | 13 | Anti-impersonation | Credential-derived identity; cross-PC write tests | S05, S11 |
-| 14 | Secure configuration handling | Layered config, validated at startup, secrets excluded from files | S01, S03, S04 |
+| 14 | Secure configuration handling | Layered config, validated at startup, secrets excluded from files | S01, S03, S04 — **implemented for the agent** (S03): every value range-checked, `data_dir` required to be absolute and free of `..`, `logging.directory` required to resolve inside it, invalid reloads refused with the running configuration kept |
 | 15 | Safe error responses | Stable codes, no internals in responses | S01, S04 |
 | 16 | Database access control | Dedicated role, loopback binding, least privileges | S04, S13 |
 | 17 | Secure secret storage | Server: file permissions + environment; Agent: DPAPI machine scope | S03, S05 |
@@ -237,6 +237,12 @@ one actually stands, so that a reader does not have to infer it.
 | Removal notification observed on real hardware | **Implemented** (S02) | `DEVICEINTERFACEREMOVAL` delivered for `Disable` and `pnputil /remove-device`; `DEVICEINSTANCEREMOVED` was never observed on this machine (`dropped_notifications` stayed 0), which is why the interface subscription exists (D-022) |
 | Presence decision on hardware | **Implemented** (S02) | `removed serial:… (notified)` after `REMOVAL_SETTLE`, `arrived serial:…` after the rescan, and nothing at all for a device that was only disabled |
 | Physical unplug, replug and port change classified on hardware | **Not tested** | Needs a cable on a machine with the agent running |
+| Least-privilege service account | **Implemented** (S03) | `Win32_Service.StartName` is `NT AUTHORITY\LocalService`; `install` grants that SID modify on the data directory and nothing else (`icacls` output in PROJECT_STATUS §6.3) |
+| Log redaction | **Implemented** (S03) | `logging::redact` covers `key=value`, `key: value` and `"key": "value"` forms for password/token/secret/credential keys; unit tests including a JSON-shaped token |
+| Log files never contain a secret | **Partially tested**: the redaction unit tests pass and the generated logs were reviewed (§6.5); a fuzz pass over arbitrary messages is Stage 11 |
+| Configuration cannot steer the agent | **Implemented** (S03) | `data_dir` must be absolute and free of `..`; `logging.directory` must resolve inside `data_dir`; both are unit-tested, and a reload that changes them is refused |
+| Outbox restricted to the service account | **Implemented** (S03) | The data directory is granted to `LocalService` (modify) and Administrators (full); `BUILTIN\Users` keeps the inherited read-only ACE, which cannot open a redb file held by the service |
+| Crash restart | **Implemented and observed** (S03) | `install` writes `sc failure`-equivalent actions through the SCM and reads them back. After `taskkill /F` the SCM restarted the service with a new process id after 5 s, and the new process logged the missing `clean-shutdown` marker (PROJECT_STATUS §6.2) |
 
 ### 6.3 Explicitly rejected shortcuts
 
@@ -356,6 +362,21 @@ Stage 04 executed the following against a live server plus the automated suite. 
 | TLS verification (wrong CA, expiry, hostname) | Nothing to test | **Not implemented** |
 | Rate-limit and size-limit enforcement beyond login | Not implemented | **Not implemented** |
 | Log review for leaked secrets | Not yet performed | **Not tested** |
+
+Stage 03 added the agent-side surface. These checks ran against the built service on the reference
+machine (`PROJECT_STATUS.md` §6):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| The service runs with least privilege | `Win32_Service.StartName` after a real install → `NT AUTHORITY\LocalService` | **Passed** |
+| The data directory is not world-writable | `icacls` after install: explicit `LocalService:(OI)(CI)(M)` and `Administrators:(OI)(CI)(F)`; no `Everyone` or `Users` write ACE was added | **Passed** |
+| A forged `data_dir` cannot redirect state | Unit tests: relative path, `..` component, and a `logging.directory` that escapes `data_dir` are all rejected | **Passed** |
+| A reload cannot move the data directory or the log directory | Live console run: the agent logs the refusal and keeps running (`scripts/smoke/console-lifecycle.ps1`) | **Passed** |
+| An invalid configuration does not take the agent down | Live console run: the parse error is logged, the previous configuration stays in force | **Passed** |
+| Logs contain no secret | Redaction unit tests plus a grep over every log file the runs produced for `password`, `token`, `secret`, `authorization`, `credential` assignments | **Passed** — see §6.5 of PROJECT_STATUS |
+| A killed agent cannot lose queued events | `taskkill /F` against a running console agent, then `probe`: the outbox still holds every event | **Passed** |
+| A killed service is restarted by the SCM | `taskkill /F` against the installed service: the SCM starts a new process after the configured 5 s delay | **Passed** |
+| The service refuses to run on a broken data directory | Not yet exercised with a hand-damaged ACL | **Not tested** |
 
 ### 12.2 Planned for Stage 11
 

@@ -429,6 +429,16 @@ impl PresenceTracker {
     pub const fn timing(&self) -> PresenceTiming {
         self.timing
     }
+
+    /// Replaces the timings in force.
+    ///
+    /// A live configuration reload must not restart a settle window or forget a
+    /// device, so phases keep their timestamps and only the thresholds change.
+    /// The new thresholds are consulted on the next evaluation, which makes the
+    /// operation safe at any point in a device's lifecycle.
+    pub fn set_timing(&mut self, timing: PresenceTiming) {
+        self.timing = timing;
+    }
 }
 
 /// Elapsed time between two instants, never negative.
@@ -491,6 +501,30 @@ mod tests {
             tracker.observe("k", IdentityTier::Serial, "USB\\k", None, at(3)),
             Some(arrived("k"))
         );
+    }
+
+    #[test]
+    fn re_timing_applies_to_a_pending_settle_without_restarting_it() {
+        let mut tracker = PresenceTracker::new(PresenceTiming {
+            arrival_settle: Duration::from_secs(30),
+            ..fast()
+        });
+        assert_eq!(
+            tracker.observe("k", IdentityTier::Serial, "USB\\k", None, at(0)),
+            None
+        );
+        tracker.set_timing(fast());
+        // One second has elapsed and the new settle is two, so the device is
+        // still staging: the window did not restart, but it did get shorter.
+        assert_eq!(
+            tracker.observe("k", IdentityTier::Serial, "USB\\k", None, at(1)),
+            None
+        );
+        assert_eq!(
+            tracker.observe("k", IdentityTier::Serial, "USB\\k", None, at(2)),
+            Some(arrived("k"))
+        );
+        assert_eq!(tracker.timing(), fast());
     }
 
     #[test]

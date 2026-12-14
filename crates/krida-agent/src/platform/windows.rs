@@ -702,8 +702,11 @@ fn multi_string(buffer: &[u8]) -> Vec<String> {
 /// Non-UTF-16 properties (integers, GUIDs) decode to garbage but are never read
 /// through this path.
 fn utf16_units(buffer: &[u8]) -> Vec<u16> {
+    // Odd trailing bytes cannot form a code unit and are dropped by the
+    // length check rather than read past the end of the buffer.
     buffer
-        .chunks_exact(2)
+        .chunks(2)
+        .filter(|pair| pair.len() == 2)
         .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
         .collect()
 }

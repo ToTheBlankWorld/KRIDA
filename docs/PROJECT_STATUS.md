@@ -3,9 +3,9 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-14 |
-| Completed stages | **00, 01, 02, 04** |
-| In progress | none — Stage 03 is next and has not started |
-| Product readiness | Not production-ready. The server works and the device detection engine runs on real hardware; there is no service host, no transport and no dashboard. |
+| Completed stages | **00, 01, 02, 03, 04** |
+| In progress | none — Stage 03 is complete except for the items listed in §6.9 |
+| Product readiness | Not production-ready. The server works, the agent runs as a Windows service on real hardware, and there is no transport and no dashboard. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -17,8 +17,8 @@
 | --- | --- | --- | --- |
 | 00 | Repository and Engineering Foundation | **Complete** | §3 |
 | 01 | Shared Foundation and Domain Contracts | **Complete** | `krida-core`: identities, devices, events, protocol, RBAC, errors |
-| 02 | Windows Device Detection Engine | **Complete** with stated limitations | Detection engine only — no service host. §5 |
-| 03 | Windows Client Agent Service | Not started | |
+| 02 | Windows Device Detection Engine | **Complete** with stated limitations | Detection engine only. §5 |
+| 03 | Windows Client Agent Service | **Complete** with stated limitations | Service host, durable outbox, live reload, health sampling, redacted logs. §6 |
 | 04 | Central Server Foundation | **Complete** | §4 |
 | 05 | Secure Agent Transport and Provisioning | Partially implemented | Enrolment, credentials, heartbeat, idempotent ingestion and revocation are in and tested (§4.3). **TLS and venue PKI are not** |
 | 06 | Alert and Event Engine | Partially implemented | Removal, repeat and offline rules with dedupe and auto-resolve. Remaining rules and dashboard-side notification are pending |
@@ -34,9 +34,9 @@ as the server half — the half that can be verified without an agent.
 
 | Component | State |
 | --- | --- |
-| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine. 93 unit tests |
+| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine. 94 unit tests |
 | `krida-server` | Axum + sqlx + PostgreSQL. Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, three alert rules, offline sweep, health endpoints |
-| `krida-agent` | **Detection engine only.** `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor` (Windows-free). No service host, no outbox, no transport — Stage 03 |
+| `krida-agent` | Windows service. `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 79 unit tests. No transport yet — Stage 05 |
 | `web/` | **Does not exist** |
 | Database | Two migrations apply cleanly from empty to a working schema |
 | Deployment | A development-compose file. No installer, no release artefact |
@@ -325,70 +325,241 @@ exercised only by the mock.
 
 ---
 
-## 6. Known limitations
+## 6. Stage 03 verification results
 
-1. **No service host.** The detection engine runs as a library and as the probe example. There is no
-   Windows service, no start/stop lifecycle and no crash recovery — Stage 03.
-2. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
-   return are proven on the reference machine through software device changes (`Remove` deletes the
-   node, `Disable` keeps it), but no cable was pulled: a real unplug, a replug into another port and the
-   identity behaviour that follows still rest on unit tests (D-021).
-3. **No dashboard.** The API is the only interface.
-4. **No TLS.** The server listens on plain HTTP. Correct for loopback development, unacceptable on a LAN,
-   and the reason the listener defaults to `127.0.0.1`.
-5. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
-6. **Alert rules are incomplete** — three of the designed set. Severity escalation, repeated-offline
-   suppression and notification delivery are not built.
-7. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
-   Stage 11 and is a genuine gap for anything reachable from the LAN.
-8. **No request body size cap** on the agent event endpoint beyond the framework default.
-9. **Internal peripherals are reported.** A card reader or fingerprint reader on the internal USB bus is
-   indistinguishable from a peripheral by bus evidence alone. The dashboard must present classification
-   as a classification and let the owner correct it.
-10. **Bluetooth identity falls back to the instance tier.** Bluetooth devices are recognised as external
-    but are not resolved to their Bluetooth address yet (Stage 03).
-11. **Presence timings are compile-time constants** exposed through `PresenceTiming`; nothing reads them
-    from configuration yet (Stage 03).
-12. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
-13. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
-    has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
-14. **Two dependency advisories are open** (§5.2) and `cargo deny` has not been run against the grown tree.
+Everything below was run on the reference machine: Windows 11 build 10.0.26300, twelve logical CPUs,
+release build (`cargo build --release`), 2026-12-14. Transcripts live in `target\` during the run and
+are summarised here; they are build artefacts and are not committed.
+
+### 6.1 Quality gate
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | **Passed** |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | **Passed**, zero warnings |
+| Tests | `cargo test --workspace` | **Passed** — 201 passed, 0 failed, 1 ignored |
+| Tests with database | `cargo test --workspace --features krida-server/integration` | **Passed** — 215 passed, 0 failed, 1 ignored |
+| Release build | `cargo build --workspace --release` | **Passed** |
+| Advisories | `cargo audit` | **Failed** — `libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071, both in the server's graph (§5.2). RUSTSEC-2026-0009 against `time` is cleared by the pin recorded in D-030 |
+| Frontend | — | **Not applicable** — `web/` does not exist until Stage 07 |
+
+The single ignored test is `outbox_write_throughput`, the measurement harness in §6.6. Test counts by
+crate: `krida-agent` 79, `krida-core` 94, `krida-server` 27 unit + 14 integration, `krida-core`
+doc-test 1.
+
+### 6.2 Service lifecycle (elevated)
+
+`scripts/smoke/service-lifecycle.ps1 -ReportPath target\service-lifecycle.log`, run from an elevated
+PowerShell. Exit code 0, `RESULT: all service lifecycle checks passed`.
+
+| Check | Evidence |
+| --- | --- |
+| No registration before install | `Get-Service` returns nothing |
+| `install` succeeds | `krida-agent install -> exit=0` |
+| Registered, autostart | `StartType = Automatic`; description present |
+| Runs as least privilege | WMI `StartName = NT AUTHORITY\LocalService` |
+| Registration points at the agent | `PathName` ends in `krida-agent.exe` |
+| Data directory ACL | see §6.3 |
+| `start` succeeds and reaches RUNNING | exit 0, `RUNNING` observed 0.8 s later |
+| The agent writes its files | `health.json`, `outbox.redb` and a daily log appear in `%ProgramData%\KRIDA` |
+| `probe` is honest about a locked outbox | `outbox_unavailable: … Database already open. Cannot acquire lock.` while the health sample is read successfully |
+| Pause reaches the SCM and the loop | `sc pause` → `STATE: 7 PAUSED`; log line `agent paused: monitoring and health sampling are suspended` within 3 s |
+| Continue reaches the SCM and the loop | `sc continue` → `STATE: 4 RUNNING`; log line `agent resumed` |
+| Clean stop | `stop -> exit=0`, `STOPPED`, `clean-shutdown` marker written, `probe` reports `clean_shutdown_marker: true` |
+| The outbox survives a clean restart | 6 events before, 12 after (each start adds `agent_started` plus one `device_connected` per present device) |
+| The service would restart after a crash | `sc qfailure`: `RESET_PERIOD 86400`, `RESTART` at 5000/30000/60000 ms |
+| The SCM really restarts it | `taskkill /F` on pid 18128 → running again as pid 416 after the 5 s delay |
+| The restart notices the unclean stop | new process logs `no clean-shutdown marker: the previous run did not stop in an orderly way` |
+| `uninstall` | exit 0, registration gone, `status` exits 1 with "not installed" |
+
+The restart is the T-04 evidence: stopping or killing the agent does not keep it down.
+
+### 6.3 Least privilege and file access
+
+`icacls C:\ProgramData\KRIDA` after install:
+
+```text
+C:\ProgramData\KRIDA BUILTIN\Administrators:(OI)(CI)(F)
+                     NT AUTHORITY\LOCAL SERVICE:(OI)(CI)(M)
+                     NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)
+                     BUILTIN\Administrators:(I)(OI)(CI)(F)
+                     CREATOR OWNER:(I)(OI)(CI)(IO)(F)
+                     BUILTIN\Users:(I)(OI)(CI)(RX)
+                     BUILTIN\Users:(I)(CI)(WD,AD,WEA,WA)
+```
+
+Two explicit ACEs were added by `install` — Administrators full control and LocalService modify. The
+rest are inherited from `C:\ProgramData`. The inherited Users ACE that looks generous is
+container-only: files created in the directory inherit `BUILTIN\Users:(I)(RX)` alone, which the
+effective ACL of the outbox confirms:
+
+```text
+C:\ProgramData\KRIDA\outbox.redb BUILTIN\Administrators:(I)(F)
+                                 NT AUTHORITY\LOCAL SERVICE:(I)(M)
+                                 NT AUTHORITY\SYSTEM:(I)(F)
+                                 NT AUTHORITY\LOCAL SERVICE:(I)(F)
+                                 BUILTIN\Users:(I)(RX)
+```
+
+Measured, not inferred: an ordinary-user session opening `outbox.redb` for write is refused with
+`Access to the path 'C:\ProgramData\KRIDA\outbox.redb' is denied.` The second LocalService entry is the
+`CREATOR OWNER` mapping being resolved for the account that created the file.
+
+### 6.4 Console mode and live reload
+
+`scripts/smoke/console-lifecycle.ps1 -WorkDir target\console-test2`, run unelevated. Exit code 0, all
+assertions `PASS`:
+
+| Check | Evidence |
+| --- | --- |
+| The console agent starts and writes a log | log file appears within 300 ms |
+| A valid change is reloaded while running | rewritten `agent.toml` picked up on the next reload |
+| The new log level takes effect | `level = "debug"` produces debug records without a restart |
+| A `data_dir` change is refused | `data_dir change requires a restart; ignored requested=…moved current=…` |
+| An invalid file is rejected | `configuration reload rejected; the running configuration stays in force path=… error=… unclosed array, expected ']'` |
+| The health sample is written | `health.json` present and parseable |
+| The outbox file exists | `outbox.redb` present |
+| Ctrl+C stops the agent | `GenerateConsoleCtrlEvent -> True`, process exits within 15 s |
+| Ctrl+C is an orderly stop | `clean-shutdown` marker written, `agent stopped enqueued=6 dropped=0` |
+
+### 6.5 Log redaction review
+
+Every log file the stage produced was searched for secret-shaped assignments —
+`(?i)(password|passwd|secret|token|authorization|api[_-]?key|credential)\s*[:=]\s*\S` — across the
+service data directory, the console test directory and the idle-measurement directory. Result: three
+files, **no matches**. The unit tests in `logging` cover the same shapes including a JSON document with
+a token value. This is a lexical filter and a sample of generated logs, not a proof for arbitrary
+messages; Stage 11 repeats the review including the server.
+
+### 6.6 Performance
+
+| Metric | Target | Measured |
+| --- | --- | --- |
+| Idle CPU | < 0.5 % of one core over 1 h | **0.54 %** of one core, 0.05 % of the machine, over 95 s |
+| Working set | < 40 MiB | **18.6 MiB** after 3.5 min idle (private 7.8 MiB) |
+| Cold start to `RUNNING` | < 2 s | **~0.8 s** to the SCM state, first sample within 12 s |
+| Outbox write throughput | sustained device events | **386 events/s**, 2.59 ms per committed event |
+| Outbox record size | — | **765 bytes/event** over 10 000 events |
+| Outbox high-water mark at the cap | — | **≈ 38 MB** at 50 000 events; `redb` does not return freed space |
+
+Method: `Get-Counter '\Process(krida-agent)\% Processor Time'` and `Get-Process` sampled every 5 s
+during a quiet 95 s window, release build, no device changes; throughput from the ignored test
+`outbox_write_throughput` (10 000 events in 25 919 ms). The one-hour CPU window required by
+`TESTING_STRATEGY.md` §5.3 is **not finished**, so the idle figure is stated with its window rather
+than as the required average.
+
+### 6.7 Kill durability
+
+`taskkill /F` against a console agent (the Windows equivalent of `kill -9`) left the `clean-shutdown`
+marker absent and the outbox intact — every committed event was still readable afterwards with
+`probe`, and the next start logged the missing marker. This is also exercised through the service in
+§6.2.
+
+### 6.8 Defects found by testing and fixed
+
+1. **Ctrl+C was ignored in console mode.** The handler was registered correctly, but a process started
+   with `CREATE_NEW_PROCESS_GROUP` inherits an ignore flag that `SetConsoleCtrlHandler(NULL, TRUE)`
+   sets for its children. The agent now clears the flag before registering its own handler. Found by the
+   console script, not by reading the code.
+2. **`install` could not set the failure actions.** `ChangeServiceConfig2` with
+   `SERVICE_CONFIG_FAILURE_ACTIONS` returned `ERROR_ACCESS_DENIED` for a handle holding only
+   `SERVICE_CHANGE_CONFIG`. Measurement narrowed it to `SERVICE_CHANGE_CONFIG | SERVICE_START`
+   (D-031). Without the read-back added at the same time, the install would have reported success for a
+   service that never restarts.
+3. **`uninstall` could leave a running service.** It requested a stop and then deleted immediately;
+   the SCM only marks a running service for deletion, so the agent kept running behind an
+   "uninstalled" report. It now stops, polls for `STOPPED` and retries a refused stop, then deletes.
+4. **The crash-recovery step destroyed its own preconditions.** The first version killed the service
+   midway through the script, so every later clean-stop assertion failed for the wrong reason. The step
+   is now last, restarts the service first, and waits for a *different process id* rather than for the
+   word "running".
+5. **The console script checked the outbox with `Get-Content -Encoding Byte`**, which does not exist in
+   PowerShell 5.1 under that name; it now uses `Test-Path`.
+
+### 6.9 Not tested or blocked in this stage
+
+| Item | Status | Why |
+| --- | --- | --- |
+| One-hour idle CPU window | **Not tested** | The 95 s window is recorded instead |
+| Physical unplug / port change on hardware | **Not tested** | Unchanged from Stage 02; needs a cable on the reference machine |
+| The agent refusing to run after a hand-damaged ACL | **Not tested** | The failure path is implemented and logged, but not exercised |
+| `redb` file behaviour at the 50 000-event cap | **Not tested** | Space is not reclaimed; the 38 MB figure is arithmetic from the measured record size |
+| Bluetooth identity resolution | **Not tested** | Falls back to the instance tier (§7) |
 
 ---
 
-## 7. Open items carried forward
+## 7. Known limitations
+
+1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
+   return are proven on the reference machine through software device changes (`Remove` deletes the
+   node, `Disable` keeps it), but no cable was pulled: a real unplug, a replug into another port and the
+   identity behaviour that follows still rest on unit tests (D-021).
+2. **No dashboard.** The API is the only interface.
+3. **No TLS.** The server listens on plain HTTP. Correct for loopback development, unacceptable on a LAN,
+   and the reason the listener defaults to `127.0.0.1`.
+4. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
+5. **Alert rules are incomplete** — three of the designed set. Severity escalation, repeated-offline
+   suppression and notification delivery are not built.
+6. **No rate limiting beyond the login throttle.** A per-IP and per-credential limiter is scheduled for
+   Stage 11 and is a genuine gap for anything reachable from the LAN.
+7. **No request body size cap** on the agent event endpoint beyond the framework default.
+8. **Internal peripherals are reported.** A card reader or fingerprint reader on the internal USB bus is
+   indistinguishable from a peripheral by bus evidence alone. The dashboard must present classification
+   as a classification and let the owner correct it.
+9. **Bluetooth identity falls back to the instance tier.** Bluetooth devices are recognised as external
+   but are not resolved to their Bluetooth address yet (Stage 03 follow-up).
+10. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
+11. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
+    has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
+12. **Two dependency advisories are open** (§5.2) and `cargo deny` has not been run against the grown tree.
+13. **The agent has no transport.** It monitors and queues, but nothing leaves the machine until Stage 05.
+14. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
+    high-water mark until it is deleted. At the default cap that is tens of megabytes on a gaming PC.
+15. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
+    mistyped edit that parses is applied and the previous value is gone.
+16. **The one-hour idle measurement is not done.** 95 s is enough to catch a runaway loop, not enough to
+    characterise a service that runs for a month.
+17. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
+    property; the CLI reports `outbox_unavailable` rather than an empty queue.
+
+---
+
+## 8. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
 | TLS termination and venue PKI | High — blocks LAN deployment | 05 |
 | Rate limiting on agent and operator routes | High | 11 |
 | Request size limits on ingestion | Medium | 11 |
+| Agent transport, enrolment and heartbeat wiring | High — the agent cannot deliver events without it | 05 |
 | `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — no reachable path today | 04 follow-up |
 | `chrono` unmaintained (RUSTSEC-2026-0543) | Low — no fixed release; migration needs its own decision | 12 |
 | Heartbeat latency investigation | Low (capacity is sufficient) | 12 |
 | Remaining alert rules | Medium | 06 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
-| Bluetooth identity resolution | Low | 03 |
-| Presence timings from configuration | Low | 03 |
+| Bluetooth identity resolution | Low | 03 follow-up |
+| One-hour idle CPU measurement | Low | 12 |
+| Outbox compaction or a documented high-water budget | Low | 12 |
 | CI on GitHub | Medium | as soon as credentials allow |
 | `cargo deny check` after dependency growth | Medium | next gate |
 
 ---
 
-## 8. Next recommended task
+## 9. Next recommended task
 
-**Stage 03 — Windows Client Agent Service.** The detection engine exists and is exercised on real
-hardware; what is missing is the container around it: a service entry point with a correct lifecycle,
-the outbox, graceful shutdown that closes a session instead of alarming, and the configuration surface
-for the presence timings. Everything in Stage 03 already has a tested engine underneath it.
+**Stage 05 — Secure Agent Transport and Provisioning.** The server half of enrolment, heartbeat and
+idempotent ingestion already exists and is tested (§4); the agent now has everything it needs to call
+them: a durable queue, a configuration file, credentials storage to come, and a supervisor that
+restarts it. Stage 05 connects the two halves over TLS with venue CA pinning, which is also the item
+that makes a LAN deployment possible at all.
 
-A physical unplug is now the only hardware gap: `Remove` and `Disable` both exercise the notification
-and the decision, so one cable pulling a device out of the reference machine would close the last two
-**Not tested** lines.
+A physical unplug remains the only hardware gap in the detection engine: `Remove` and `Disable` both
+exercise the notification and the decision, so one cable pulling a device out of the reference machine
+would close the last two **Not tested** lines.
 
 ---
 
-## 9. How this document is maintained
+## 10. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

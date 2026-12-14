@@ -119,49 +119,93 @@ Constraints: this crate has **no** `tokio`, no `sqlx`, no `windows`, no filesyst
 **Introduced: Stages 02–03, network layer in Stage 05.**
 
 ```text
-                       ┌──────────────────────────────────────┐
-                       │        krida-agent (service)         │
-                       │                                      │
-  Win32 device  ──────►│ Device Monitor thread                │
-  notifications        │  CM_Register_Notification            │
-                       │  (message-pump thread)               │
-                       │        │ bounded channel           │
-                       │        ▼                             │
-                       │ Device State Machine                 │
-                       │  identity · debounce · verify window │
-                       │        │                             │
-                       │        ▼                             │
-                       │ Event Pipeline ──────────────────────┼──► Outbox (SQLite)
-                       │  normalise · classify · dedupe       │         │
-                       │                                      │         │
-                       │ Health Sampler (Tokio interval)      │         │
-                       │  CPU · RAM · disk · uptime           │         │
-                       │                                      │         │
-                       │ Transport Worker (Tokio)  ◄──────────┼─────────┘
-                       │  enroll · heartbeat · upload events  │
-                       │  exponential backoff + jitter        │
-                       └──────────────────────────────────────┘
+                       ┌──────────────────────────────────────────┐
+   Service Control     │            krida-agent (service)         │
+   Manager ───────────►│ service_host: dispatcher + control flags │
+                       │        │ stop / pause / resume            │
+   Win32 device  ─────►│ Device Monitor thread                    │
+   notifications       │  CM_Register_Notification (2 filters)    │
+                       │        │ bounded queue (512)              │
+                       │        ▼                                 │
+                       │ Device State Machine                     │
+                       │  identity · settle · verify window       │
+                       │        │                                 │
+                       │        ▼                                 │
+                       │ Monitoring loop (250 ms tick, synchronous)│
+                       │  drain decisions → Event Pipeline        │
+                       │  normalise · classify ──► Outbox (redb)  │
+                       │  reload config · enforce outbox limits   │
+                       │  Health Sampler ──► health.json          │
+                       │  structured logs ──► rotating files      │
+                       │                                          │
+                       │ Transport Worker (Stage 05) ◄── Outbox   │
+                       │  enroll · heartbeat · upload events      │
+                       └──────────────────────────────────────────┘
 ```
 
 **Threading model.** A small, fixed thread budget — the agent must be invisible on a gaming machine's resource monitor:
 
 | Thread | Purpose | Idle cost |
 | --- | --- | --- |
-| SCM dispatcher | Windows service control events; must return within ~30 s | Blocked on `SERVICE_CONTROL` |
-| Device notification | Owns the Configuration Manager registrations; the callback only queues | Invoked by Windows on a system thread |
-| Tokio runtime (2 workers) | Health sampling, transport, timers | Parked |
+| SCM dispatcher | `StartServiceCtrlDispatcher` must be registered on the process's first thread; it blocks for the life of the service | Blocked in the Service Control Manager |
+| Service control handler | Delivered by the SCM on its own thread; sets an atomic flag and reports `PAUSED`/`RUNNING` back | Invoked only on a control event |
+| Device notification | Owns the two Configuration Manager registrations; the callback only queues | Invoked by Windows on a system thread |
+| Monitoring loop | Drains notifications, decides presence, enqueues events, samples health, reloads configuration | Sleeps in 50 ms slices between 250 ms ticks |
+
+The agent is deliberately **synchronous** (D-025): there is no Tokio runtime, no async executor and no
+timer wheel in `krida-agent`. One loop owns all mutable state, so there is no lock ordering to get wrong
+and a stage report can state exactly which thread does what. The cost is that the loop must never block
+for long — every operation on the loop is either a bounded in-memory step or a single small file write.
 
 Device monitoring is **event-driven**; there is no enumeration polling loop. Enumeration happens on: service start, device arrival, device removal, and explicit resync requests. A full `SetupAPI` enumeration is O(milliseconds) and runs only when something actually changed.
 
 **Device identity.** The unit of identity is the *physical* device, not the operating system's interface node. A composite USB receiver exposing keyboard and mouse HID collections is one physical device, and neither child is reported as a directly identifiable peripheral. See §6.
 
-**Durable outbox.** Events are written to a local SQLite database before any network attempt, then delivered at-least-once with stable event IDs. The server deduplicates on `(pc_id, event_id)`, so retries and crashes are safe. The outbox is size-capped (default 50 000 events / 30 days) with FIFO eviction of the oldest *low-value* telemetry first, and a hard stop on eviction of security events — those are never silently dropped; if the cap is reached the agent raises a local `outbox_full` condition that is reported on the next successful heartbeat.
+**Service lifecycle.** `krida-agent.exe` with no arguments hands the process to the SCM dispatcher. `console` runs the same loop attached to a console (Ctrl+C drains and exits), `install` / `uninstall` register and remove the service, `start` / `stop` / `status` drive the registration, and `probe` prints local state read-only. A clean stop writes `clean-shutdown` and enqueues `agent_stopped`; a start that finds the marker missing logs a warning, because the previous run did not end in an orderly way. `pause` stops sampling, enumeration and health writes but keeps the process and its queue, and the SCM is told `PAUSED` so `sc query` matches reality.
+
+**Configuration.** `%ProgramData%\KRIDA\agent.toml`, validated before use, written atomically on first
+start. Presence timings, outbox limits, health interval and log level apply on the next reload
+(`service.reload_secs`); `data_dir` and `logging.directory` are refused with a warning and need a
+restart, because applying them live would orphan the outbox or split the log being written (D-026).
+An invalid file on reload is logged and the running configuration stays in force.
+
+**Durable outbox.** Events are written to a local `redb` database before any network attempt, then
+delivered at-least-once with stable event IDs. The server deduplicates on `(pc_id, event_id)`, so retries
+and crashes are safe. `redb` was chosen over SQLite in Stage 03 (D-023): the SQLite binding pulls a crate
+with an open advisory into the lockfile and into the same `links` slot `sqlx` needs. The outbox is
+size-capped (default 50 000 events / 30 days) with FIFO eviction of the oldest *low-value* telemetry
+first, and a hard stop on eviction of security events — those are never silently dropped; if the cap is
+reached the agent reports `outbox_overflow` in its health sample instead (D-027).
+
+**Health sample.** Every `health.sample_secs` the agent writes `health.json` atomically: CPU, memory,
+per-disk free space, uptime, OS name and version, host name, agent version, device count, outbox depth
+and overflow flag. It is the file a support engineer reads first, and the file the dashboard will show
+once Stage 07 exists.
+
+**Logs.** Daily files under `data_dir\logs` with a file-count cap, written synchronously so a crash does
+not lose the last line. Every record passes through the redaction filter before it reaches the file:
+`token=`, `password:`, `"authorization": "…"` and their siblings are replaced with `[redacted]` (D-028).
+The level can be changed by editing the configuration, without a restart.
 
 **Secrets at rest.** The agent credential is sealed with Windows DPAPI at machine scope (`CryptProtectData` with `CRYPTPROTECT_LOCAL_MACHINE`), stored under `%ProgramData%\KRIDA\`. The raw secret is never written to disk, logs or crash dumps.
 
-**Least privilege.** The service account is `NT AUTHORITY\LocalService` where possible. SetupAPI enumeration of device properties and `CM_Register_Notification` do not require administrative rights; only installation/uninstallation does. This is verified in Stage 03 and documented with the required Windows rights.
+**Least privilege.** The service runs as `NT AUTHORITY\LocalService`, and installation grants that
+account modify access to `%ProgramData%\KRIDA` (inherited to the outbox, logs and health file) and
+nothing else (D-029). SetupAPI enumeration of device properties and `CM_Register_Notification` need no
+administrative rights, so the monitoring loop itself runs without them; only `install` and `uninstall`
+require an elevated process, and they refuse to run without one. `uninstall` stops the service and waits
+for the SCM to report `STOPPED` before deleting the registration: deleting a *running* service only
+marks it for deletion, which would leave a live agent behind an "uninstalled" report (D-031).
 
-**Implemented in Stage 02.** The crate now contains the Windows-free half — the `platform::DeviceSource` trait, `platform::mock::MockDeviceSource`, `inventory::assemble` and `monitor::Monitor` — and `platform::windows`, the SetupAPI and Configuration Manager implementation behind the trait. The agent registers **two** Configuration Manager subscriptions: device instances (arrival, and removal where the driver reports it) and device interfaces for all classes (which is what reports a removal on the reference machine, D-022). Both callbacks only push into one bounded queue; the monitor turns a batch of notifications into one re-enumeration. Interface notifications carry a symbolic link and are normalised to an instance identifier, and are accepted only for external buses. Not built yet: the service host, the outbox, the transport worker and the health sampler (Stages 03 and 05).
+**Implemented in Stage 03.** The crate contains the Windows-free half — the `platform::DeviceSource`
+trait, `platform::mock::MockDeviceSource`, `inventory::assemble`, `monitor::Monitor`, `presence`, plus
+`config`, `outbox`, `health`, `logging` and `service` — and `platform::windows` (SetupAPI and
+Configuration Manager) and `platform::service_host` (SCM registration, control handling, the console
+Ctrl+C handler and the data-directory ACL). The service lifecycle, the durable outbox, live
+configuration reload, health sampling and redacted logs are verified on Windows
+(`PROJECT_STATUS.md` §6). The two Configuration Manager subscriptions from Stage 02 (device instances
+and device interfaces, D-022) are unchanged. Not built yet: the transport worker, enrolment, heartbeat
+and event upload (Stage 05).
 
 ### 3.3 `krida-server` — the central server
 
@@ -518,7 +562,12 @@ KRIDA is installed in a venue that is running a business. Downtime has a cost an
 | Failure | Detection | Behaviour | Recovery |
 | --- | --- | --- | --- |
 | Server unreachable | Agent transport error | Agent keeps monitoring and buffering; backoff with jitter | Drains outbox in order on reconnect |
-| Agent crash | SCM auto-restart | Service restarts; outbox persists on disk | Unflushed in-memory events lost, acknowledged in status |
+| Agent crash | SCM auto-restart; missing `clean-shutdown` marker at the next start | Service restarts; the outbox and logs are on disk, so queued events survive a `TerminateProcess` | The next start logs "no clean-shutdown marker" and re-establishes the current device set as arrivals |
+| Agent killed during a write | `redb` transaction boundary | The in-flight transaction is rolled back; the last committed batch is intact | None needed; the file is re-opened on start |
+| Outbox at its cap, only security events left | Capacity check on every tick | Nothing is evicted; the health sample sets `outbox_overflow` | Operator raises `outbox.max_events`; the condition clears on the next sample |
+| Configuration file edited into nonsense | Reload every `service.reload_secs` | Warning logged with the parse error; the running configuration stays in force | Fix the file; the next reload applies it |
+| `data_dir` or `logging.directory` changed | Reload comparison | Warning logged; the change is ignored until a restart | Restart the service |
+| Data directory unwritable (ACL damaged) | First write fails | The service reports the error, records a start-up failure file and stops | Fix the ACL; `install` re-grants it |
 | PC reboot | Shutdown notification | Agent flushes best-effort and marks a clean stop | New session on boot; devices re-enumerated |
 | Database down | Connection pool errors | Server returns `503` with `Retry-After`; agents retry | Automatic reconnection; no data loss because ingestion is transactional |
 | Server restart mid-ingest | Transaction rollback | Batch is atomic — all or nothing | Agent retries the batch; dedupe makes it safe |
@@ -538,11 +587,11 @@ Targets are **design budgets**. Rows marked *measured* have been verified; the r
 | Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured:** 388 req/s, 55× headroom |
 | Event ingestion | 100 bursts/s peak | **measured:** 2 347 events/s of 50-event batches |
 | Alert latency | p95 < 2 s observation → dashboard | not measurable until the dashboard exists |
-| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | no agent |
-| Agent RAM | < 40 MiB working set | no agent |
+| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **measured over 95 s:** 0.54 % of one core, 0.05 % of the machine (§6.6 of PROJECT_STATUS; a 1 h window is still open) |
+| Agent RAM | < 40 MiB working set | **measured:** 18.6 MiB working set, 7.8 MiB private after 3.5 min |
 | Server RAM | < 300 MiB steady state at 100 agents | not yet measured |
 | Server CPU | < 10 % of one core at 100 agents idle | not yet measured |
-| Cold service start | < 2 s to first heartbeat attempt | no service |
+| Cold service start | < 2 s to first heartbeat attempt | **partially measured:** the service reaches `RUNNING` in ~0.8 s; there is no heartbeat yet |
 
 Method, hardware and caveats: [TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). The measurements are
 single-machine loopback runs without TLS; they establish a floor for the server's own throughput, not
@@ -555,7 +604,7 @@ a capacity claim for a deployed venue.
 | Concern | Choice | Why (summary) |
 | --- | --- | --- |
 | Language | Rust, stable, edition 2024 | Memory safety without GC; small static binaries; first-class Windows FFI |
-| Async runtime | Tokio | De-facto standard; required by Axum and sqlx |
+| Async runtime | Tokio in the server only | De-facto standard; required by Axum and sqlx. The agent runs a synchronous loop (D-025) |
 | HTTP | Axum + Tower + Hyper | Composable middleware, typed extractors, WebSocket support |
 | Database | PostgreSQL 16 + sqlx | Required; strong constraints, JSONB evidence, proven operational story |
 | Migrations | sqlx migrations | Versioned and tracked, verified in CI against a real database |
@@ -564,9 +613,10 @@ a capacity claim for a deployed venue.
 | IDs | UUIDv7 | Time-ordered, sortable, globally unique, generated off-box where needed |
 | Password hashing | Argon2id | Memory-hard, current OWASP recommendation |
 | TLS | rustls via tokio-rustls | Memory-safe TLS; no OpenSSL deployment dependency |
-| Windows APIs | `windows` crate | Maintained official Microsoft bindings |
+| Windows APIs | `windows` crate + `windows-service` | Maintained official Microsoft bindings; the service wrapper keeps the `unsafe` in one module |
 | System metrics | `sysinfo` (evaluated against direct PDH/`GetSystemTimes`) | Adequate and maintained; re-validated in Stage 12 against accuracy requirements |
-| Agent local store | SQLite (`rusqlite`, bundled) | Durable, transactional outbox without a service dependency |
+| Agent local store | `redb` | Pure-Rust embedded key-value store: no C dependency, no advisory, no `links` clash with sqlx (D-023) |
+| Agent configuration | TOML via `toml`, validated before use | Human-editable by a venue technician, which JSON is not |
 | Frontend | React + TypeScript + Vite + Tailwind + Radix | Fast SPA build, accessible primitives, no runtime CDN dependency |
 
 Rejected and deferred options are recorded with rationale in [DECISIONS.md](DECISIONS.md).

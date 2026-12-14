@@ -27,7 +27,12 @@
 #![deny(missing_docs)]
 #![deny(missing_debug_implementations)]
 
+pub mod config;
 pub mod error;
+pub mod health;
 pub mod inventory;
+pub mod logging;
 pub mod monitor;
+pub mod outbox;
 pub mod platform;
+pub mod service;

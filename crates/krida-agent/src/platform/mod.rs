@@ -19,6 +19,7 @@ use krida_core::inventory::DeviceRecord;
 use crate::error::PlatformError;
 
 pub mod mock;
+pub mod service_host;
 
 #[cfg(windows)]
 pub mod windows;

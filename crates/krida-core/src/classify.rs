@@ -272,10 +272,10 @@ fn category_for_service(service: &str) -> Option<DeviceCategory> {
 /// Classifies a device from every signal the platform reported.
 #[must_use]
 pub fn classify(record: &DeviceRecord) -> Classification {
-    if let Some(class) = record.class.as_deref() {
-        if let Some(category) = category_for_class(class) {
-            return Classification::new(category, ClassificationSignal::DriverClass);
-        }
+    if let Some(class) = record.class.as_deref()
+        && let Some(category) = category_for_class(class)
+    {
+        return Classification::new(category, ClassificationSignal::DriverClass);
     }
 
     for property in [PROP_HARDWARE_IDS, PROP_COMPATIBLE_IDS] {
@@ -294,10 +294,10 @@ pub fn classify(record: &DeviceRecord) -> Classification {
         }
     }
 
-    if let Some(service) = record.service.as_deref() {
-        if let Some(category) = category_for_service(service) {
-            return Classification::new(category, ClassificationSignal::DriverService);
-        }
+    if let Some(service) = record.service.as_deref()
+        && let Some(category) = category_for_service(service)
+    {
+        return Classification::new(category, ClassificationSignal::DriverService);
     }
 
     Classification::new(DeviceCategory::Other, ClassificationSignal::None)

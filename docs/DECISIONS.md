@@ -273,3 +273,282 @@ class nobody enumerated.
 - *Not proven*: the same callbacks on other hardware. The interface filter is the documented general
   mechanism, and the device-instance filter is kept precisely because a machine where it does report
   removals loses nothing by having both.
+
+---
+
+## D-023: The agent's durable queue is `redb`, not SQLite
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** The roadmap specified `rusqlite` with the bundled SQLite feature for the outbox. When the
+Stage 03 quality gate ran `cargo audit` on that dependency graph it reported **RUSTSEC-2026-0459**
+against `libsqlite3-sys`, the C binding every SQLite crate in the workspace would share. The same crate
+also claims the `links = "sqlite3"` slot, so no second SQLite user can ever be added: enabling sqlx's
+SQLite feature later would have failed the build, not merely duplicated a dependency.
+
+The outbox needs very little from a store. It appends one record, reads a bounded range in order,
+deletes a range, and must survive `TerminateProcess`. It never needs SQL, joins, ad-hoc queries or a
+query planner.
+
+**Decision.** Use `redb` 2.6.4: a pure-Rust, single-file, ACID, MVCC key-value store with no C
+dependency, no `links` declaration and no advisory against it. The queue is keyed by a monotonically
+increasing sequence number so insertion order is read order, and every enqueue is its own committed
+transaction.
+
+**Consequences.**
+
+- *Positive*: no C toolchain in the build, no advisory in the lockfile for the agent's store, and no
+  conflict with `sqlx` in the server crate. The measured commit cost is **2.59 ms per event**
+  (10 000 events in 25 919 ms on the reference machine, `outbox_write_throughput`), which at the
+  expected rate of a handful of device events per minute is nothing.
+- *Negative*: `redb` does not hand space back to the filesystem after a delete, so the file grows to
+  a high-water mark and stays there — at the 50 000-event cap and 765 bytes per event that is roughly
+  38 MB. A file that must be opened by one process at a time also means `probe` cannot read the
+  outbox while the service holds it; the CLI reports `outbox_unavailable` with the reason instead of
+  pretending the queue is empty.
+- *Revisit if*: a later stage needs a queryable local store. At that point the right answer is a
+  second store, not turning this one into a database.
+
+---
+
+## D-024: The agent is configured by TOML, validated on load and written atomically
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** Someone at the venue — not necessarily a developer — has to be able to read and adjust
+the agent's timings on a machine that may have no editor beyond Notepad. A JSON configuration has no
+comments and punishes a missing comma in a way that is hard to diagnose in the field. The
+configuration also decides where the agent writes, which makes it an attack surface: a tampered file
+must not be able to redirect the outbox or the logs.
+
+**Decision.** `%ProgramData%\KRIDA\agent.toml`, parsed with `toml` into a typed `Config`. Every section
+is `#[serde(deny_unknown_fields)]` and defaulted, so a typo is a parse error rather than a setting that
+is silently ignored. `data_dir` is required, must be absolute, must sit below a drive root and may not
+contain a `..` component; `logging.directory` must resolve inside `data_dir`. Every numeric value has a
+documented range and is range-checked. On first start the shipped example
+(`crates/krida-agent/agent.toml.example`) is written through a temporary file in the same directory
+followed by `fs::rename`, so a reader never observes a half-written file. A test parses the shipped
+example, so it cannot drift out of date.
+
+**Consequences.**
+
+- *Positive*: one human-editable file with comments and a stated range per value; a hand edit cannot
+  move the agent's state outside its own data directory; the atomic write also backs `health.json`.
+- *Negative*: TOML is a smaller ecosystem than JSON in Rust, and every new field must carry a default
+  or existing installations fail to parse. That cost is paid once per field and is the reason the
+  example file is a test rather than documentation.
+
+---
+
+## D-025: The agent is one synchronous loop, not a Tokio runtime
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** The architecture originally gave the agent a two-worker Tokio runtime for sampling,
+timers and (from Stage 05) the transport worker. Stage 03 had to build the loop, and the loop's work
+turned out to be: drain a bounded channel of notifications, decide presence, enqueue events, sample the
+host, check the configuration. All of it is CPU-bound and short; none of it waits on a socket yet.
+
+**Decision.** Run one synchronous loop on the main thread with a 250 ms tick, sleeping in 50 ms slices
+so a stop control is honoured promptly. No Tokio runtime, no async executor, no timer wheel in
+`krida-agent`. Network work in Stage 05 gets its own thread with blocking I/O and a bounded queue,
+which is what a service that must also run on a gaming PC actually needs.
+
+**Consequences.**
+
+- *Positive*: one owner of all mutable state, so there is no lock ordering to reason about and no
+  async cancellation to leak a half-applied update. Idle cost measured at **0.54 % of one core** over
+  95 s, 18.6 MiB working set. The stage report can state exactly which thread does what.
+- *Negative*: the loop must never block for long — a slow disk write delays device handling by the same
+  amount. The bound is enforced by keeping every step on the loop small and by pushing anything that
+  can block onto its own thread.
+- *Open*: the transport worker in Stage 05 adds a second thread and a queue; the rule that no blocking
+  call returns to the loop still has to be held there.
+
+---
+
+## D-026: Reload applies what can be applied live and refuses what cannot
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** Re-reading the configuration on a schedule is cheap and useful: a technician can turn the
+log level up to `debug` to diagnose a machine without stopping the monitoring. But two values are
+structural. Changing `data_dir` while running would orphan the open outbox, and changing
+`logging.directory` would split one day's log across two files with no record of the seam.
+
+**Decision.** Presence timings, outbox limits, health interval, disk warning threshold and log level
+apply on the next reload. A change to `data_dir` or `logging.directory` is logged as a warning naming
+the requested and current value, and ignored until the service restarts. A file that fails to parse is
+logged with the parse error and the running configuration stays in force. Nothing is ever
+half-applied.
+
+**Consequences.**
+
+- *Positive*: no configuration edit can take a monitoring agent offline or silently lose queued
+  events. Both refusals are verified live (`scripts/smoke/console-lifecycle.ps1`) rather than asserted
+  in prose.
+- *Negative*: a technician who changes `data_dir` sees no effect and must read the log to learn why.
+  The warning is explicit and names both paths precisely because that is the failure mode.
+- *Not*: there is no configuration versioning and no history of previous values. If the reload turns
+  out to be misused in the field, the next step is a `config_history` file, not a different policy.
+
+---
+
+## D-027: The outbox never evicts a security event; it reports an overflow instead
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** A bounded queue must drop something when it is full, and the roadmap already said the
+oldest low-value telemetry goes first. The risk is the case where the queue is full of the events that
+matter: an agent that has been offline for a month while the venue ran normally is holding
+disconnections, not heartbeats, and dropping the oldest of those would erase exactly the evidence
+someone would later ask about.
+
+**Decision.** `is_security_event` marks `DeviceDisconnected` and `UnknownDevice` as non-evictable. The
+capacity check walks the queue oldest-first, evicts only low-value telemetry, and if it is still over
+the cap afterwards it sets `overflowed` on the health sample. The condition clears on the next sample
+once the operator raises `outbox.max_events` or the queue drains. Age-based purge applies the same
+rule.
+
+**Consequences.**
+
+- *Positive*: an agent can be at its cap and honest about it, instead of quietly losing the two event
+  kinds the product exists to deliver. The evidence survives a month offline.
+- *Negative*: a venue with a permanently full queue of removals grows without bound until an operator
+  acts. That is the intended trade: unbounded growth of security evidence is preferable to silent
+  loss, and the health file makes the condition visible to the dashboard in Stage 07.
+- *Verified*: unit tests cover eviction order, the protected class surviving the cap, and the overflow
+  flag when nothing else is left.
+
+---
+
+## D-028: Logs are written synchronously, through a redaction filter
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** The usual structured-logging setup for a Rust service is `tracing_subscriber` with a
+non-blocking writer and a `WorkerGuard`. That trades a bounded queue and a background thread for the
+possibility that the last records before a crash are still in the queue. In an agent whose whole
+purpose is to be evidence after an incident, the last lines before a crash are the ones worth keeping.
+The other obligation is T-18: a log must never contain a secret, and the credential the agent will
+hold from Stage 05 is the obvious candidate for an accidental `?credential` in a debug record.
+
+**Decision.** A custom `tracing` writer that formats the record, runs `logging::redact` over the
+rendered line, and appends it to a daily file, written synchronously on the calling thread. Rotation
+keeps `logging.max_files` daily files and deletes the oldest. Redaction covers `password`, `passwd`,
+`secret`, `token`, `authorization`, `api_key` and `credential`, in `key=value`, `key: value` and
+`"key": "value"` forms, replacing the value with `[redacted]`.
+
+**Consequences.**
+
+- *Positive*: a `kill -9`/`taskkill /F` loses nothing that was already logged, and every record passes
+  the filter on the way to the file rather than relying on every call site to be careful. The
+  redaction tests include a JSON-shaped token and a URL with a query string.
+- *Negative*: a log write is a filesystem write on the monitoring loop, so a slow disk delays device
+  handling. Records are small and the volume is low; the measurement that matters is the idle CPU
+  figure in D-025, which includes the health and log writes.
+- *Not proven*: redaction is a lexical filter, not a guarantee. It catches secret-shaped assignments;
+  it cannot catch a secret written as a bare word. Stage 11 repeats the review, including the server's
+  logs.
+
+---
+
+## D-029: The service runs as `LocalService` and is granted its own directory at install
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** A monitoring agent that runs as `LocalSystem` on every gaming PC in a venue is a
+privilege-escalation path waiting to be used: anything injected into that process owns the machine. The
+agent needs to read device properties and write four files. SetupAPI enumeration and
+`CM_Register_Notification` need no administrative rights, so the monitoring loop can run as an
+unprivileged account; only registration and unregistration need elevation.
+
+**Decision.** Install registers the service under `NT AUTHORITY\LocalService`. Because
+`%ProgramData%\KRIDA` is not writable by that account by default, `install` grants
+`*S-1-5-19:(OI)(CI)M` (LocalService, inherited to everything the agent creates) and
+`Administrators:(OI)(CI)F`, and nothing else — no `Everyone`, no `Users` write ACE. `install` and
+`uninstall` refuse to run without elevation. `icacls` output is captured and only its stderr is shown
+on failure.
+
+**Consequences.**
+
+- *Positive*: a compromise of the agent yields a service account, not the machine. The outbox and logs
+  are unreadable and unwritable by an ordinary user logged on to the PC, which is the property the
+  outbox needs to be evidence.
+- *Negative*: the ACL is granted by our installer and not by the operating system, so an administrator
+  who repairs the directory by hand can break the agent. The failure is loud (the service stops with a
+  recorded start-up failure) rather than silent.
+- *Verified*: `Win32_Service.StartName` is `NT AUTHORITY\LocalService` after a real install and the
+  effective ACL is captured in `PROJECT_STATUS.md` §6.3.
+
+---
+
+## D-030: The workspace MSRV is 1.88, and `time` is pinned to a patched release
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** The Stage 03 quality gate reported **RUSTSEC-2026-0009** against `time` 0.3.36, which the
+`cookie` and `simple_asn1` paths pull in through the server's dependency graph. `cargo audit` has no
+notion of a "later stage"; a vulnerable transitive crate is a failing gate now. Clearing it required a
+`time` release that also raised its own MSRV above the workspace's declared 1.85.
+
+**Decision.** Pin `time` to 0.3.55 and declare `rust-version = "1.88"` for the workspace, with the
+toolchain still pinned in `rust-toolchain.toml`. The pin exists to hold the patched version until the
+crates that depend on `time` accept it themselves; it is a version constraint, not a fork.
+
+**Consequences.**
+
+- *Positive*: RUSTSEC-2026-0009 is cleared and the advisory list in `SECURITY.md` §5.4.1 is shorter by
+  one entry for a real reason. The declared MSRV now matches what the lockfile actually needs, so a
+  contributor on 1.85 gets a clear message instead of a confusing generic-bound error.
+- *Negative*: the workspace requires a toolchain newer than some distributions ship. The reference
+  environment and CI both install the pinned toolchain, so this costs nothing in practice, but it is a
+  real constraint on a contributor with a fixed environment.
+- *Still open*: `cargo audit` remains **failed** for `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
+  (RUSTSEC-2023-0071) in the **server's** graph. Those are fixed by the sqlx upgrade deferred to a
+  Stage 04 follow-up (`SECURITY.md` §5.4.1). This decision does not touch them and does not claim to.
+
+---
+
+## D-031: The service's restart policy is configured through the SCM and read back
+
+**Status:** Accepted · **Stage:** 03
+
+**Context.** T-04 is "the customer stops the agent to hide a theft". Stopping it from the Services
+console requires an administrator, but a crash or a failed start needs no adversary at all — and a
+monitoring agent that stays down after one bad start is indistinguishable, from the server's point of
+view, from one that was deliberately killed. The SCM's failure actions are the mechanism that makes
+the difference.
+
+**Decision.** `install` writes three `SC_ACTION_RESTART` actions with delays of 5 s, 30 s and 60 s, a
+24-hour reset period, and sets `fFailureActionsOnNonCrashFailures` so a start-up failure that reports a
+non-zero exit code is retried too. It then **reads the actions back** and fails the install if no
+restart action survived. The registration is also `Automatic`, so a reboot restarts monitoring without
+an operator.
+
+**Consequences.**
+
+- *Positive*: a configuration call that returns success but does not stick — which the SCM can do when
+  the caller lacks `SERVICE_CHANGE_CONFIG` — turns into a failed install instead of a service that
+  looks protected and is not. Three widening delays cover a transient fault without turning a broken
+  configuration into a tight restart loop.
+- *Negative*: a genuinely broken installation now restarts three times and then stays down until an
+  administrator intervenes. That is the intended behaviour: a crash loop on a gaming PC would be
+  worse than a stopped service plus an `agent_unresponsive` alert (Stage 06).
+- *Access mask, measured.* The first version of this code asked `CreateServiceW` for
+  `SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS` and the write failed with **ERROR_ACCESS_DENIED**.
+  `sc.exe failure` succeeded against the same registration, so the parameters were fine and the handle
+  was the problem. A probe against the same service narrowed it to one right: with
+  `SERVICE_CHANGE_CONFIG` alone the call is refused, with `SERVICE_CHANGE_CONFIG | SERVICE_START` it
+  succeeds. The SCM checks that the caller could start the service, because that is the action it is
+  being asked to perform. `SERVICE_QUERY_CONFIG` is also requested, because the read-back needs it.
+  Had the read-back not been there, this would have been a service that looked configured and was not.
+- *Verified on hardware.* After `taskkill /F` the SCM restarted the service with a **new process id**
+  after the 5 s delay, and the restarted process logged "no clean-shutdown marker: the previous run
+  did not end in an orderly way" — the two halves of the crash story in one run
+  (`PROJECT_STATUS.md` §6.2).
+- *Uninstall lesson.* Deleting a service does not stop it: the SCM only marks the registration for
+  deletion and the agent keeps running. `uninstall` therefore stops the service and polls for
+  `STOPPED` before deleting, and a stop request that arrives while the service is still starting is
+  retried rather than ignored. Returning success while a live agent remains would be the worst
+  possible report.

@@ -230,7 +230,8 @@ Turn the monitoring engine into a service-shaped product: lifecycle, configurati
 - Windows Service integration and console mode for development.
 - Service control handling: start, stop, shutdown, pause/resume, with graceful drain.
 - Configuration file with validation, atomic write and reload.
-- Durable SQLite outbox with bounded growth and eviction policy.
+- Durable local outbox with bounded growth and eviction policy. *(Implemented with `redb` rather than
+  SQLite — D-023.)*
 - System health sampler: CPU, RAM, disk, uptime, OS identity, agent version.
 - Structured rotating logs with redaction.
 - Crash-safe restart behaviour and health reporting.
@@ -239,31 +240,46 @@ Turn the monitoring engine into a service-shaped product: lifecycle, configurati
 - Service code is isolated from domain code so the agent can run as a console binary in tests.
 - Outbox is the single source of truth for undelivered events.
 - Sampler intervals are configuration, not constants.
+- The agent runs one synchronous loop; there is no Tokio runtime in `krida-agent` (D-025).
 
 ### Files and modules
-`crates/krida-agent/src/{service,config,outbox,health,logging}.rs`.
+`crates/krida-agent/src/{service,config,outbox,health,logging}.rs`,
+`crates/krida-agent/src/platform/service_host.rs`, `crates/krida-agent/agent.toml.example`,
+`scripts/smoke/{service,console}-lifecycle.ps1`.
 
 ### Dependencies
-`windows` (service APIs), `rusqlite` (bundled), `sysinfo`, `tracing-appender`.
+`windows` (service APIs), `windows-service` (SCM registration and control dispatch), `redb` (outbox),
+`sysinfo` (host sampling), `toml` (configuration), `serde_json` (health file), `tracing` +
+`tracing-subscriber` + `tracing-appender` (rolling daily files; no `non_blocking` writer — D-028).
+No Tokio and no SQLite (D-023, D-025).
 
 ### Functional tests
 - Install, start, stop, uninstall as a real service on Windows.
 - Events survive a service restart and an abrupt process kill.
 - Configuration reload applies new values without dropping buffered events.
+- Pause/resume reaches the SCM as `PAUSED`/`RUNNING` and the loop stops and resumes monitoring.
 
 ### Security tests
 - The service binary cannot be reconfigured to point at an arbitrary file path (path validation).
 - Log files do not contain secrets (grep-based assertion over generated logs).
 - Outbox database permissions restrict access to the service account and administrators.
+- The service account is `NT AUTHORITY\LocalService`, not `LocalSystem`.
 
 ### Performance tests
-- Idle CPU/RAM over 1 hour.
+- Idle CPU/RAM over 1 hour. *(Measured over 95 s — the 1 h window is still open; PROJECT_STATUS §6.6.)*
 - Outbox write throughput and database size growth rate.
 
 ### Completion criteria
-- [ ] Service lifecycle verified on Windows.
-- [ ] Durability verified across kill -9 equivalent.
-- [ ] Resource measurements recorded.
+- [x] Service lifecycle verified on Windows. (Install, autostart, `LocalService` account, ACL, start,
+      pause/resume, stop, restart with the outbox intact, uninstall — all `PASS` under
+      `scripts/smoke/service-lifecycle.ps1`.)
+- [x] Durability verified across kill -9 equivalent. (`taskkill /F` during console mode: the outbox
+      kept every committed event and the next start reported the missing clean-shutdown marker.)
+- [x] Resource measurements recorded. (Idle 0.54 % of one core, 18.6 MiB working set, 386 events/s
+      outbox writes; PROJECT_STATUS §6.6.)
+- [x] Crash restart observed end to end. (After `taskkill /F` the SCM started a new process after the
+      configured 5 s delay and the restarted process logged the missing clean-shutdown marker.
+      PROJECT_STATUS §6.2.)
 
 ### Git commit strategy
 `feat(agent): add Windows service lifecycle`, `feat(agent): implement durable event outbox`, `feat(agent): add system health sampling`, `docs(agent): document service permissions`.

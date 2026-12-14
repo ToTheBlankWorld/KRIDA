@@ -1,0 +1,59 @@
+# KRIDA agent configuration.
+#
+# The agent reads this file from %ProgramData%\KRIDA\agent.toml at start-up and
+# re-reads it every `service.reload_secs`. Values that can change while the
+# agent runs are marked; the others need a restart, and a change to them is
+# logged and ignored rather than half-applied.
+#
+# Every path the agent writes is derived from `data_dir`. `data_dir` must be
+# absolute and below a drive root, and `logging.directory` must resolve inside
+# it: a configuration file is never allowed to steer the agent to an arbitrary
+# location.
+
+# Absolute path to the directory that holds the outbox, logs and health file.
+# Changing this requires a restart.
+data_dir = 'C:/ProgramData/KRIDA'
+
+[presence]
+# Seconds, in milliseconds, between the first sighting of a peripheral and the
+# arrival it reports. Longer values ignore a driver re-enumeration; shorter
+# ones report a hot-plug sooner.
+arrival_settle_ms = 2000
+# How long a peripheral must stay gone after a removal notification before the
+# removal is reported. A USB device that comes back within this window is a
+# reconnect, not a theft.
+removal_settle_ms = 3000
+# How long a peripheral that vanished *without* a notification is given before
+# its disappearance is reported. Must not be shorter than removal_settle_ms.
+silent_disappearance_grace_ms = 15000
+
+[outbox]
+# Maximum queued events before low-value telemetry is evicted.
+#
+# Removals and unknown devices are security events: they are never evicted by
+# this cap. If the queue holds nothing but security events at the cap, the
+# outbox reports an overflow in the health sample instead of dropping them.
+max_events = 50000
+# Maximum age of a low-value event before it is purged.
+max_age_days = 30
+
+[health]
+# Seconds between host samples. The sample covers CPU, memory, disk, uptime and
+# the outbox depth, and is written atomically to health.json.
+sample_secs = 60
+# Percentage of free disk below which a warning is logged.
+disk_warn_free_percent = 10
+
+[logging]
+# trace, debug, info, warn or error. Changing this takes effect on the next
+# reload without restarting.
+level = "info"
+# Directory for daily logs, relative to data_dir. Changing this requires a
+# restart.
+directory = "logs"
+# Number of daily files kept; the oldest is deleted when the limit is reached.
+max_files = 14
+
+[service]
+# Seconds between configuration checks.
+reload_secs = 30
