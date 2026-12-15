@@ -1,7 +1,7 @@
 //! The dashboard's live channel: ticket issue and the WebSocket itself.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{FromRequestParts, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -40,27 +40,47 @@ async fn issue_ticket(
     })))
 }
 
+/// What a handshake may present.
 #[derive(Debug, Deserialize)]
 struct SocketQuery {
     ticket: Option<String>,
 }
 
-/// Upgrades an authenticated, ticketed request to a WebSocket.
+/// Upgrades a ticketed request to a WebSocket.
 ///
-/// The ticket is checked before the upgrade, so an unauthenticated request gets
-/// an ordinary `401` JSON response rather than a socket that immediately closes.
+/// The ticket is redeemed before the upgrade is even parsed, so a caller without
+/// one is answered `401` whether or not its request looks like a handshake. The
+/// upgrade is therefore extracted by hand rather than by argument: an extractor
+/// would run first and answer `400` to a plain `GET`, which is true about the
+/// request's shape but misleading about why it was refused.
 async fn socket(
     State(state): State<AppState>,
     Query(query): Query<SocketQuery>,
-    upgrade: WebSocketUpgrade,
+    request: Request,
 ) -> Response {
     let Some(presented) = query.ticket.as_deref() else {
+        warn!("live socket refused: no ticket presented");
         return ApiError::Unauthorized.into_response();
     };
+    // A dashboard cookie is deliberately not accepted here. The cookie is
+    // presented to every request the page makes; a socket lives outside the
+    // request/response cycle and would otherwise stay open after the session
+    // that opened it ended. The ticket is short-lived, single-use and unknown to
+    // anyone who did not just ask for it.
     let Some(user_id) = state.live.redeem(presented) else {
         warn!("live socket refused: unknown, used or expired ticket");
         return ApiError::Unauthorized.into_response();
     };
+
+    let (mut parts, _body) = request.into_parts();
+    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
+        Ok(upgrade) => upgrade,
+        Err(rejection) => {
+            warn!("live socket refused: not a websocket handshake");
+            return rejection.into_response();
+        }
+    };
+
     let Some(guard) = state.live.connect() else {
         warn!("live socket refused: connection limit reached");
         return (

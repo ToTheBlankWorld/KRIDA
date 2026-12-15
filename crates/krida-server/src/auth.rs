@@ -186,13 +186,40 @@ impl FromRequestParts<AppState> for AuthUser {
             return Err(ApiError::Unauthorized);
         }
 
-        Ok(Self {
+        let user = Self {
             id: row.user_id,
             display_name: row.display_name,
             email: row.email,
             role: row.role,
             session_id: row.session_id,
-        })
+        };
+
+        // The catalogue is enforced here, before the handler runs and therefore
+        // before any body is parsed. A caller who may not use a route is told
+        // `403`; waiting until the handler's own `require` would let an
+        // unauthorised caller learn the request shape from a `400` first, and
+        // would spend the server's parsing and validation work on it.
+        //
+        // The path is taken from `OriginalUri` because this extractor can run
+        // inside a nested router, where axum rewrites `Uri` to strip the `/api/v1`
+        // prefix. Matching the stripped path would find nothing and silently
+        // enforce nothing.
+        //
+        // The handler keeps its `require` call as a second, local statement of
+        // intent: this lookup can only add a refusal, never remove one.
+        let original = parts
+            .extensions
+            .get::<axum::extract::OriginalUri>()
+            .map_or_else(|| parts.uri.path(), |uri| uri.0.path());
+        if let Some(crate::routes::catalogue::Access::Permissions(required)) =
+            crate::routes::catalogue::access_for(&parts.method, original)
+        {
+            for permission in required {
+                user.require(*permission)?;
+            }
+        }
+
+        Ok(user)
     }
 }
 

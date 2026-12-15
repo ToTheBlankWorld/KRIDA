@@ -15,6 +15,7 @@ pub mod extract;
 pub mod live;
 pub mod paging;
 pub mod pki;
+pub mod ratelimit;
 pub mod routes;
 pub mod sessions;
 pub mod state;

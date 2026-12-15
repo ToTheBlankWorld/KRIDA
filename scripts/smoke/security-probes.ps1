@@ -39,4 +39,45 @@ if ($xcto -eq 'nosniff' -and $xfo -eq 'DENY' -and $csp -and $rp -eq 'no-referrer
   Say ("FAIL security headers -> CSP=[$csp] XCTO=[$xcto] XFO=[$xfo] RP=[$rp] Cache=[$cc]")
 }
 
+# --- Stage 11: HSTS is only truthful over TLS ---
+# This probe runs against a plaintext listener. Advertising HSTS there would
+# tell the browser to refuse the only address the venue has.
+if ($h['Strict-Transport-Security']) {
+  Say "FAIL HSTS advertised on a plaintext listener: $($h['Strict-Transport-Security'])"
+} else {
+  Say 'PASS no HSTS on a plaintext listener'
+}
+
+# --- Stage 11: a cookie is not a live-socket ticket ---
+# curl is used because PowerShell refuses to set the upgrade headers.
+$code = curl.exe -s -o NUL -w "%{http_code}" -H "Connection: Upgrade" -H "Upgrade: websocket" `
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" `
+  'http://127.0.0.1:8080/api/v1/ws'
+if ($code -eq '401') { Say 'PASS websocket handshake without a ticket -> 401' } else { Say "FAIL websocket handshake without a ticket -> $code" }
+
+# --- Stage 11: the body cap refuses before reading ---
+$big = Join-Path $env:TEMP "krida-oversized-$run.json"
+Set-Content -Path $big -Value ('{"email":"' + ('x' * (600 * 1024)) + '","password":"irrelevant"}') -Encoding ascii -NoNewline
+$code = curl.exe -s -o NUL -w "%{http_code}" -H "Content-Type: application/json" --data-binary "@$big" `
+  'http://127.0.0.1:8080/api/v1/auth/login'
+Remove-Item $big -ErrorAction SilentlyContinue
+if ($code -eq '413') { Say 'PASS oversized body -> 413' } else { Say "FAIL oversized body -> $code" }
+
+# --- Stage 11: one address cannot spend the API budget in a burst ---
+# The limiter is per address and the budget is 10 logins a minute, so a plain
+# loop of 12 attempts on one address must end in 429 regardless of the account.
+$limitedAt = 0
+for ($i = 1; $i -le 12; $i++) {
+  $code = Status 'POST' "$base/auth/login" $null ('{"email":"flood-probe-$run@krida.local","password":"bad-password-value"}') $null
+  if ($code -eq 429) { $limitedAt = $i; break }
+}
+if ($limitedAt -gt 0) { Say "PASS per-address login budget engaged at attempt $limitedAt" } else { Say 'FAIL per-address login budget never engaged in 12 attempts' }
+
+# --- Stage 11: the liveness probe is outside every budget ---
+for ($i = 1; $i -le 5; $i++) {
+  $code = Status 'GET' 'http://127.0.0.1:8080/healthz' $null $null $null
+  if ($code -ne 200) { Say "FAIL /healthz answered $code while the login budget was spent"; break }
+}
+if ($i -gt 5) { Say 'PASS /healthz still answers after the budget is spent' }
+
 $results -join "`n"

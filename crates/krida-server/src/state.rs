@@ -133,6 +133,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Failed-login throttle.
     pub throttle: Arc<LoginThrottle>,
+    /// Per-address request limiter.
+    pub limiter: Arc<crate::ratelimit::RequestLimiter>,
     /// Dashboard push channel.
     pub live: Arc<LiveHub>,
 }
@@ -145,6 +147,7 @@ impl AppState {
             db,
             config: Arc::new(config),
             throttle: Arc::new(LoginThrottle::default()),
+            limiter: Arc::new(crate::ratelimit::RequestLimiter::default()),
             live: crate::live::hub(),
         }
     }

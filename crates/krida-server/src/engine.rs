@@ -8,9 +8,9 @@
 //! 3. Apply the alert engine's time-based rules: raise removals that survived
 //!    their verification window, close repeated-removal alerts whose pattern
 //!    ended, and resolve offline alerts for PCs that are reporting again.
-//! 5. Apply the venue's disconnection policy to running customer sessions.
-//! 6. Prune the in-memory login throttle.
-//! 7. Delete event history and host samples older than their retention window.
+//! 4. Apply the venue's disconnection policy to running customer sessions.
+//! 5. Prune the in-memory login throttle and the per-address request limiter.
+//! 6. Delete event history and host samples older than their retention window.
 //!
 //! The rules themselves live in [`crate::alerts`]; this module owns the clock and
 //! the order of operations, not the policy.
@@ -79,6 +79,7 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     }
     state.live.prune_tickets();
     state.throttle.prune();
+    state.limiter.prune();
 
     // Retention runs last: it is maintenance, not an alert input, and a slow
     // delete must not delay noticing a PC that stopped reporting.
