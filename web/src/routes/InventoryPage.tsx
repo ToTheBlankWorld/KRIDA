@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, PackagePlus, Package, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { toast } from "sonner";
+import { toast } from "../lib/toast";
 
 import { PageHeader } from "../components/PageHeader";
 import { AssetStateBadge, ObservationBadge } from "../components/inventory/badges";

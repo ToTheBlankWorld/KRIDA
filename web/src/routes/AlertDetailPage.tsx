@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCheck, Clock, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { toast } from "sonner";
+import { toast } from "../lib/toast";
 
 import { PageHeader } from "../components/PageHeader";
 import { AlertStateBadge, SeverityBadge } from "../components/alerts/badges";

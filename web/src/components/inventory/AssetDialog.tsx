@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "../../lib/toast";
 
 import { queryKeys } from "../../app/query";
 import { api, ApiRequestError } from "../../lib/api/client";
