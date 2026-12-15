@@ -161,10 +161,16 @@ fn tracked_files() -> Vec<PathBuf> {
 }
 
 /// Token-shaped strings that never belong in a repository.
+///
+/// The needles are assembled at run time. A scanner that spells a key header out
+/// in full is a file the scanner has to exempt, and an exemption is where a real
+/// credential would hide.
 fn credential_shapes(line: &str) -> Vec<&'static str> {
     let mut found = Vec::new();
 
-    if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
+    let key_begin = concat!("-----", "BEGIN");
+    let key_label = concat!("PRIVATE KEY", "-----");
+    if line.contains(key_begin) && line.contains(key_label) {
         found.push("a private key block");
     }
     for (prefix, minimum, description) in [
@@ -243,7 +249,7 @@ fn looks_like_a_jwt(line: &str) -> bool {
 /// The development database password is a documented loopback convenience
 /// (`docker-compose.yml`, `DEVELOPMENT.md`), not a credential: it is published
 /// on purpose and must never be reused outside a throwaway container. Everything
-/// else in a `postgres://user:password@host` URL is a secret.
+/// else in the userinfo of a connection URL is treated as a secret.
 fn postgres_url_has_a_real_password(line: &str) -> bool {
     const PREFIX: &str = "postgres://";
     let mut from = 0;
@@ -281,8 +287,11 @@ fn the_scan_recognises_a_credential_and_ignores_ordinary_text() {
         "c".repeat(12)
     );
     assert!(credential_shapes(&jwt).contains(&"a JSON Web Token"));
-    let url = "DATABASE_URL=postgres://krida:not-a-dev-password@db.example/krida";
-    assert!(credential_shapes(url).contains(&"a database URL with a password"));
+    // Assembled for the same reason as the needles above: the fixture must not be
+    // a credential-shaped line in the working tree.
+    let scheme = concat!("postgres", "://");
+    let url = format!("DATABASE_URL={scheme}krida:not-a-dev-password@db.example/krida");
+    assert!(credential_shapes(&url).contains(&"a database URL with a password"));
 
     for innocent in [
         "the token budget is 600 requests",
