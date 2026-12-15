@@ -15,6 +15,8 @@ use chrono::Utc;
 use http_body_util::BodyExt;
 use krida_core::rbac::Role;
 use krida_server::auth::hash_password;
+use krida_server::ratelimit::{Limits, RequestLimiter};
+use krida_server::routes::catalogue::{Access, ROUTES};
 use krida_server::{AppState, Config, build_router, db, engine, store};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -3461,4 +3463,289 @@ async fn a_heartbeat_tells_the_agent_which_customer_is_at_the_machine() {
         vec!["customer", "ends_at", "started_at", "state"],
         "the notice carries display data only: {body}"
     );
+}
+
+// --- Stage 11: the authorisation matrix, the limiter and the body cap ------
+
+/// Sends a request and keeps the response headers, which the JSON helper drops.
+async fn send_keeping_headers(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, headers, value)
+}
+
+/// The whole HTTP surface, against every role, from one table.
+///
+/// Stage 04 proved that selected routes respect selected permissions. This test
+/// proves the property for every route that exists, including the ones added
+/// since, and it derives the expectation from `routes::catalogue` — the same
+/// table `tests/security.rs` cross-checks against the router's own
+/// declarations. A route whose handler forgets `require` fails here even if
+/// nobody wrote a test for that route by hand.
+#[tokio::test]
+async fn every_route_enforces_the_access_the_catalogue_declares() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    let owner = owner_cookie(&app).await;
+    let manager = login_as(&harness, &app, "matrix-manager@test.local", Role::Manager).await;
+    let technician = login_as(&harness, &app, "matrix-tech@test.local", Role::Technician).await;
+    let viewer = login_as(&harness, &app, "matrix-viewer@test.local", Role::Viewer).await;
+
+    for (role, cookie) in [
+        (Role::Owner, owner),
+        (Role::Manager, manager),
+        (Role::Technician, technician),
+        (Role::Viewer, viewer),
+    ] {
+        for route in ROUTES {
+            let method = route.method.as_str();
+            let url = route.probe_url();
+            let (status, _, _) = send(&app, method, &url, Some(&cookie), Some(json!({}))).await;
+
+            assert_ne!(
+                status,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{method} {url} is catalogued but the router does not answer that method"
+            );
+
+            let context = format!("{method} {url} as {}", role.code());
+            match route.access {
+                // These routes authenticate by body, by bearer token or by
+                // ticket, so a dashboard cookie neither helps nor hurts.
+                Access::Anonymous => {}
+                Access::Session => assert!(
+                    status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
+                    "a signed-in operator must reach this route — {context}"
+                ),
+                Access::Permissions(required) => {
+                    let permitted = required.iter().all(|permission| role.can(*permission));
+                    if permitted {
+                        assert!(
+                            status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
+                            "the role holds every permission the route names — {context}"
+                        );
+                    } else {
+                        assert_eq!(
+                            status,
+                            StatusCode::FORBIDDEN,
+                            "the role lacks a named permission and must be refused — {context}"
+                        );
+                    }
+                }
+                // A cookie is not an agent credential, and a cookie is not a
+                // WebSocket ticket: both must be refused on their own.
+                Access::Agent | Access::Ticket => assert_eq!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "the route requires a credential this caller does not hold — {context}"
+                ),
+            }
+        }
+    }
+
+    // And with no credential at all, every route except the three public ones
+    // answers 401 — not 403, and certainly not 200.
+    for route in ROUTES {
+        let method = route.method.as_str();
+        let url = route.probe_url();
+        let (status, _, _) = send(&app, method, &url, None, Some(json!({}))).await;
+        match route.access {
+            Access::Anonymous => assert_ne!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{method} {url} is public but refused an anonymous caller: {status}"
+            ),
+            _ => assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{method} {url} answered an anonymous caller: {status}"
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_flood_from_one_address_is_refused_while_health_still_answers() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let mut harness = Harness::new(&base).await;
+    // Small budgets so the test spends three requests, not six hundred.
+    harness.state.limiter = std::sync::Arc::new(RequestLimiter::new(Limits {
+        login: 2,
+        agent: 1,
+        api: 3,
+    }));
+    let app = harness.router();
+
+    for attempt in 1..=3 {
+        let (status, headers, body) = send_keeping_headers(
+            &app,
+            "POST",
+            "/api/v1/auth/login",
+            Some(json!({ "email": "nobody@test.local", "password": "wrong" })),
+        )
+        .await;
+        if attempt < 3 {
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "attempt {attempt}: {body}"
+            );
+        } else {
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+            assert_eq!(body["code"], "rate_limited");
+            assert!(
+                headers.contains_key(header::RETRY_AFTER),
+                "a 429 must say when the caller may retry"
+            );
+        }
+    }
+
+    // A spent login budget must not take the rest of the API down with it.
+    for attempt in 1..=4 {
+        let (status, _, _) = send_keeping_headers(&app, "GET", "/api/v1/auth/me", None).await;
+        if attempt < 4 {
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+
+    // The liveness probe is deliberately outside every budget: a supervisor
+    // must be able to ask the question even while a flood is being refused.
+    for _ in 0..12 {
+        let (status, _, _) = send_keeping_headers(&app, "GET", "/healthz", None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_body_is_refused_before_it_is_read() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    // A body one byte past the documented cap, with the length declared the way
+    // a browser or an agent declares it. Nothing should be buffered.
+    let oversized = json!({
+        "email": "x".repeat(krida_server::routes::MAX_BODY_BYTES + 1),
+        "password": "irrelevant",
+    })
+    .to_string();
+    let declared = oversized.len();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, declared)
+        .body(Body::from(oversized))
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "an over-cap body must be refused, not hashed: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(
+        headers
+            .get(header::CONNECTION)
+            .and_then(|value| value.to_str().ok()),
+        Some("close"),
+        "the server must not keep reading a body it refused"
+    );
+
+    // And the streaming backstop: the same body with no declared length is cut
+    // off anyway. The extractor reports that as a malformed request, which is
+    // accurate — it received a truncated body it cannot parse.
+    let (status, _, _) = send_keeping_headers(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "email": "x".repeat(1024 * 1024), "password": "irrelevant" })),
+    )
+    .await;
+    assert!(
+        status == StatusCode::PAYLOAD_TOO_LARGE || status == StatusCode::BAD_REQUEST,
+        "an undeclared over-cap body must still be refused, got {status}"
+    );
+    assert_ne!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the login handler must never see an over-cap body"
+    );
+}
+
+/// A dashboard cookie does not open a live socket, however the request is shaped.
+///
+/// The socket route takes a ticket, not a session cookie. A cookie is sent with
+/// every request the page makes; a socket outlives the request/response cycle,
+/// so accepting the cookie would leave a socket open after its session ended.
+#[tokio::test]
+async fn a_dashboard_cookie_cannot_open_a_live_socket() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    // A real handshake, with the cookie and no ticket.
+    for uri in ["/api/v1/ws", "/api/v1/ws?ticket=not-a-ticket"] {
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{uri} answered a handshake made with a cookie and no ticket"
+        );
+    }
+
+    // And a plain GET, so the refusal does not depend on the request looking
+    // like a handshake at all.
+    let (status, _, _) = send(&app, "GET", "/api/v1/ws", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
