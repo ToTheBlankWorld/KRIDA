@@ -1655,7 +1655,7 @@ performance change; both findings are carried in §16.
 | Server process killed and restarted mid-run (20 agents, 8.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | PostgreSQL container stopped and restarted mid-run (20 agents, 10.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | 30-agent mixed soak, 600 s | **Passed** — 9 146 delivered + 30 outbox = 9 176 enqueued, 0 failures/duplicates/dropped, DB +9 146 rows, server memory flat |
-| Idle agent window, 808.5 s (13.5 min) | **Partially met** — 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; one-hour window still open (§15.17) |
+| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** — 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run (§15.17) |
 
 Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
 

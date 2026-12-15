@@ -195,7 +195,7 @@ the device enumeration path. The one-hour window therefore remains open and is r
 | Event ingestion | 100 bursts/s peak | 100 agents toggling one device per second sustained 107.0 events/s for 31.5 s, 3 373 events, zero failures (Stage 04 HTTP-only peak 2 347 events/s) | **Passed** |
 | Alert latency | p95 < 2 s observation → dashboard | Stage 06 p95 42 ms ingestion → row; Stage 07 p95 56 ms ingestion → socket frame; React refetch not re-measured under Stage 12 load | **Passed server-side; dashboard under load Not tested** |
 | Dashboard list read | p95 < 250 ms at 100 PCs | Stage 08 debug-build fixture: `/pcs` median 31 ms, `/inventory` 42 ms, `/alerts` 23 ms, `/overview` 5 ms; not re-run against the Stage 12 load fixture | **Previously measured; not re-run** |
-| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **0.52 %** of one core over 808.5 s (13.5 min), idle console agent, 4 devices, no server configured | **Partially met / window too short** |
+| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **0.52 %** of one core over 808.5 s (13.5 min), idle console agent, 4 devices, no server configured | **Failed** — over budget in the 13.5-min window; one-hour run not performed |
 | Agent RAM | < 40 MiB working set | 19.23 MiB WS (8.13 MiB private) at the end of the 808.5 s idle window; 18.6 MiB after 3.5 min in Stage 03 | **Passed** |
 | Server RAM | < 300 MiB steady state at 100 agents | 21.6 MiB peak WS (12.2 MiB private) at 100 agents, mixed load | **Passed** |
 | Server CPU | < 10 % of one core at 100 agents idle | 5.7 % of one core over the 45 s heartbeat-only run including enrolment burst; 27.7 % of one core at 107 events/s mixed | **Passed** |
@@ -206,7 +206,8 @@ the device enumeration path. The one-hour window therefore remains open and is r
 1. **The one-hour idle CPU window was not completed in this stage.** The Stage 12 idle window ran
    808.5 s (13.5 min) and measured 0.52 % of one core, 0.02 points above the 0.5 % budget; the previous
    95 s window recorded 0.54 % of one core. Both shorter windows sit just above the target, so the
-   13.5-minute result is reported as **Partially met / window too short**, not as a pass. The budget remains
+   13.5-minute result is reported as **Failed** against the 0.5 % budget, and the required one-hour window is
+   **Not tested**. The budget remains
    open until a full hour is sampled with no device changes, and the tick/enumeration cost should be
    reviewed if the hour confirms the figure.
    *Remediation:* run `scripts/perf/measure-idle.ps1` for 3 600 s on the reference machine and replace the
