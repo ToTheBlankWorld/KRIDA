@@ -235,12 +235,18 @@ async fn a_removal_alerts_only_after_the_verification_window() {
     engine::sweep(&db.state).await.expect("sweep");
     assert_eq!(db.alert_count(Some("peripheral_removed")).await, 1);
 
-    let alert = store::list_alerts(&db.pool, None, 10)
-        .await
-        .expect("alerts")
-        .into_iter()
-        .next()
-        .expect("alert");
+    let alert = store::list_alerts(
+        &db.pool,
+        &store::AlertFilter {
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("alerts")
+    .into_iter()
+    .next()
+    .expect("alert");
     assert_eq!(alert.severity, "critical");
     assert_eq!(alert.state, "open");
 
@@ -312,9 +318,15 @@ async fn a_hub_removal_raises_one_alert_and_suppresses_its_children() {
     detach(&db.pool, keyboard_id).await;
     engine::sweep(&db.state).await.expect("sweep");
 
-    let alerts = store::list_alerts(&db.pool, None, 10)
-        .await
-        .expect("alerts");
+    let alerts = store::list_alerts(
+        &db.pool,
+        &store::AlertFilter {
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("alerts");
     assert_eq!(
         alerts.len(),
         1,
@@ -341,9 +353,15 @@ async fn a_flapping_hub_is_reported_as_repeated_removals() {
         observe(&db, pc, EventKind::DeviceDisconnected, Some(&hub)).await;
     }
 
-    let alerts = store::list_alerts(&db.pool, None, 10)
-        .await
-        .expect("alerts");
+    let alerts = store::list_alerts(
+        &db.pool,
+        &store::AlertFilter {
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("alerts");
     assert_eq!(alerts.len(), 1, "one hub, one alert: {alerts:?}");
     assert_eq!(alerts[0].kind, "repeated_removals");
     assert!(
@@ -366,9 +384,15 @@ async fn a_registered_peripheral_on_a_new_pc_is_reported_as_moved() {
 
     let event = observe(&db, second, EventKind::DeviceConnected, Some(&mouse)).await;
 
-    let alerts = store::list_alerts(&db.pool, None, 10)
-        .await
-        .expect("alerts");
+    let alerts = store::list_alerts(
+        &db.pool,
+        &store::AlertFilter {
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("alerts");
     assert_eq!(alerts.len(), 1, "one appearance, one alert: {alerts:?}");
     assert_eq!(alerts[0].kind, "peripheral_moved");
     assert_eq!(alerts[0].pc_id, second);
@@ -575,9 +599,15 @@ async fn cooldown_suppresses_a_repeat_of_the_same_cause() {
     set_rule(&db, AlertKind::UnknownDevice, "warning", 0, 600).await;
     observe(&db, pc, EventKind::UnknownDevice, Some(&stranger)).await;
 
-    let alerts = store::list_alerts(&db.pool, None, 10)
-        .await
-        .expect("alerts");
+    let alerts = store::list_alerts(
+        &db.pool,
+        &store::AlertFilter {
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("alerts");
     assert_eq!(alerts.len(), 1);
     let dedupe_key = format!("unknown:{pc}:serial:UNKNOWN-1");
 

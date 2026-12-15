@@ -530,10 +530,25 @@ Establish the frontend: build system, design system, authentication screens, app
 
 ## 11. Stage 08 — Fleet and Peripheral Monitoring UI
 
-**Status: not started.** Stage 07 built first-pass screens for the fleet, a PC detail, the alert queue and
-its detail, so the remaining work is the *operating* layer on top of them: search, filter, sort, saved
-views, inventory management, and the empty/permission states those flows need. "Current session" stays
-unbuilt because the gaming-session domain does not exist (PROJECT_STATUS §8.7).
+**Status: complete (2026-12-15) with stated limitations — see `PROJECT_STATUS.md` §10.** Stage 07 built
+first-pass screens for the fleet, a PC detail, the alert queue and its detail. Stage 08 added the *operating*
+layer on top of them: server-driven search, filter, sort and paging, an asset register with registration,
+assignment, retirement and restore, and the PC-detail panel that shows what the register believes belongs to
+that PC. "Current session" stays unbuilt because the gaming-session domain does not exist (PROJECT_STATUS
+§8.7).
+
+### What landed
+
+- Fleet, alert queue and inventory are paged, filtered and sorted **by the server**; the query is the state,
+  so a view is a URL (D-044). Persisted named views were not built and are not needed for that to work.
+- `assets` is a first-class table matched to the fleet by normalised serial; observation is derived, never
+  stored (D-043). Registration, assignment, unassignment, retirement and restore are audited and
+  conflict-checked.
+- The alert queue filters by state, severity, kind, PC and free text.
+- `fleet.changed` on the live channel refreshes the fleet and inventory caches after an inventory mutation.
+- The inventory serial lookup earned a partial index after the 100-PC fixture measured 93 ms → 42 ms (D-046).
+- A device whose identity is port-only cannot be pre-filled into the register (`device_has_no_serial`), and
+  a hand-catalogued unit reads `unobservable` rather than pretending to be present.
 
 ### Objectives
 Deliver the screens the venue owner actually operates: fleet overview, PC detail, inventory and alert centre.
@@ -568,9 +583,11 @@ Deliver the screens the venue owner actually operates: fleet overview, PC detail
 - Table interaction latency at 100 PCs and 5 000 events.
 
 ### Completion criteria
-- [ ] Every module-1/3/4 screen is backed by real data with no placeholders.
-- [ ] Accessibility checks on tables and dialogs.
-- [ ] Verified against a seeded 100-PC dataset.
+- [x] Every module-1/3/4 screen is backed by real data with no placeholders.
+- [ ] Accessibility checks on tables and dialogs — keyboard operation and semantics were reviewed by hand;
+      no NVDA/TalkBack pass has run, so this is **partially met**.
+- [x] Verified against a seeded 100-PC dataset (100 PCs / 198 devices / 100 assets, built through the
+      product's own APIs; latency and browser results in `PROJECT_STATUS.md` §10.3 and §10.5).
 
 ### Git commit strategy
 `feat(web): add fleet overview`, `feat(web): add PC detail and live vitals`, `feat(web): add peripheral inventory management`, `feat(web): add alert centre`.

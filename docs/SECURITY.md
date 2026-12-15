@@ -317,9 +317,10 @@ No inbound port is opened by the agent. The server never binds `0.0.0.0` for the
 | Capability | Owner | Manager | Technician | Viewer |
 | --- | --- | --- | --- | --- |
 | View fleet, devices, events | yes | yes | yes | yes |
+| View the asset register | yes | yes | yes | yes |
 | View alerts | yes | yes | yes | yes |
 | Acknowledge / resolve alerts | yes | yes | yes | no |
-| Register / reassign devices | yes | yes | yes | no |
+| Register / reassign devices (stock, assignment, retirement) | yes | yes | yes | no |
 | Manage sessions | yes | yes | no | no |
 | Register PCs / manage agents | yes | yes | no | no |
 | Manage users | yes | no | no | no |
@@ -328,6 +329,10 @@ No inbound port is opened by the agent. The server never binds `0.0.0.0` for the
 | Revoke agent credentials | yes | yes | no | no |
 
 Owner is unique-role-protected: the last owner account cannot be deleted or demoted, preventing an unrecoverable lockout.
+
+The Stage 08 register reuses those capabilities rather than inventing a new one: reads (`GET /inventory`,
+`GET /inventory/{id}`) require `view_fleet`, and every mutation requires `manage_devices`. The register is
+therefore a viewer-visible, technician-writable surface, which is the split §12.1 asserts from both sides.
 
 An alert transition is a privileged **and attributable** action. The reason is mandatory because the audit
 trail is the venue's forensic record: "resolved" alone cannot answer why a critical theft alert was closed.
@@ -435,6 +440,25 @@ Stage 07 added the dashboard's serving path and the live channel (`PROJECT_STATU
 | Session token is not readable by script | Code review: `HttpOnly` cookie, no token in `localStorage`, no `dangerouslySetInnerHTML` | **Passed** |
 | Concurrent socket and ticket abuse | Caps exist in code (64 sockets, 1 024 tickets); no load test has driven them | **Not tested** |
 | CSP bypass with a real XSS payload | No XSS sink is known; not exercised | **Not tested** |
+
+Stage 08 added the asset register and its inventory surface (`PROJECT_STATUS.md` §10):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| A viewer reads the register and cannot change it | Automated: `GET /inventory` as Viewer → 200 with the same total; `POST /inventory` → 403 | **Passed** |
+| Register input is validated, not trusted | Automated: blank label → `label_required`, unknown category → `invalid_category`, serial `N/A` → `invalid_serial`, 81-character label → `label_too_long` | **Passed** |
+| Two live units cannot claim one serial | Automated: `kb-04` after `KB-04` → 409 `serial_taken`; the unique index is on `lower(serial)` | **Passed** |
+| Search text is data, not syntax | Automated: `q=%` matches the one label containing a literal `%`; `q=_` matches nothing; `q=' OR 1=1 --` returns an empty page rather than a 500. Every pattern is escaped for `ILIKE … ESCAPE '\\'` and bound as a parameter | **Passed** |
+| List input is an allow-list | Automated: `sort=password` → `invalid_sort`, `dir=sideways` → `invalid_direction`, `limit=100000`/`offset=-1` → `invalid_limit`/`invalid_offset`, `state=lost` → `invalid_state`, `category=teapot` → `invalid_category`, `pc_id=not-a-uuid` → `invalid_query`. Sort codes select a constant `ORDER BY` fragment | **Passed** |
+| An assigned unit cannot be retired | Automated → 409 `asset_assigned` | **Passed** |
+| A retired unit cannot be assigned | Automated → 409 `asset_retired`; `unassign`/`restore` are the only ways back | **Passed** |
+| A device with no serial cannot enter the register | Automated: a `topology:` device → 400 `device_has_no_serial`; a hand-catalogued unit is accepted with `serial: null` and reads `unobservable` | **Passed** |
+| An agent credential cannot read the register | Automated: `GET /inventory` with `Authorization: Bearer <agent secret>` → 401 | **Passed** |
+| Every register mutation is attributed | Automated: `asset.register`, `asset.update`, `asset.assign`, `asset.unassign`, `asset.retire`, `asset.restore` in the audit trail with `actor_kind=user` and the operator | **Passed** |
+| Inventory reads do not raise alerts | Code review: the routes write `assets` and `audit_log` only; the alert producers are the sweep and the event pipeline, neither reachable from this surface | **Passed** |
+| The `attention` predicate and the badge agree | Automated: the list filtered by `attention=true` equals the rows whose `needs_attention` is true, and the row leaves the filter once it is assigned where it actually is | **Passed** |
+| Concurrency: two operators assign one unit at once | The assignment runs in a transaction with `SELECT … FOR UPDATE`; not exercised by a concurrent test | **Not tested** |
+| Register with a serial that the agent reports case-differently | Automated: `kb-001` matches `serial:KB-001` | **Passed** |
 
 ### 12.2 Planned for Stage 11
 

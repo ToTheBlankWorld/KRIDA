@@ -5,6 +5,7 @@ import {
   Menu as MenuIcon,
   Monitor,
   Moon,
+  Package,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
@@ -42,6 +43,7 @@ const NAV: NavEntry[] = [
   { to: "/", label: "Overview", icon: LayoutDashboard, permission: "view_fleet", end: true },
   { to: "/alerts", label: "Alerts", icon: ShieldAlert, permission: "view_fleet" },
   { to: "/pcs", label: "Fleet", icon: Monitor, permission: "view_fleet" },
+  { to: "/inventory", label: "Inventory", icon: Package, permission: "view_fleet" },
   { to: "/events", label: "Events", icon: Activity, permission: "view_fleet" },
   { to: "/rules", label: "Alert rules", icon: SlidersHorizontal, permission: "view_fleet" },
   { to: "/audit", label: "Audit", icon: ScrollText, permission: "view_audit" },
@@ -50,6 +52,7 @@ const NAV: NavEntry[] = [
 const CRUMB_LABELS: Record<string, string> = {
   alerts: "Alerts",
   pcs: "Fleet",
+  inventory: "Inventory",
   events: "Events",
   rules: "Alert rules",
   audit: "Audit",

@@ -96,7 +96,7 @@ Components marked *(planned)* are introduced by their roadmap stage; they are li
 
 KRIDA is under active development and is **not yet production-ready**. The authoritative, always-current record of what is built, tested and outstanding is [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
-Stages 00–07 are complete: agents detect and report peripherals over pinned TLS, the server turns those events into governed alerts, and a venue owner can sign in to a dashboard that lists the fleet, works the alert queue, reads the event log and audit trail, and sees a new alert arrive without reloading. Packaging, session tracking, the remaining fleet-management flows and the hardening pass are still ahead.
+Stages 00–08 are complete: agents detect and report peripherals over pinned TLS, the server turns those events into governed alerts, and a venue owner can sign in to a dashboard that lists the fleet, works the alert queue, reads the event log and audit trail, sees a new alert arrive without reloading, and keeps a register of the peripherals the venue owns — registering, assigning, retiring and reconciling them against what the PCs actually report. Packaging, session tracking, the health and export screens and the hardening pass are still ahead.
 
 The delivery plan is defined in [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md). Work proceeds one verified stage at a time; a stage is only marked complete when its functional, security and regression tests actually pass on real hardware.
 

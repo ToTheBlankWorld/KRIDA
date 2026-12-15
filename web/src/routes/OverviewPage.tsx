@@ -24,10 +24,13 @@ import { formatRelative, plural } from "../lib/format";
 export function OverviewPage() {
   const overview = useQuery({ queryKey: queryKeys.overview, queryFn: api.overview });
   const openAlerts = useQuery({
-    queryKey: queryKeys.alerts("open"),
-    queryFn: () => api.alerts("open"),
+    queryKey: queryKeys.alerts({ state: "open", limit: 50 }),
+    queryFn: () => api.alerts({ state: "open", limit: 50 }),
   });
-  const pcs = useQuery({ queryKey: queryKeys.pcs, queryFn: api.pcs });
+  const pcs = useQuery({
+    queryKey: queryKeys.pcs({ limit: 200 }),
+    queryFn: () => api.pcs({ limit: 200 }),
+  });
 
   if (overview.isPending) return <LoadingState label="Reading the venue" />;
   if (overview.error !== null && overview.error !== undefined) {
@@ -92,7 +95,7 @@ export function OverviewPage() {
         <Card>
           <CardHeader
             title="Needs attention"
-            description="Open alerts, most severe first."
+            description="Open alerts, newest first."
             actions={
               <Link
                 to="/alerts"

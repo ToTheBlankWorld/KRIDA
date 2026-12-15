@@ -55,6 +55,42 @@ where
     }
 }
 
+/// A query string that fails with the standard [`ApiError`] shape.
+///
+/// Axum's built-in extractor answers a malformed query with a plain-text 400
+/// naming the Rust type it could not fill. A dashboard parsing JSON then sees a
+/// parse failure instead of a message it can show, so every query-taking handler
+/// uses this wrapper.
+#[derive(Debug)]
+pub struct QueryParams<T>(pub T);
+
+impl<S, T> axum::extract::FromRequestParts<S> for QueryParams<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        match axum::extract::Query::<T>::from_request_parts(parts, state).await {
+            Ok(axum::extract::Query(value)) => Ok(Self(value)),
+            Err(rejection) => {
+                debug!(
+                    reason = %rejection.body_text(),
+                    "query string rejected"
+                );
+                Err(ApiError::invalid(
+                    "invalid_query",
+                    "The query string could not be read.",
+                ))
+            }
+        }
+    }
+}
+
 /// Extracts the client address supplied by the connection.
 ///
 /// Wrapped rather than used directly because a router built without
@@ -88,6 +124,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use axum::extract::FromRequestParts;
+
     use super::*;
 
     #[test]
@@ -134,5 +172,41 @@ mod tests {
             panic!("a missing content type must be rejected");
         };
         assert!(format!("{error:?}").contains("missing_content_type"));
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    struct Limit {
+        limit: i64,
+    }
+
+    async fn query(raw: &str) -> Result<i64, ApiError> {
+        let request = axum::http::Request::builder()
+            .uri(format!("/api/v1/pcs{raw}"))
+            .body(())
+            .expect("request");
+        let (mut parts, ()) = request.into_parts();
+        QueryParams::<Limit>::from_request_parts(&mut parts, &())
+            .await
+            .map(|params| params.0.limit)
+    }
+
+    #[tokio::test]
+    async fn a_usable_query_string_passes_through() {
+        assert_eq!(query("?limit=10").await.ok(), Some(10));
+    }
+
+    #[tokio::test]
+    async fn a_broken_query_string_is_our_error_shape() {
+        // `limit=ten` is not a number. Axum's own rejection is plain text that
+        // names the expected type; the dashboard needs JSON it can display.
+        let Err(error) = query("?limit=ten").await else {
+            panic!("a non-numeric limit must be rejected");
+        };
+        let message = format!("{error:?}");
+        assert!(message.contains("invalid_query"), "{message}");
+        assert!(
+            !message.contains("i64"),
+            "response leaked a type: {message}"
+        );
     }
 }

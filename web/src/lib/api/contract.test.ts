@@ -17,7 +17,7 @@ const ID = "018f0000-0000-7000-8000-000000000001";
 interface Call {
   name: string;
   run: () => Promise<unknown>;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PATCH";
   path: string;
 }
 
@@ -66,6 +66,48 @@ const CALLS: Call[] = [
   },
   { name: "pcs", run: () => api.pcs(), method: "GET", path: "/api/v1/pcs" },
   { name: "pc", run: () => api.pc(ID), method: "GET", path: `/api/v1/pcs/${ID}` },
+  {
+    name: "inventory",
+    run: () => api.inventory(),
+    method: "GET",
+    path: "/api/v1/inventory",
+  },
+  {
+    name: "registerAsset",
+    run: () => api.registerAsset({ label: "KB-01", category: "keyboard" }),
+    method: "POST",
+    path: "/api/v1/inventory",
+  },
+  {
+    name: "updateAsset",
+    run: () => api.updateAsset(ID, { label: "KB-02" }),
+    method: "PATCH",
+    path: `/api/v1/inventory/${ID}`,
+  },
+  {
+    name: "assignAsset",
+    run: () => api.assignAsset(ID, ID),
+    method: "POST",
+    path: `/api/v1/inventory/${ID}/assign`,
+  },
+  {
+    name: "unassignAsset",
+    run: () => api.unassignAsset(ID),
+    method: "POST",
+    path: `/api/v1/inventory/${ID}/unassign`,
+  },
+  {
+    name: "retireAsset",
+    run: () => api.retireAsset(ID),
+    method: "POST",
+    path: `/api/v1/inventory/${ID}/retire`,
+  },
+  {
+    name: "restoreAsset",
+    run: () => api.restoreAsset(ID),
+    method: "POST",
+    path: `/api/v1/inventory/${ID}/restore`,
+  },
   { name: "events", run: () => api.events(), method: "GET", path: "/api/v1/events" },
   { name: "audit", run: () => api.audit(25), method: "GET", path: "/api/v1/audit" },
 ];
@@ -109,6 +151,62 @@ describe("api wire contract", () => {
     await api.audit(25).catch(() => undefined);
     const [input] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(new URL(input, "http://venue.local").search).toBe("?limit=25");
+
+    vi.unstubAllGlobals();
+  });
+
+  /**
+   * `all` is a UI sentinel, not a wire value.
+   *
+   * The server rejects an unknown `status` or `state` with `invalid_query`, so
+   * sending `status=all` would turn "no filter" into an error page.
+   */
+  it("drops the all sentinel and keeps the real filters", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api
+      .pcs({ q: " alpha ", status: "all", sort: "last_seen", dir: "desc", limit: 25, offset: 50 })
+      .catch(() => undefined);
+    const [input] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const url = new URL(input, "http://venue.local");
+    expect(url.searchParams.get("q")).toBe(" alpha ");
+    expect(url.searchParams.has("status")).toBe(false);
+    expect(url.searchParams.get("sort")).toBe("last_seen");
+    expect(url.searchParams.get("dir")).toBe("desc");
+    expect(url.searchParams.get("limit")).toBe("25");
+    expect(url.searchParams.get("offset")).toBe("50");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the attention filter only when it is on", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.inventory({ attention: true }).catch(() => undefined);
+    await api.inventory({ attention: false }).catch(() => undefined);
+
+    const urls = fetchMock.mock.calls.map((call) => {
+      const [input] = call as unknown as [string, RequestInit];
+      return new URL(input, "http://venue.local");
+    });
+    expect(urls[0]?.searchParams.get("attention")).toBe("true");
+    expect(urls[1]?.searchParams.has("attention")).toBe(false);
 
     vi.unstubAllGlobals();
   });

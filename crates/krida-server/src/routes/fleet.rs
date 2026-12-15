@@ -1,18 +1,26 @@
-//! Fleet and inventory views.
+//! Fleet views.
+//!
+//! The fleet list is the screen an operator leaves open all day, so it is built
+//! to be asked questions rather than scrolled: search, status filter, a chosen
+//! sort and a page. The inventory routes live beside it in [`crate::routes::assets`]
+//! because they answer questions about the same machines.
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use krida_core::ids::PcId;
 use krida_core::rbac::Permission;
+use serde::Deserialize;
 use serde_json::json;
 use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::{AuthUser, generate_secret};
 use crate::error::{ApiError, ApiResult};
+use crate::extract::QueryParams;
+use crate::paging::{self, Paging};
 use crate::state::AppState;
-use crate::store::{self, Actor, AuditTarget};
+use crate::store::{self, Actor, AuditTarget, PcFilter, PcSort};
 
 /// Routes for this module.
 pub fn router() -> Router<AppState> {
@@ -22,13 +30,62 @@ pub fn router() -> Router<AppState> {
         .route("/pcs/{id}/revoke", post(revoke_pc))
 }
 
+/// Fleet list query parameters.
+#[derive(Debug, Deserialize)]
+struct FleetQuery {
+    /// Substring matched against name and location.
+    q: Option<String>,
+    /// `online`, `offline` or `revoked`.
+    status: Option<String>,
+    /// Sort column code.
+    sort: Option<String>,
+    /// `asc` or `desc`.
+    dir: Option<String>,
+    /// Page size.
+    limit: Option<i64>,
+    /// Rows to skip.
+    offset: Option<i64>,
+}
+
 async fn list_pcs(
     State(state): State<AppState>,
     user: AuthUser,
+    QueryParams(query): QueryParams<FleetQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::ViewFleet)?;
 
-    let rows = store::list_pcs_summary(&state.db)
+    let page = Paging::parse(query.limit, query.offset)?;
+    let sort = match query.sort.as_deref().map(str::trim) {
+        None | Some("") => PcSort::Name,
+        Some(code) => PcSort::from_code(code).ok_or_else(|| {
+            ApiError::invalid(
+                "invalid_sort",
+                "sort must be one of name, status, last_seen, devices, alerts, enrolled.",
+            )
+        })?,
+    };
+    let status = paging::optional(query.status.as_deref());
+    if let Some(status) = status
+        && !matches!(status, "online" | "offline" | "revoked")
+    {
+        return Err(ApiError::invalid(
+            "invalid_status",
+            "status must be online, offline or revoked.",
+        ));
+    }
+    let filter = PcFilter {
+        search: paging::optional(query.q.as_deref()).map(str::to_owned),
+        status: status.map(str::to_owned),
+        sort,
+        descending: Paging::descending(query.dir.as_deref(), false)?,
+        limit: page.limit,
+        offset: page.offset,
+    };
+
+    let total = store::count_pcs(&state.db, &filter)
+        .await
+        .map_err(ApiError::Internal)?;
+    let rows = store::list_pcs_page(&state.db, &filter)
         .await
         .map_err(ApiError::Internal)?;
 
@@ -51,7 +108,12 @@ async fn list_pcs(
         })
         .collect();
 
-    Ok(Json(json!({ "pcs": pcs })))
+    Ok(Json(json!({
+        "pcs": pcs,
+        "total": total,
+        "limit": page.limit,
+        "offset": page.offset,
+    })))
 }
 
 async fn get_pc(
@@ -71,6 +133,9 @@ async fn get_pc(
         .await
         .map_err(ApiError::Internal)?;
     let events = store::recent_events(&state.db, pc_id, 50)
+        .await
+        .map_err(ApiError::Internal)?;
+    let assets = store::list_assets_for_pc(&state.db, pc_id)
         .await
         .map_err(ApiError::Internal)?;
 
@@ -105,6 +170,23 @@ async fn get_pc(
         })
         .collect();
 
+    // The register, as it applies to this machine: what the venue expects to be
+    // plugged in here, and whether the fleet agrees.
+    let assets: Vec<serde_json::Value> = assets
+        .iter()
+        .map(|asset| {
+            json!({
+                "id": asset.id,
+                "label": asset.label,
+                "category": asset.category,
+                "serial": asset.serial,
+                "state": asset.state,
+                "observation": crate::assets::observation(asset).code(),
+                "assigned_at": asset.assigned_at,
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "pc": {
             "id": pc.id,
@@ -118,6 +200,7 @@ async fn get_pc(
             "revoked_at": pc.revoked_at,
         },
         "devices": devices,
+        "assets": assets,
         "events": events,
     })))
 }
@@ -176,6 +259,8 @@ async fn revoke_pc(
     )
     .await
     .map_err(ApiError::Internal)?;
+
+    crate::live::announce_fleet(&state, "pcs");
 
     Ok(Json(json!({ "revoked": true })))
 }

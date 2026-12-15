@@ -4,6 +4,7 @@ pub mod account;
 pub mod admin;
 pub mod agent;
 pub mod alerts;
+pub mod assets;
 pub mod events;
 pub mod fleet;
 pub mod live;
@@ -41,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         .merge(account::router())
         .merge(agent::router())
         .merge(fleet::router())
+        .merge(assets::router())
         .merge(alerts::router())
         .merge(events::router())
         .merge(admin::router())

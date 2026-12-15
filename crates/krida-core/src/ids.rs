@@ -81,6 +81,10 @@ identifier!(
     DeviceId,
     "Identifier of a peripheral tracked by the inventory."
 );
+identifier!(
+    AssetId,
+    "Identifier of a peripheral registered in the venue's asset register."
+);
 identifier!(EventId, "Identifier of a single device or agent event.");
 identifier!(AlertId, "Identifier of an alert raised by the server.");
 identifier!(UserId, "Identifier of a dashboard operator.");

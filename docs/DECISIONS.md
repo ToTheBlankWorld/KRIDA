@@ -918,7 +918,7 @@ is unit-tested against both.
   gets a 503, which is the loud failure rather than the silent one.
 - *Deferred:* the server does not compress static assets. A cold load transferred 583 KiB uncompressed
   where the bundle is 173 KiB gzipped; on a gigabit LAN that is ~5 ms and on Wi-Fi it is noticeable. This
-  is recorded as a limitation in `PROJECT_STATUS.md` §10 rather than fixed here, because it is a serving
+  is recorded as a limitation in `PROJECT_STATUS.md` §11 rather than fixed here, because it is a serving
   optimisation and not part of the stage's scope.
 
 ---
@@ -972,3 +972,118 @@ build (185 / 6.8 / 167 KiB) with headroom for a change, not on top of it.
   about runtime cost. Layout and rendering budgets are Stage 08's measurements, not this gate's.
 - *Not claimed:* the gate does not prove a fast first paint on a venue LAN. That is measured separately
   and reported with its method in `PROJECT_STATUS.md` §9.5.
+
+## D-043: An asset is a register row identified by its serial, and its observation is derived, never stored
+
+**Status:** Accepted · **Stage:** 08
+
+**Context.** The alert engine already knows what an agent *saw*: `devices` holds one row per
+`(pc_id, stable_key)`. That is not the same question as "where is our keyboard". A device row belongs to a
+machine and stops being reported the moment it is unplugged; a venue's inventory outlives the PC it was
+plugged into. Asked as one table, "this keyboard is missing" is unanswerable — the row simply stops being
+updated, which is indistinguishable from a deleted PC.
+
+**Decision.** A separate `assets` table holds what the venue owns: label, category, serial, lifecycle
+state (`in_stock` / `assigned` / `retired`, and back), and the PC the register says it belongs to. The link
+to the fleet is the serial number, normalised into the same `serial:<SERIAL>` form the agent's identity
+tier uses, so the match is a text comparison rather than a guess about ports. *Observation* — `in_stock`,
+`in_place`, `missing`, `moved`, `plugged_in`, `retired`, `unobservable` — is computed by
+`krida_core::asset::observe()` from the register row plus where the fleet reports the serial. There is no
+observation column, and the API returns the computed value on every read.
+
+**Consequences.**
+
+- *Positive:* "assigned here, reported nowhere" and "in stock, plugged in somewhere" are expressible, and
+  they are the two facts the screen exists to show.
+- *Positive:* an observation cannot go stale, because nothing caches it; a device event changes what the
+  next read answers without any writer touching the register.
+- *Positive:* retire is a state, not a delete. The row, its history and its audit trail survive, and a unit
+  retired by mistake is restored to stock.
+- *Negative:* every inventory read pays for the join. That cost is real and was measured (D-046).
+- *Negative:* a serial-less unit can never be confirmed by the fleet. It can be catalogued, and it reads
+  `unobservable` rather than pretending; the fleet screen refuses to pre-fill one from a port-only device
+  (`device_has_no_serial`).
+- *Not claimed:* the serial is trusted as supplied by the agent. It is normalised and its placeholders are
+  rejected, but a device that lies about its serial is an evidence problem, not a register problem.
+
+## D-044: "Needs attention" is a filter, and its SQL predicate is written to agree with the domain function
+
+**Status:** Accepted · **Stage:** 08
+
+**Context.** The rows where the register and the fleet disagree are the reason the inventory screen
+exists. They could be a badge the operator scans for, or a filter. A badge is cheap to render and useless
+at 200 rows; the two interesting rows would be found by reading, which nobody does.
+
+**Decision.** `GET /inventory?attention=true` returns exactly the rows where
+`krida_core::asset::observe()` says attention is needed. The rule is encoded twice — once in Rust for the
+badge, once in SQL for the filter — so the integration suite asserts the two agree: the filtered list must
+equal the rows whose `needs_attention` is true, and a row must leave the filter once it is assigned where
+it actually is. `count_assets` reuses the same join and the same predicate, so the pager cannot disagree
+with the rows it is paging.
+
+**Consequences.**
+
+- *Positive:* the operator sees the disagreement in one click, and the filter is a URL, so the view is
+  shareable and survives a refresh.
+- *Positive:* the duplication is a test, not a comment. A change to one side that is not made to the other
+  fails the suite by name.
+- *Negative:* the predicate reads `seen`, so the count query cannot skip the lateral join even though it
+  returns only a number. Drifting from that was the first bug caught here: the pager said 100 while the
+  page showed 97 rows.
+- *Not claimed:* `attention` is not a severity. It is a statement about two tables, not about risk, and it
+  does not raise an alert — an operator who ignores it is not reminded.
+
+## D-045: List endpoints share one paging extractor, sort codes are a fixed allow-list, and bad input is refused rather than clamped
+
+**Status:** Accepted · **Stage:** 08
+
+**Context.** Three screens now page and sort server-side, and the fourth would copy whichever of them is
+easiest to read. Clamping a bad `limit` to the maximum is the common shortcut and it is wrong: a client
+that asked for 10 000 rows and got 200 cannot tell, so the screen silently shows a page the operator did
+not ask for. Ordering is also the one place where a query-string value could reach SQL text.
+
+**Decision.** `krida-server::paging` owns the rules: `limit` defaults to 50 and is capped at 200, `offset`
+must be non-negative, `dir` accepts only `asc` or `desc`, and every list answers
+`{rows, total, limit, offset}`. A bad value is a `400` with a named code (`invalid_limit`,
+`invalid_offset`, `invalid_direction`, `invalid_query`), never a clamp. Sort codes are parsed into an enum
+whose `order_by()` returns a constant `ORDER BY` fragment from a match arm, so caller text never becomes
+SQL, and every ordering ends with `id` so page boundaries are total.
+
+**Consequences.**
+
+- *Positive:* the three lists cannot drift in behaviour, and a client bug is visible instead of hidden.
+- *Positive:* no injection surface exists on `sort`, because the value is looked up, not interpolated.
+- *Negative:* `total` costs a count query per page. At 100 PCs the whole alert list answers in 23 ms
+  (D-046's method), so it was accepted rather than replaced by a keyset cursor — which the fleet and
+  inventory screens cannot use anyway, because their ordering is by mutable columns.
+- *Negative:* a client that sends `limit=500` must handle the 400. The dashboard never does; the sentinel
+  values (`all`) are dropped client-side before the request.
+
+## D-046: The inventory serial lookup got its own partial index, after the measurement showed the page growing as assets × devices
+
+**Status:** Accepted · **Stage:** 08
+
+**Context.** The inventory page asks, for every registered peripheral, which PC currently reports its
+serial. The first implementation had no index that could answer
+`lower(d.stable_key) = 'serial:' || lower(a.serial)` — an equality between two expressions — so the plan
+was a sequential scan of `devices` once per asset. The 100-PC / 100-asset fixture measured a **93 ms**
+median for the unfiltered page against **31 ms** for the same page filtered by category, which is the shape
+of a cost that scales with the dataset rather than with the page. The plan was inspected rather than
+assumed: with index and bitmap scans unavailable to the planner, the lateral lookup is `Seq Scan on devices`
+with `Rows Removed by Filter: 197` on each of 100 loops (35 ms of SQL); with the index it is an
+`Index Scan using devices_stable_key_lower_idx`, one row per loop (19 ms of SQL).
+
+**Decision.** Migration `0006_inventory_lookup.sql` adds `devices_stable_key_lower_idx` on
+`lower(stable_key)`, partial on `present`. The partial predicate is safe because the lookup always filters
+on `present`; absent rows are history and would only enlarge the index.
+
+**Consequences.**
+
+- *Positive:* the same fixture measures a **42 ms** median for the unfiltered page after the index, and the
+  plan uses the index instead of the scan.
+- *Positive:* the index is documented with the query that needs it, which is the rule this repository uses
+  for every index.
+- *Negative:* every device upsert now maintains one more index. Ingestion is the hottest path in the
+  system, so this is a real cost paid to make a read page scale.
+- *Not claimed:* 42 ms is a debug-build, loopback, single-machine number for 100 assets. A venue with 500
+  assets and 1 000 devices will be slower, and the query has not been measured there.

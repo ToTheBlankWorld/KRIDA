@@ -29,7 +29,10 @@ export function EventsPage() {
   const pcId = params.get("pc_id") ?? "";
   const cursor = params.get("cursor") ?? "";
 
-  const pcs = useQuery({ queryKey: queryKeys.pcs, queryFn: api.pcs });
+  const pcs = useQuery({
+    queryKey: queryKeys.pcs({ limit: 200 }),
+    queryFn: () => api.pcs({ limit: 200 }),
+  });
   const events = useQuery({
     queryKey: queryKeys.events(`${kind}|${pcId}|${cursor}`),
     queryFn: () =>

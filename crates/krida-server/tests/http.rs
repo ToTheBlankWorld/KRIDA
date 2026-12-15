@@ -1480,3 +1480,773 @@ async fn raw_get(app: &axum::Router, uri: &str) -> (StatusCode, axum::http::Head
     };
     (status, headers, body)
 }
+
+// --- Stage 08: fleet queries, alert filters and the asset register ---------
+
+/// Creates an operator with `role` and signs it in.
+async fn login_as(harness: &Harness, app: &axum::Router, email: &str, role: Role) -> String {
+    let hash = hash_password(PASSWORD).expect("hash");
+    store::create_user(&harness.pool, email, "Person", &hash, role)
+        .await
+        .expect("user");
+    let (status, body, cookie) = send(
+        app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": email, "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "login failed: {body}");
+    cookie.expect("session cookie")
+}
+
+/// Creates one alert of a given kind and severity, without needing an event.
+async fn seed_typed_alert(
+    harness: &Harness,
+    pc_id: &str,
+    kind: &str,
+    severity: &str,
+    key: &str,
+) -> String {
+    store::create_alert_with_evidence(
+        &harness.pool,
+        pc_id.parse().expect("pc id"),
+        None,
+        kind,
+        severity,
+        "seeded for a query test",
+        Some(key),
+        None,
+    )
+    .await
+    .expect("alert")
+    .expect("created")
+    .to_string()
+}
+
+#[tokio::test]
+async fn the_fleet_list_searches_filters_sorts_and_pages() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    for name in ["Alpha-01", "Bravo-02", "Charlie-03"] {
+        enrol(&app, &cookie, name).await;
+    }
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/pcs", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["total"], 3,
+        "the unpaged default must report the total"
+    );
+    let names: Vec<&str> = body["pcs"]
+        .as_array()
+        .expect("pcs")
+        .iter()
+        .map(|pc| pc["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(names, ["Alpha-01", "Bravo-02", "Charlie-03"]);
+
+    // Search is a case-insensitive substring, not a prefix.
+    let (status, body, _) = send(&app, "GET", "/api/v1/pcs?q=brav", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["pcs"][0]["name"], "Bravo-02");
+
+    // A page is a window over the same total.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/pcs?limit=2&offset=0",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["pcs"].as_array().expect("pcs").len(), 2);
+    assert_eq!(body["limit"], 2);
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/pcs?limit=2&offset=2",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["pcs"].as_array().expect("pcs").len(), 1);
+    assert_eq!(body["pcs"][0]["name"], "Charlie-03");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/pcs?sort=name&dir=desc",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["pcs"][0]["name"], "Charlie-03");
+
+    // Nothing is revoked yet, so the filter must be empty rather than ignored.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/pcs?status=revoked",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0);
+
+    // Unknown values are refused rather than silently ignored.
+    for (uri, code) in [
+        ("/api/v1/pcs?status=lost", "invalid_status"),
+        ("/api/v1/pcs?sort=password", "invalid_sort"),
+        ("/api/v1/pcs?dir=sideways", "invalid_direction"),
+        ("/api/v1/pcs?limit=0", "invalid_limit"),
+        ("/api/v1/pcs?limit=100000", "invalid_limit"),
+        ("/api/v1/pcs?offset=-1", "invalid_offset"),
+        ("/api/v1/pcs?limit=ten", "invalid_query"),
+    ] {
+        let (status, body, _) = send(&app, "GET", uri, Some(&cookie), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} -> {body}");
+        assert_eq!(body["code"], code, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_alert_queue_combines_filters_and_pages() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (first, _, _) = enrol(&app, &cookie, "Alert-PC-1").await;
+    let (second, _, _) = enrol(&app, &cookie, "Alert-PC-2").await;
+
+    seed_typed_alert(&harness, &first, "peripheral_removed", "critical", "q:1").await;
+    seed_typed_alert(&harness, &first, "unknown_device", "warning", "q:2").await;
+    seed_typed_alert(&harness, &second, "pc_offline", "info", "q:3").await;
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/alerts", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 3);
+
+    for (uri, expected) in [
+        ("/api/v1/alerts?severity=critical", 1),
+        ("/api/v1/alerts?kind=unknown_device", 1),
+        ("/api/v1/alerts?state=open&severity=critical", 1),
+        ("/api/v1/alerts?severity=info&kind=unknown_device", 0),
+    ] {
+        let (status, body, _) = send(&app, "GET", uri, Some(&cookie), None).await;
+        assert_eq!(status, StatusCode::OK, "{uri} -> {body}");
+        assert_eq!(body["total"], expected, "{uri}");
+    }
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/alerts?pc_id={second}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["alerts"][0]["pc_name"], "Alert-PC-2");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/alerts?limit=1&offset=1",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["alerts"].as_array().expect("alerts").len(), 1);
+
+    for (uri, code) in [
+        ("/api/v1/alerts?severity=fatal", "invalid_severity"),
+        ("/api/v1/alerts?kind=theft", "invalid_kind"),
+        ("/api/v1/alerts?state=closed", "invalid_state"),
+        ("/api/v1/alerts?pc_id=not-a-uuid", "invalid_query"),
+    ] {
+        let (status, body, _) = send(&app, "GET", uri, Some(&cookie), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} -> {body}");
+        assert_eq!(body["code"], code, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_asset_register_is_audited_conflict_aware_and_permission_gated() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &cookie, "Desk-01").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "label": "  KB-04 ", "category": "Keyboard", "serial": " kb-04 " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asset_id = body["id"].as_str().expect("id").to_owned();
+    assert_eq!(body["label"], "KB-04");
+    assert_eq!(body["serial"], "KB-04", "the serial is normalised");
+    assert_eq!(body["state"], "in_stock");
+    assert_eq!(body["observation"], "in_stock");
+
+    // One live unit per serial, whatever the spelling.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "label": "KB-05", "category": "keyboard", "serial": "KB-04" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "serial_taken");
+
+    for (payload, code) in [
+        (
+            json!({ "label": "", "category": "keyboard" }),
+            "label_required",
+        ),
+        (
+            json!({ "label": "Teapot", "category": "teapot" }),
+            "invalid_category",
+        ),
+        (
+            json!({ "label": "No serial", "category": "keyboard", "serial": "N/A" }),
+            "invalid_serial",
+        ),
+        (
+            json!({ "label": "x".repeat(81), "category": "keyboard" }),
+            "label_too_long",
+        ),
+    ] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            "/api/v1/inventory",
+            Some(&cookie),
+            Some(payload),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], code);
+    }
+
+    // Editing keeps what the operator did not send.
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        &format!("/api/v1/inventory/{asset_id}"),
+        Some(&cookie),
+        Some(json!({ "label": "KB-04a", "notes": "  desk 4  " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["label"], "KB-04a");
+    assert_eq!(body["serial"], "KB-04");
+    assert_eq!(body["notes"], "desk 4");
+
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        &format!("/api/v1/inventory/{asset_id}"),
+        Some(&cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "nothing_to_change");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/assign"),
+        Some(&cookie),
+        Some(json!({ "pc_id": pc_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "assigned");
+    assert_eq!(body["pc_name"], "Desk-01");
+    assert_eq!(
+        body["observation"], "missing",
+        "an assigned serial no agent reports is missing, not in place"
+    );
+
+    // Retiring assigned equipment would leave a PC expecting something that
+    // will never come back, so it is refused.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/retire"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "asset_assigned");
+
+    for action in ["unassign", "retire", "restore"] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            &format!("/api/v1/inventory/{asset_id}/{action}"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        let expected_state = match action {
+            "unassign" | "restore" => "in_stock",
+            _ => "retired",
+        };
+        assert_eq!(status, StatusCode::OK, "{action}: {body}");
+        assert_eq!(body["state"], expected_state, "{action}");
+    }
+
+    // A retired asset cannot be assigned; it has to be restored first.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/retire"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/assign"),
+        Some(&cookie),
+        Some(json!({ "pc_id": pc_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "asset_retired");
+
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{}/assign", uuid::Uuid::now_v7()),
+        Some(&cookie),
+        Some(json!({ "pc_id": pc_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // List input is refused rather than coerced, so a typo never quietly shows
+    // the wrong page.
+    for (uri, code) in [
+        ("/api/v1/inventory?sort=password", "invalid_sort"),
+        ("/api/v1/inventory?dir=sideways", "invalid_direction"),
+        ("/api/v1/inventory?limit=100000", "invalid_limit"),
+        ("/api/v1/inventory?offset=-1", "invalid_offset"),
+        ("/api/v1/inventory?state=lost", "invalid_state"),
+        ("/api/v1/inventory?category=teapot", "invalid_category"),
+        ("/api/v1/inventory?pc_id=not-a-uuid", "invalid_query"),
+    ] {
+        let (status, body, _) = send(&app, "GET", uri, Some(&cookie), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri} -> {body}");
+        assert_eq!(body["code"], code, "{uri}");
+    }
+
+    // A viewer may read the register and may not change it.
+    let viewer = login_as(&harness, &app, "viewer-inventory@test.local", Role::Viewer).await;
+    let (status, body, _) = send(&app, "GET", "/api/v1/inventory", Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "the viewer sees the same register");
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&viewer),
+        Some(json!({ "label": "KB-99", "category": "keyboard" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Every mutation is in the audit trail with the operator attached.
+    let (status, body, _) = send(&app, "GET", "/api/v1/audit", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let actions: Vec<&str> = body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter(|entry| entry["target_id"] == asset_id.as_str())
+        .map(|entry| entry["action"].as_str().expect("action"))
+        .collect();
+    for expected in [
+        "asset.register",
+        "asset.update",
+        "asset.assign",
+        "asset.unassign",
+        "asset.retire",
+        "asset.restore",
+    ] {
+        assert!(
+            actions.contains(&expected),
+            "the audit trail is missing {expected}: {actions:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_registered_serial_is_matched_against_what_the_agents_report() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (alpha, _, _) = enrol(&app, &cookie, "Alpha-Desk").await;
+    let (bravo, bravo_credential, _) = enrol(&app, &cookie, "Bravo-Desk").await;
+
+    let (status, _, _) = send_agent(
+        &app,
+        &bravo_credential,
+        Some(json!({
+            "protocol_version": 1,
+            "events": [device_event(&event_id(90), &bravo, "device_connected")]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "label": "KB-01", "category": "keyboard", "serial": "kb-001" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asset_id = body["id"].as_str().expect("id").to_owned();
+    assert_eq!(
+        body["observation"], "plugged_in",
+        "stock equipment an agent reports was never assigned"
+    );
+    assert_eq!(body["seen_pc_name"], "Bravo-Desk");
+
+    // Assigning it where it actually is makes the register agree with the fleet.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/assign"),
+        Some(&cookie),
+        Some(json!({ "pc_id": bravo })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["observation"], "in_place");
+    assert_eq!(body["needs_attention"], false);
+
+    // Assigning it elsewhere is a move the operator sees, not one that hides.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/assign"),
+        Some(&cookie),
+        Some(json!({ "pc_id": alpha })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["observation"], "moved");
+    assert_eq!(body["needs_attention"], true);
+
+    // The PC detail view carries the register as it applies to that machine.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{alpha}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["assets"][0]["label"], "KB-01");
+    assert_eq!(body["assets"][0]["observation"], "moved");
+
+    let (status, body, _) =
+        send(&app, "GET", "/api/v1/inventory?q=KB-0", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+
+    // "Needs attention" states the same rule as the badge, once, for the pager:
+    // the moved unit is in it, and `total` agrees with the page it counts.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/inventory?attention=true",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["assets"][0]["id"], asset_id.as_str());
+    assert_eq!(body["assets"][0]["needs_attention"], true);
+
+    // In place again, and the attention list is empty rather than wrong.
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/assign"),
+        Some(&cookie),
+        Some(json!({ "pc_id": bravo })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/inventory?attention=true",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 0, "{body}");
+}
+
+#[tokio::test]
+async fn a_peripheral_can_be_registered_from_the_device_the_fleet_reports() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "Prefill-Desk").await;
+
+    let (status, _, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({
+            "protocol_version": 1,
+            "events": [device_event(&event_id(91), &pc_id, "device_connected")]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let device_id = body["devices"][0]["id"]
+        .as_str()
+        .expect("device")
+        .to_owned();
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "device_id": device_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["serial"], "KB-001", "the reported serial is adopted");
+    assert_eq!(body["category"], "keyboard");
+    assert_eq!(body["state"], "assigned");
+    assert_eq!(body["pc_id"], pc_id.as_str());
+    assert_eq!(body["observation"], "in_place");
+
+    // Registering the same unit twice is a conflict, not a second asset.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "device_id": device_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "serial_taken");
+}
+
+/// A device with no serial cannot be pre-filled into the register.
+///
+/// The register recognises one physical unit across machines by its serial. A
+/// device whose identity is only a port path has no such thread — the same
+/// keyboard on the same port of another PC is indistinguishable from a different
+/// keyboard — so a register row created from it could never be confirmed. The
+/// server refuses and says why, rather than storing a unit that permanently
+/// reads `unobservable`.
+#[tokio::test]
+async fn a_device_without_a_serial_cannot_be_registered() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "Port-Desk").await;
+
+    let (status, body, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({
+            "protocol_version": 1,
+            "events": [{
+                "event_id": event_id(92),
+                "pc_id": pc_id,
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "kind": "device_connected",
+                "device": {
+                    "key": "topology:PCIROOT(0)#USB(1)#4",
+                    "tier": "topology",
+                    "category": "keyboard",
+                    "name": "Port Keyboard",
+                    "vendor_id": 1133,
+                    "product_id": 50076,
+                    "port": "USB 1"
+                }
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let device = body["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .find(|device| {
+            device["stable_key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("topology:"))
+        })
+        .expect("the port-only device is listed")
+        .clone();
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "device_id": device["id"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "device_has_no_serial");
+
+    // The operator can still catalogue the unit by hand; it simply carries no
+    // serial, so the register can never say where it is.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({ "label": "Port keyboard", "category": "keyboard" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("serial").is_some_and(|value| value.is_null()),
+        "a hand-catalogued unit carries no serial: {body}"
+    );
+    assert_eq!(body["observation"], "unobservable");
+    assert_eq!(body["needs_attention"], false);
+
+    // The register is an operator surface. An agent credential is not a session
+    // and cannot reach it, whatever the agent's machine is allowed to report.
+    let (status, body, _) = send_with(
+        &app,
+        "GET",
+        "/api/v1/inventory",
+        Some((
+            header::AUTHORIZATION.as_str(),
+            &format!("Bearer {credential}"),
+        )),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+}
+
+#[tokio::test]
+async fn search_boxes_treat_wildcards_and_quotes_as_text() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    enrol(&app, &cookie, "Alpha-01").await;
+
+    for label in ["50% off", "Desk A"] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            "/api/v1/inventory",
+            Some(&cookie),
+            Some(json!({ "label": label, "category": "other" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    // `%` is a wildcard in ILIKE. Unescaped, this would return everything.
+    let (status, body, _) = send(&app, "GET", "/api/v1/inventory?q=%25", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["assets"][0]["label"], "50% off");
+
+    // `_` is the single-character wildcard; no label or PC name contains one.
+    let (status, body, _) = send(&app, "GET", "/api/v1/pcs?q=_", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 0);
+
+    // A quote is data. If it reached the statement, this would be a 500.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/inventory?q=%27%20OR%201%3D1%20--",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 0);
+    assert!(body["assets"].as_array().expect("assets").is_empty());
+}

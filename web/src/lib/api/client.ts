@@ -4,6 +4,8 @@ import {
   alertDetailSchema,
   alertRulesSchema,
   alertsSchema,
+  assetSchema,
+  assetsSchema,
   auditSchema,
   eventsSchema,
   healthSchema,
@@ -15,7 +17,13 @@ import {
   wsTicketSchema,
   apiErrorSchema,
 } from "./schemas";
-import type { AlertState, Session } from "./schemas";
+import type {
+  AlertState,
+  AssetState,
+  DeviceCategory,
+  Session,
+  Severity,
+} from "./schemas";
 
 const API_BASE = "/api/v1";
 
@@ -27,6 +35,66 @@ export interface EventFilters {
   until?: string;
   cursor?: string;
   limit?: number;
+}
+
+/** Columns the fleet list can be ordered by. */
+export type FleetSort = "name" | "status" | "last_seen" | "devices" | "alerts" | "enrolled";
+
+/** Columns the inventory list can be ordered by. */
+export type AssetSort = "label" | "category" | "state" | "assigned" | "registered";
+
+/** Filters accepted by the fleet list. */
+export interface FleetFilters {
+  /** Substring matched against name and location. */
+  q?: string;
+  status?: "online" | "offline" | "revoked" | "all";
+  sort?: FleetSort;
+  dir?: "asc" | "desc";
+  limit?: number;
+  offset?: number;
+}
+
+/** Filters accepted by the alert queue. */
+export interface AlertFilters {
+  state?: AlertState | "all";
+  severity?: Severity | "all";
+  kind?: string;
+  pcId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Filters accepted by the inventory list. */
+export interface InventoryFilters {
+  q?: string;
+  category?: DeviceCategory | "all";
+  state?: AssetState | "all";
+  pcId?: string;
+  /** Only the rows the register and the fleet disagree about. */
+  attention?: boolean;
+  sort?: AssetSort;
+  dir?: "asc" | "desc";
+  limit?: number;
+  offset?: number;
+}
+
+/** What registering a peripheral sends. */
+export interface RegisterAssetInput {
+  label?: string;
+  category?: DeviceCategory;
+  serial?: string;
+  notes?: string;
+  pcId?: string;
+  /** Registers a peripheral the fleet already reports, adopting its serial. */
+  deviceId?: string;
+}
+
+/** What editing a peripheral sends. An empty string clears a serial or note. */
+export interface UpdateAssetInput {
+  label?: string;
+  category?: DeviceCategory;
+  serial?: string;
+  notes?: string;
 }
 
 /** A request failed in a way the caller can explain to the operator. */
@@ -151,16 +219,37 @@ function alertPath(id: string, action?: "acknowledge" | "resolve"): string {
   return `/alerts/${encodeURIComponent(id)}${suffix}`;
 }
 
-function eventQuery(filters: EventFilters): string {
+/**
+ * Builds a query string, dropping absent and blank values.
+ *
+ * `all` is translated by the callers, not here: the server rejects an unknown
+ * code rather than treating it as "no filter", so sending `state=all` would be a
+ * 400 that looks like the UI is broken.
+ */
+function queryString(params: Record<string, string | number | undefined>): string {
   const query = new URLSearchParams();
-  if (filters.pcId !== undefined) query.set("pc_id", filters.pcId);
-  if (filters.kind !== undefined) query.set("kind", filters.kind);
-  if (filters.since !== undefined) query.set("since", filters.since);
-  if (filters.until !== undefined) query.set("until", filters.until);
-  if (filters.cursor !== undefined) query.set("cursor", filters.cursor);
-  if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === "") continue;
+    query.set(key, String(value));
+  }
   const encoded = query.toString();
   return encoded.length === 0 ? "" : `?${encoded}`;
+}
+
+function eventQuery(filters: EventFilters): string {
+  return queryString({
+    pc_id: filters.pcId,
+    kind: filters.kind,
+    since: filters.since,
+    until: filters.until,
+    cursor: filters.cursor,
+    limit: filters.limit,
+  });
+}
+
+/** Drops an `all` sentinel so the parameter is simply absent. */
+function filterValue<T extends string>(value: T | "all" | undefined): T | undefined {
+  return value === undefined || value === "all" ? undefined : value;
 }
 
 export const api = {
@@ -190,9 +279,16 @@ export const api = {
   overview: (): Promise<z.infer<typeof overviewSchema>> =>
     request("/overview", overviewSchema),
 
-  alerts: (state?: AlertState): Promise<z.infer<typeof alertsSchema>> =>
+  alerts: (filters: AlertFilters = {}): Promise<z.infer<typeof alertsSchema>> =>
     request(
-      state === undefined ? "/alerts" : `/alerts?state=${encodeURIComponent(state)}`,
+      `/alerts${queryString({
+        state: filterValue(filters.state),
+        severity: filterValue(filters.severity),
+        kind: filters.kind,
+        pc_id: filters.pcId,
+        limit: filters.limit,
+        offset: filters.offset,
+      })}`,
       alertsSchema,
     ),
 
@@ -214,10 +310,71 @@ export const api = {
   alertRules: (): Promise<z.infer<typeof alertRulesSchema>> =>
     request("/alert-rules", alertRulesSchema),
 
-  pcs: (): Promise<z.infer<typeof pcsSchema>> => request("/pcs", pcsSchema),
+  pcs: (filters: FleetFilters = {}): Promise<z.infer<typeof pcsSchema>> =>
+    request(
+      `/pcs${queryString({
+        q: filters.q,
+        status: filterValue(filters.status),
+        sort: filters.sort,
+        dir: filters.dir,
+        limit: filters.limit,
+        offset: filters.offset,
+      })}`,
+      pcsSchema,
+    ),
 
   pc: (id: string): Promise<z.infer<typeof pcDetailSchema>> =>
     request(`/pcs/${encodeURIComponent(id)}`, pcDetailSchema),
+
+  inventory: (filters: InventoryFilters = {}): Promise<z.infer<typeof assetsSchema>> =>
+    request(
+      `/inventory${queryString({
+        q: filters.q,
+        category: filterValue(filters.category),
+        state: filterValue(filters.state),
+        pc_id: filters.pcId,
+        attention: filters.attention === true ? "true" : undefined,
+        sort: filters.sort,
+        dir: filters.dir,
+        limit: filters.limit,
+        offset: filters.offset,
+      })}`,
+      assetsSchema,
+    ),
+
+  registerAsset: (input: RegisterAssetInput): Promise<z.infer<typeof assetSchema>> =>
+    request("/inventory", assetSchema, {
+      method: "POST",
+      body: JSON.stringify({
+        label: input.label,
+        category: input.category,
+        serial: input.serial,
+        notes: input.notes,
+        pc_id: input.pcId,
+        device_id: input.deviceId,
+      }),
+    }),
+
+  updateAsset: (id: string, input: UpdateAssetInput): Promise<z.infer<typeof assetSchema>> =>
+    request(`/inventory/${encodeURIComponent(id)}`, assetSchema, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  assignAsset: (id: string, pcId: string): Promise<z.infer<typeof assetSchema>> =>
+    request(`/inventory/${encodeURIComponent(id)}/assign`, assetSchema, {
+      method: "POST",
+      body: JSON.stringify({ pc_id: pcId }),
+    }),
+
+  unassignAsset: (id: string): Promise<z.infer<typeof assetSchema>> =>
+    request(`/inventory/${encodeURIComponent(id)}/unassign`, assetSchema, { method: "POST" }),
+
+  retireAsset: (id: string): Promise<z.infer<typeof assetSchema>> =>
+    request(`/inventory/${encodeURIComponent(id)}/retire`, assetSchema, { method: "POST" }),
+
+  restoreAsset: (id: string): Promise<z.infer<typeof assetSchema>> =>
+    request(`/inventory/${encodeURIComponent(id)}/restore`, assetSchema, { method: "POST" }),
 
   events: (filters: EventFilters = {}): Promise<z.infer<typeof eventsSchema>> =>
     request(`/events${eventQuery(filters)}`, eventsSchema),

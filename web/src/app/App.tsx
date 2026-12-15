@@ -33,6 +33,9 @@ const AlertDetailPage = lazy(() =>
 const FleetPage = lazy(() =>
   import("../routes/FleetPage").then((module) => ({ default: module.FleetPage })),
 );
+const InventoryPage = lazy(() =>
+  import("../routes/InventoryPage").then((module) => ({ default: module.InventoryPage })),
+);
 const PcDetailPage = lazy(() =>
   import("../routes/PcDetailPage").then((module) => ({ default: module.PcDetailPage })),
 );
@@ -69,6 +72,7 @@ export function AppRoutes() {
           <Route path="/alerts/:id" element={<AlertDetailPage />} />
           <Route path="/pcs" element={<FleetPage />} />
           <Route path="/pcs/:id" element={<PcDetailPage />} />
+          <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/rules" element={<RulesPage />} />
           <Route path="/audit" element={<AuditPage />} />

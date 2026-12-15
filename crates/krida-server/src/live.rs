@@ -136,6 +136,18 @@ pub enum LiveEvent {
         /// Stable code for diagnostics.
         reason: &'static str,
     },
+    /// Fleet data changed: an asset was registered, edited, assigned or retired,
+    /// or a PC was revoked.
+    ///
+    /// It carries no payload on purpose. The inventory list is a query over two
+    /// tables and a derived observation; reproducing that in a push message
+    /// would be a second implementation that drifts. The scope says which
+    /// queries to invalidate, and the client refetches them.
+    #[serde(rename = "fleet.changed")]
+    FleetChanged {
+        /// Stable code naming what changed, for diagnostics only.
+        scope: &'static str,
+    },
 }
 
 /// A ticket waiting to be redeemed.
@@ -301,6 +313,15 @@ pub async fn announce_created(state: &AppState, alert_id: AlertId) {
 /// Announces an alert whose state changed.
 pub async fn announce_updated(state: &AppState, alert_id: AlertId) {
     announce(state, alert_id, |alert| LiveEvent::AlertUpdated { alert }).await;
+}
+
+/// Announces that fleet data changed.
+///
+/// `scope` names the affected area (`assets`, `pcs`) and is a code, not a
+/// sentence: it is logged and used by the dashboard only to decide what to
+/// refetch, so it must not be built from user input.
+pub fn announce_fleet(state: &AppState, scope: &'static str) {
+    state.live.publish(LiveEvent::FleetChanged { scope });
 }
 
 async fn announce(state: &AppState, alert_id: AlertId, wrap: fn(AlertNotice) -> LiveEvent) {

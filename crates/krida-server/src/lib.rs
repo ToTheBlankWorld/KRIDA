@@ -5,6 +5,7 @@
 //! other lives here, behind authentication and an audited write path.
 
 pub mod alerts;
+pub mod assets;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -12,6 +13,7 @@ pub mod engine;
 pub mod error;
 pub mod extract;
 pub mod live;
+pub mod paging;
 pub mod pki;
 pub mod routes;
 pub mod state;

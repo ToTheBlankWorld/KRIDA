@@ -62,6 +62,18 @@ describe("live message contract", () => {
     expect(liveMessageSchema.parse({ type: "resync", reason: "lagged" }).type).toBe("resync");
   });
 
+  it("accepts a fleet change with its scope", () => {
+    // The scope is a hint for the cache, not a row: the dashboard reloads the
+    // queries it owns and never renders this message itself.
+    const parsed = liveMessageSchema.parse({ type: "fleet.changed", scope: "assets" });
+    expect(parsed.type).toBe("fleet.changed");
+    if (parsed.type === "fleet.changed") expect(parsed.scope).toBe("assets");
+  });
+
+  it("refuses a fleet change with no scope", () => {
+    expect(() => liveMessageSchema.parse({ type: "fleet.changed" })).toThrowError();
+  });
+
   it("refuses a notice that lost its identifier", () => {
     const withoutId: Record<string, unknown> = { ...ALERT_CREATED.alert };
     delete withoutId["id"];

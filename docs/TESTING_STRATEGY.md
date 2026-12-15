@@ -230,6 +230,37 @@ alone.
   a green browser run says nothing about what the server would do under a second tenant. Both are needed,
   and neither substitutes for the other.
 
+### 3.10 The asset register (Stage 08)
+
+A register has one property that ordinary CRUD tests miss: the answer depends on two tables that are never
+updated together. `assets` is what the venue owns; `devices` is what the agents report. Nothing forces them
+to agree, and the disagreement — in stock but plugged in, assigned but reported nowhere, assigned here and
+reported elsewhere — is the product. The method follows from that.
+
+- **Observation is derived, so it is asserted from the fleet side.** `a_registered_serial_is_matched_against_what_the_agents_report`
+  enrols two PCs, has Bravo ingest a `serial:KB-001` device, registers `kb-001` and asserts
+  `observation=plugged_in` with `seen_pc_name=Bravo-Desk`; assigning it to Bravo flips it to `in_place` and
+  clears `needs_attention`; assigning it to Alpha makes it `moved`. Nothing in the test writes an
+  observation, because there is no column to write.
+- **The badge and the filter are the same rule, and the suite says so.** The `attention=true` list is
+  compared against the rows that report `needs_attention`, and the row must leave the filter once it is
+  assigned where it actually is. This is the one place where a SQL predicate and a Rust function have to
+  agree, and agreement is a test rather than a comment (`count_assets` also reuses the join, so the pager
+  cannot disagree with its own rows).
+- **The lifecycle is a state machine, and the conflicts are the test.** Retiring an assigned unit is 409
+  `asset_assigned`; assigning a retired one is 409 `asset_retired`; a second live unit with the same serial
+  (in any case) is 409 `serial_taken`; an unknown asset is 404. Each mutation must appear in the audit
+  trail with its actor.
+- **The identity boundary is tested, not assumed.** A `topology:` device has no serial, so it cannot be
+  pre-filled into the register (`device_has_no_serial`) — a row created from it could never be confirmed —
+  while a hand-catalogued unit is accepted with `serial: null` and reads `unobservable`.
+- **The browser run proves the screen.** The Stage 08 smoke run signs in against the debug server on
+  `127.0.0.1:18080` with a 100-PC, 198-device, 100-asset fixture seeded through the product's own
+  enrolment, ingest and inventory APIs. It asserts: the list renders 100 units across four pages; the
+  `attention` filter narrows 100 → 98 and drops to 97 after an assignment made in the UI; the assign
+  dialog lists every enrolled PC; the toast names the PC; the PC detail page shows the unit as
+  `In place`; and `/inventory?pc_id=…` narrows to one row.
+
 ---
 
 ## 4. Security testing
@@ -420,8 +451,44 @@ Two metrics, two methods, and neither is a claim about venue Wi-Fi.
 - **What it says and does not say.** It says the shell paints quickly from a local server with no network
   in between. It does not say a venue laptop on Wi-Fi sees 84 ms: the server does not compress static
   assets yet (D-040), so the same build would move ~583 KiB where the gzipped bundle is ~173 KiB. The
-  gzip limitation is recorded in `PROJECT_STATUS.md` §10 and is a serving optimisation, not a stage
+  gzip limitation is recorded in `PROJECT_STATUS.md` §11 and is a serving optimisation, not a stage
   requirement.
+
+### 5.8 Inventory list latency (Stage 08)
+
+**Method.** The Stage 08 fixture is built through the product's own APIs — 98 PCs enrolled with an
+enrolment token each, two device events and one heartbeat per PC, and 100 peripherals registered through
+`POST /inventory` — so the rows have exactly the shape an operator's rows have. Each endpoint is then
+requested nine times with a real session cookie over loopback, and the median, p90 and max are reported
+from the wall-clock time of the whole HTTP call (session lookup, SQL, JSON, transfer).
+
+**Context.** 2026-12-15, Windows 11 x64, **debug** build, Intel Xeon E-2146G, 31.8 GiB RAM, PostgreSQL 16
+in Docker on loopback, 100 PCs / 198 devices / 100 assets.
+
+| Endpoint | Median | p90 | Max |
+| --- | --- | --- | --- |
+| `GET /pcs?limit=50` | 31 ms | 40 ms | 52 ms |
+| `GET /pcs?limit=50&sort=last_seen&dir=desc` | 21 ms | 28 ms | 30 ms |
+| `GET /inventory?limit=50` | 42 ms | 52 ms | 53 ms |
+| `GET /inventory?limit=50&attention=true` | 39 ms | 52 ms | 58 ms |
+| `GET /inventory?limit=50&category=keyboard` | 25 ms | 27 ms | 27 ms |
+| `GET /alerts?limit=50&state=open` | 23 ms | 27 ms | 39 ms |
+| `GET /overview` | 5 ms | 16 ms | 19 ms |
+
+**What it found.** The unfiltered inventory page was **93 ms** median on the first run, against 31 ms for
+the same page filtered by category. Migration `0006_inventory_lookup.sql` added
+`devices_stable_key_lower_idx`, and the median fell to **42 ms** on the same fixture. That is a real
+improvement measured twice, not an estimate.
+
+The plan explains both numbers, and it can be reproduced on the fixture without touching the measurement:
+`EXPLAIN (ANALYZE, BUFFERS)` runs the lateral serial lookup once per asset (100 loops). Unavailable to the
+planner — `enable_indexscan` and `enable_bitmapscan` off — it is `Seq Scan on devices` with
+`Rows Removed by Filter: 197` on every loop: 35 ms of SQL, growing with devices × assets. With the index it
+is `Index Scan using devices_stable_key_lower_idx`, one row per loop: 19 ms of SQL. The HTTP medians above
+are larger because they include session lookup, JSON and the round trip.
+
+**What it does not measure.** A release build, TLS, a cold cache, or a venue with 200 assets. The absolute
+numbers are a debug-build floor on one machine; the comparison between 93 ms and 42 ms is the finding.
 
 ---
 
@@ -451,7 +518,11 @@ Windows and Linux runners both execute the portable crates. The full workspace r
 - Fixtures live under `crates/*/tests/fixtures` and are reviewed like source.
 - Device fixtures are anonymised captures of real enumeration output.
 - No real credential, serial number belonging to a third party, or personal data is committed.
-- The seeded 100-PC dataset used for UI and load verification is generated deterministically from a fixed seed so that screenshots are reproducible.
+- The seeded 100-PC dataset used for UI and load verification is generated **through the product's own APIs**
+  (enrolment token → register → events → heartbeat, then `POST /inventory`), not by inserting rows: a
+  fixture written by hand can have a shape the product never produces. Names, serials and categories follow
+  a fixed pattern (`PC-PERF-001`, `PERF-KEYBOARD-005`), so screenshots and SQL plans are comparable across
+  runs; identifiers are minted by the server and differ.
 
 ---
 

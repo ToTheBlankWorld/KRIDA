@@ -1,39 +1,94 @@
 import { useQuery } from "@tanstack/react-query";
-import { ShieldCheck } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
+import { ShieldCheck, X } from "lucide-react";
+import { Link } from "react-router";
 
 import { PageHeader } from "../components/PageHeader";
 import { SeverityBadge, AlertStateBadge } from "../components/alerts/badges";
+import { Button } from "../components/ui/button";
+import { Pagination } from "../components/ui/pagination";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { FilterBar, Select } from "../components/ui/toolbar";
 import { queryKeys } from "../app/query";
 import { api } from "../lib/api/client";
-import type { AlertState } from "../lib/api/schemas";
-import { cn } from "../lib/cn";
-import { formatRelative } from "../lib/format";
+import type { AlertFilters } from "../lib/api/client";
+import type { AlertState, Severity } from "../lib/api/schemas";
+import { formatRelative, humanise } from "../lib/format";
+import { readNumberParam } from "../lib/urlFilters";
+import { useUrlFilters } from "../lib/useUrlFilters";
 
-const FILTERS: Array<{ value: AlertState | "all"; label: string }> = [
+const PAGE_SIZE = 25;
+
+const STATES = [
   { value: "open", label: "Open" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "resolved", label: "Resolved" },
-  { value: "all", label: "All" },
-];
+  { value: "all", label: "Any state" },
+] as const;
 
-function currentFilter(value: string | null): AlertState | "all" {
-  return value === "acknowledged" || value === "resolved" || value === "all"
-    ? value
-    : "open";
+const SEVERITIES = [
+  { value: "all", label: "Any severity" },
+  { value: "critical", label: "Critical" },
+  { value: "warning", label: "Warning" },
+  { value: "info", label: "Info" },
+] as const;
+
+/**
+ * The alert kinds the engine can raise.
+ *
+ * A fixed list rather than free text: the server rejects an unknown kind with
+ * `invalid_query`, so a typo in a filter would be an error page rather than an
+ * empty list.
+ */
+const KINDS = [
+  "peripheral_removed",
+  "repeated_removals",
+  "unknown_device",
+  "pc_offline",
+  "peripheral_moved",
+  "tamper_suspected",
+] as const;
+
+function stateOrOpen(value: string): AlertState | "all" {
+  return value === "acknowledged" || value === "resolved" || value === "all" ? value : "open";
+}
+
+function severityOrAll(value: string): Severity | "all" {
+  return value === "critical" || value === "warning" || value === "info" ? value : "all";
 }
 
 /** The alert centre: one filtered page of alerts at a time. */
 export function AlertsPage() {
-  const [params, setParams] = useSearchParams();
-  const filter = currentFilter(params.get("state"));
+  const { params, get, set } = useUrlFilters();
 
-  const alerts = useQuery({
-    queryKey: queryKeys.alerts(filter),
-    queryFn: () => api.alerts(filter === "all" ? undefined : filter),
+  const state = stateOrOpen(get("state"));
+  const severity = severityOrAll(get("severity"));
+  const kind = get("kind");
+  const pcId = get("pc_id");
+  const offset = readNumberParam(params, "offset", 0);
+
+  // The PC filter needs names, not ids: an operator looking for a machine does
+  // not want to paste a UUID. The same cached list the fleet screen uses.
+  const pcs = useQuery({
+    queryKey: queryKeys.pcs({ limit: 200 }),
+    queryFn: () => api.pcs({ limit: 200 }),
   });
+
+  const filters: AlertFilters = {
+    state,
+    severity: severity === "all" ? undefined : severity,
+    kind: kind === "" ? undefined : kind,
+    pcId: pcId === "" ? undefined : pcId,
+    limit: PAGE_SIZE,
+    offset,
+  };
+  const alerts = useQuery({
+    queryKey: queryKeys.alerts(filters),
+    queryFn: () => api.alerts(filters),
+  });
+
+  const narrowed = severity !== "all" || kind !== "" || pcId !== "";
+  const filtered = narrowed || state !== "open";
 
   return (
     <>
@@ -42,36 +97,53 @@ export function AlertsPage() {
         description="Every alert raised by the rule engine, with the state an operator left it in. New alerts appear here live."
       />
 
-      <div
-        role="group"
-        aria-label="Filter alerts by state"
-        className="mb-4 inline-flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-1"
-      >
-        {FILTERS.map((entry) => {
-          const active = entry.value === filter;
-          return (
-            <button
-              key={entry.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setParams(entry.value === "open" ? {} : { state: entry.value }, {
-                  replace: true,
-                });
-              }}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                active
-                  ? "bg-surface-2 text-text shadow-sm"
-                  : "text-muted hover:text-text",
-              )}
-            >
-              {entry.label}
-            </button>
-          );
-        })}
-      </div>
+      <FilterBar label="Filter alerts">
+        <Select
+          label="State"
+          value={state}
+          options={STATES}
+          onChange={(value) => set({ state: value === "open" ? null : value, offset: 0 })}
+        />
+        <Select
+          label="Severity"
+          value={severity}
+          options={SEVERITIES}
+          onChange={(value) => set({ severity: value === "all" ? null : value, offset: 0 })}
+        />
+        <Select
+          label="Kind"
+          value={kind}
+          options={[
+            { value: "", label: "Any kind" },
+            ...KINDS.map((code) => ({ value: code, label: humanise(code) })),
+          ]}
+          onChange={(value) => set({ kind: value === "" ? null : value, offset: 0 })}
+        />
+        <Select
+          label="PC"
+          value={pcId}
+          options={[
+            { value: "", label: "Any PC" },
+            ...(pcs.data?.pcs ?? []).map((pc) => ({ value: pc.id, label: pc.name })),
+          ]}
+          onChange={(value) => set({ pc_id: value === "" ? null : value, offset: 0 })}
+        />
+        {filtered && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => set({ severity: null, kind: null, pc_id: null, state: null, offset: 0 })}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+            Clear filters
+          </Button>
+        )}
+        {alerts.data !== undefined && (
+          <span className="ml-auto text-xs text-muted" role="status">
+            {alerts.data.total} {alerts.data.total === 1 ? "alert" : "alerts"}
+          </span>
+        )}
+      </FilterBar>
 
       {alerts.isPending ? (
         <LoadingState label="Loading alerts" />
@@ -81,16 +153,31 @@ export function AlertsPage() {
         <EmptyState
           icon={<ShieldCheck className="size-6" />}
           title={
-            filter === "open"
-              ? "No open alerts"
-              : filter === "all"
-                ? "No alerts have been raised yet"
-                : `No ${filter} alerts`
+            narrowed
+              ? "No alert matches these filters"
+              : state === "open"
+                ? "No open alerts"
+                : state === "all"
+                  ? "No alerts have been raised yet"
+                  : `No ${state} alerts`
           }
           description={
-            filter === "open"
-              ? "Everything the rule engine knows about has been dealt with."
-              : "Alerts stay here for the retention period, including ones that were resolved."
+            narrowed
+              ? "Nothing matches the current severity, kind and PC. Clear the filters to see the whole queue."
+              : "Everything the rule engine knows about has been dealt with. Alerts stay here for the retention period, including ones that were resolved."
+          }
+          action={
+            filtered ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  set({ severity: null, kind: null, pc_id: null, state: null, offset: 0 })
+                }
+              >
+                Clear filters
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -142,6 +229,13 @@ export function AlertsPage() {
               ))}
             </Tbody>
           </Table>
+          <Pagination
+            total={alerts.data.total}
+            limit={alerts.data.limit}
+            offset={alerts.data.offset}
+            onChange={(next) => set({ offset: next === 0 ? null : next })}
+            noun="alerts"
+          />
         </div>
       )}
     </>

@@ -84,7 +84,12 @@ export const alertSchema = z.object({
 
 export type Alert = z.infer<typeof alertSchema>;
 
-export const alertsSchema = z.object({ alerts: z.array(alertSchema) });
+export const alertsSchema = z.object({
+  alerts: z.array(alertSchema),
+  total: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
 
 export const transitionSchema = z.object({
   from: alertStateSchema,
@@ -169,7 +174,81 @@ export const pcSummarySchema = z.object({
 
 export type PcSummary = z.infer<typeof pcSummarySchema>;
 
-export const pcsSchema = z.object({ pcs: z.array(pcSummarySchema) });
+export const pcsSchema = z.object({
+  pcs: z.array(pcSummarySchema),
+  total: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
+
+export const DEVICE_CATEGORIES = [
+  "mouse",
+  "keyboard",
+  "headset",
+  "controller",
+  "webcam",
+  "storage",
+  "printer",
+  "network_adapter",
+  "audio",
+  "hub",
+  "receiver",
+  "other",
+] as const;
+
+export const deviceCategorySchema = z.enum(DEVICE_CATEGORIES);
+
+export type DeviceCategory = z.infer<typeof deviceCategorySchema>;
+
+export const assetStateSchema = z.enum(["in_stock", "assigned", "retired"]);
+export type AssetState = z.infer<typeof assetStateSchema>;
+
+/**
+ * How the register and the fleet currently disagree, derived by the server.
+ *
+ * The codes are a contract: an unknown one is a contract violation, not a badge
+ * to guess a colour for.
+ */
+export const assetObservationSchema = z.enum([
+  "in_stock",
+  "in_place",
+  "missing",
+  "moved",
+  "plugged_in",
+  "retired",
+  "unobservable",
+]);
+export type AssetObservation = z.infer<typeof assetObservationSchema>;
+
+export const assetSchema = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  category: deviceCategorySchema,
+  serial: z.string().nullable(),
+  notes: z.string().nullable(),
+  state: assetStateSchema,
+  state_label: z.string().nullable(),
+  observation: assetObservationSchema,
+  needs_attention: z.boolean(),
+  pc_id: z.uuid().nullable(),
+  pc_name: z.string().nullable(),
+  assigned_at: z.string().nullable(),
+  seen_pc_id: z.uuid().nullable(),
+  seen_pc_name: z.string().nullable(),
+  seen_pc_count: z.number(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  retired_at: z.string().nullable(),
+});
+
+export type Asset = z.infer<typeof assetSchema>;
+
+export const assetsSchema = z.object({
+  assets: z.array(assetSchema),
+  total: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
 
 export const deviceSchema = z.object({
   id: z.uuid(),
@@ -192,6 +271,19 @@ export const pcEventSchema = z.object({
   occurred_at: z.string(),
 });
 
+/** The register as it applies to one PC. */
+export const pcAssetSchema = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  category: deviceCategorySchema,
+  serial: z.string().nullable(),
+  state: assetStateSchema,
+  observation: assetObservationSchema,
+  assigned_at: z.string().nullable(),
+});
+
+export type PcAsset = z.infer<typeof pcAssetSchema>;
+
 export const pcDetailSchema = z.object({
   pc: z.object({
     id: z.uuid(),
@@ -205,6 +297,7 @@ export const pcDetailSchema = z.object({
     revoked_at: z.string().nullable(),
   }),
   devices: z.array(deviceSchema),
+  assets: z.array(pcAssetSchema),
   events: z.array(pcEventSchema),
 });
 
@@ -277,6 +370,10 @@ export const liveMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("resync"),
     reason: z.string(),
+  }),
+  z.object({
+    type: z.literal("fleet.changed"),
+    scope: z.string(),
   }),
 ]);
 

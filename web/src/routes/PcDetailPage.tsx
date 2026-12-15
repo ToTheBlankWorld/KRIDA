@@ -1,9 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Monitor, Usb } from "lucide-react";
+import { ArrowLeft, Monitor, PackagePlus, Usb } from "lucide-react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { PageHeader } from "../components/PageHeader";
+import { AssetStateBadge, ObservationBadge } from "../components/inventory/badges";
+import { AssetDialog } from "../components/inventory/AssetDialog";
+import type { RegisterPrefill } from "../components/inventory/AssetDialog";
+import { useAuth } from "../app/auth";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { Card, CardHeader } from "../components/ui/card";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
@@ -11,9 +17,17 @@ import { queryKeys } from "../app/query";
 import { api } from "../lib/api/client";
 import { formatDateTime, formatRelative, humanise } from "../lib/format";
 
-/** One PC: its vitals, the peripherals it reports, and its recent events. */
+/** The serial a device reports, or an empty string when its identity is weaker. */
+function deviceSerial(stableKey: string): string {
+  const [tier, ...rest] = stableKey.split(":");
+  return tier === "serial" ? rest.join(":") : "";
+}
+
+/** One PC: its vitals, the peripherals it reports, the register, and its recent events. */
 export function PcDetailPage() {
   const { id = "" } = useParams();
+  const { can } = useAuth();
+  const [prefill, setPrefill] = useState<RegisterPrefill | null>(null);
   const detail = useQuery({
     queryKey: queryKeys.pc(id),
     queryFn: () => api.pc(id),
@@ -25,7 +39,11 @@ export function PcDetailPage() {
     return <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />;
   }
 
-  const { pc, devices, events } = detail.data;
+  const { pc, devices, assets, events } = detail.data;
+  const canManage = can("manage_devices");
+  const registeredSerials = new Set(
+    assets.map((asset) => (asset.serial ?? "").toLowerCase()).filter((serial) => serial !== ""),
+  );
 
   return (
     <>
@@ -99,35 +117,131 @@ export function PcDetailPage() {
                   <Th className="w-32">Port</Th>
                   <Th className="w-44">Last seen</Th>
                   <Th className="w-40">Identity</Th>
+                  {canManage && <Th className="w-28">Register</Th>}
                 </tr>
               </Thead>
               <Tbody>
-                {devices.map((device) => (
-                  <Tr key={device.id}>
-                    <Td>
-                      <span className="block text-sm text-text">{device.name}</span>
+                {devices.map((device) => {
+                  const serial = deviceSerial(device.stable_key);
+                  const registered = serial !== "" && registeredSerials.has(serial.toLowerCase());
+                  return (
+                    <Tr key={device.id}>
+                      <Td>
+                        <span className="block text-sm text-text">{device.name}</span>
+                        <span className="numeric mt-0.5 block text-[11px] text-muted">
+                          {device.stable_key}
+                        </span>
+                      </Td>
+                      <Td>
+                        <span className="text-xs text-muted">{humanise(device.category)}</span>
+                      </Td>
+                      <Td>
+                        <Badge tone={device.present ? "success" : "neutral"} dot>
+                          {device.present ? "present" : "absent"}
+                        </Badge>
+                      </Td>
+                      <Td>
+                        <span className="text-xs text-muted">{device.port ?? "—"}</span>
+                      </Td>
+                      <Td>
+                        <span className="text-xs text-muted">{formatRelative(device.last_seen)}</span>
+                      </Td>
+                      <Td>
+                        <span className="numeric text-[11px] text-muted">
+                          {device.vendor_id ?? "—"}:{device.product_id ?? "—"}
+                        </span>
+                      </Td>
+                      {canManage && (
+                        <Td>
+                          {registered ? (
+                            <Badge tone="neutral">In register</Badge>
+                          ) : serial === "" ? (
+                            // Nothing to match on: a port-only device cannot be
+                            // tracked across machines, so registering it would
+                            // create a row the register could never verify.
+                            <span className="text-[11px] text-muted" title="No serial reported">
+                              No serial
+                            </span>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() =>
+                                setPrefill({
+                                  deviceId: device.id,
+                                  label: device.name,
+                                  category: device.category,
+                                  serial,
+                                  pcId: pc.id,
+                                  pcName: pc.name,
+                                })
+                              }
+                            >
+                              <PackagePlus className="size-3.5" aria-hidden="true" />
+                              Register
+                            </Button>
+                          )}
+                        </Td>
+                      )}
+                    </Tr>
+                  );
+                })}
+              </Tbody>
+            </Table>
+          )}
+        </div>
+      </Card>
+
+      <Card className="mt-4">
+        <CardHeader
+          title="Registered to this PC"
+          description="The units the register assigns here, with what the fleet says about each."
+          actions={
+            <Link
+              to={`/inventory?pc_id=${pc.id}`}
+              className="text-xs text-muted hover:text-text focus-visible:outline-none focus-visible:underline"
+            >
+              Open inventory
+            </Link>
+          }
+        />
+        <div className="p-2">
+          {assets.length === 0 ? (
+            <EmptyState
+              title="Nothing is assigned here"
+              description="Register a peripheral the fleet reports, or assign one from the inventory."
+            />
+          ) : (
+            <Table>
+              <Thead>
+                <tr>
+                  <Th>Peripheral</Th>
+                  <Th className="w-32">Category</Th>
+                  <Th className="w-28">State</Th>
+                  <Th className="w-44">Observation</Th>
+                  <Th className="w-40">Assigned</Th>
+                </tr>
+              </Thead>
+              <Tbody>
+                {assets.map((asset) => (
+                  <Tr key={asset.id}>
+                    <Td className="whitespace-nowrap">
+                      <span className="block text-sm text-text">{asset.label}</span>
                       <span className="numeric mt-0.5 block text-[11px] text-muted">
-                        {device.stable_key}
+                        {asset.serial ?? "No serial"}
                       </span>
                     </Td>
                     <Td>
-                      <span className="text-xs text-muted">{humanise(device.category)}</span>
+                      <span className="text-xs text-muted">{humanise(asset.category)}</span>
                     </Td>
                     <Td>
-                      <Badge tone={device.present ? "success" : "neutral"} dot>
-                        {device.present ? "present" : "absent"}
-                      </Badge>
+                      <AssetStateBadge state={asset.state} />
                     </Td>
                     <Td>
-                      <span className="text-xs text-muted">{device.port ?? "—"}</span>
+                      <ObservationBadge observation={asset.observation} />
                     </Td>
                     <Td>
-                      <span className="text-xs text-muted">{formatRelative(device.last_seen)}</span>
-                    </Td>
-                    <Td>
-                      <span className="numeric text-[11px] text-muted">
-                        {device.vendor_id ?? "—"}:{device.product_id ?? "—"}
-                      </span>
+                      <span className="text-xs text-muted">{formatDateTime(asset.assigned_at)}</span>
                     </Td>
                   </Tr>
                 ))}
@@ -163,6 +277,15 @@ export function PcDetailPage() {
           )}
         </div>
       </Card>
+
+      {prefill !== null && (
+        <AssetDialog
+          prefill={prefill}
+          onOpenChange={(open) => {
+            if (!open) setPrefill(null);
+          }}
+        />
+      )}
     </>
   );
 }

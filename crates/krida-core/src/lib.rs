@@ -10,6 +10,7 @@
 #![deny(missing_debug_implementations)]
 
 pub mod alert;
+pub mod asset;
 pub mod classify;
 pub mod device;
 pub mod error;

@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use krida_core::alert::AlertState;
 use krida_core::device::{DeviceSnapshot, IdentityTier};
 use krida_core::event::DeviceEvent;
-use krida_core::ids::{AlertId, DeviceId, EventId, PcId, SessionId, UserId};
+use krida_core::ids::{AlertId, AssetId, DeviceId, EventId, PcId, SessionId, UserId};
 use krida_core::rbac::Role;
 use sqlx::PgPool;
 use sqlx::Row;
@@ -622,6 +622,42 @@ pub async fn list_devices(pool: &PgPool, pc_id: PcId) -> anyhow::Result<Vec<Devi
         .collect())
 }
 
+/// Reads one peripheral by identifier, with the PC it belongs to.
+///
+/// Registration from a seen device needs the owning PC, which the list query
+/// does not carry, so the identifier is returned beside the record rather than
+/// bolted onto [`DeviceRecord`] where every other caller would ignore it.
+pub async fn get_device(
+    pool: &PgPool,
+    device_id: DeviceId,
+) -> anyhow::Result<Option<(PcId, DeviceRecord)>> {
+    let row = sqlx::query(
+        "SELECT pc_id, id, stable_key, tier, category, name, vendor_id, product_id, port, present, first_seen, last_seen \
+         FROM devices WHERE id = $1",
+    )
+    .bind(device_id.as_uuid())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| {
+        (
+            PcId::from_uuid(row.get("pc_id")),
+            DeviceRecord {
+                id: DeviceId::from_uuid(row.get("id")),
+                stable_key: row.get("stable_key"),
+                tier: row.get("tier"),
+                category: row.get("category"),
+                name: row.get("name"),
+                vendor_id: row.get("vendor_id"),
+                product_id: row.get("product_id"),
+                port: row.get("port"),
+                present: row.get("present"),
+                first_seen: row.get("first_seen"),
+                last_seen: row.get("last_seen"),
+            },
+        )
+    }))
+}
+
 /// Sets whether a device is currently attached, and records when it went away.
 ///
 /// `absent_since` is the input to the verification window: the removal alert is
@@ -651,6 +687,474 @@ pub async fn set_device_presence(
     Ok(())
 }
 
+// --- Asset register (stage 08) --------------------------------------------
+//
+// An asset is what the venue owns; a device is what an agent saw. The link is
+// the serial number: the agent's `serial:` identity tier and the register's
+// serial are normalised by the same function in `krida_core::device`, so a match
+// is a text comparison rather than a guess about ports.
+
+/// One registered peripheral, with where the fleet currently reports it.
+#[derive(Debug, Clone)]
+pub struct AssetRecord {
+    /// Identifier.
+    pub id: AssetId,
+    /// Operator-facing name, for example `KB-04`.
+    pub label: String,
+    /// Category code.
+    pub category: String,
+    /// Normalised serial, when the unit exposes one.
+    pub serial: Option<String>,
+    /// Free-form operator note.
+    pub notes: Option<String>,
+    /// `in_stock`, `assigned` or `retired`.
+    pub state: String,
+    /// The PC it is assigned to, if any.
+    pub pc_id: Option<PcId>,
+    /// That PC's name, joined for display.
+    pub pc_name: Option<String>,
+    /// When it was assigned.
+    pub assigned_at: Option<DateTime<Utc>>,
+    /// When it was registered.
+    pub created_at: DateTime<Utc>,
+    /// Last change.
+    pub updated_at: DateTime<Utc>,
+    /// When it was retired.
+    pub retired_at: Option<DateTime<Utc>>,
+    /// The PC whose agent currently reports the serial as present.
+    pub seen_pc_id: Option<PcId>,
+    /// That PC's name.
+    pub seen_pc_name: Option<String>,
+    /// How many PCs report the same serial as present.
+    ///
+    /// Normally 1 or 0. A larger number means a cloned serial, which the
+    /// dashboard shows rather than silently picking one of them.
+    pub seen_pc_count: i64,
+}
+
+/// Which column the inventory list is ordered by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AssetSort {
+    /// Label, case-insensitive (default).
+    #[default]
+    Label,
+    /// Category code.
+    Category,
+    /// Lifecycle state.
+    State,
+    /// Assignment time.
+    Assigned,
+    /// Registration time.
+    Registered,
+}
+
+impl AssetSort {
+    /// Parses a wire code.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "label" => Some(Self::Label),
+            "category" => Some(Self::Category),
+            "state" => Some(Self::State),
+            "assigned" => Some(Self::Assigned),
+            "registered" => Some(Self::Registered),
+            _ => None,
+        }
+    }
+
+    /// The `ORDER BY` tail for this column and direction.
+    const fn order_by(self, descending: bool) -> &'static str {
+        match self {
+            Self::Label if descending => "lower(a.label) DESC, a.id ASC",
+            Self::Label => "lower(a.label) ASC, a.id ASC",
+            Self::Category if descending => "a.category DESC, lower(a.label) ASC, a.id ASC",
+            Self::Category => "a.category ASC, lower(a.label) ASC, a.id ASC",
+            Self::State if descending => "a.state DESC, lower(a.label) ASC, a.id ASC",
+            Self::State => "a.state ASC, lower(a.label) ASC, a.id ASC",
+            Self::Assigned if descending => "a.assigned_at DESC NULLS LAST, a.id ASC",
+            Self::Assigned => "a.assigned_at ASC NULLS LAST, a.id ASC",
+            Self::Registered if descending => "a.created_at DESC, a.id ASC",
+            Self::Registered => "a.created_at ASC, a.id ASC",
+        }
+    }
+}
+
+/// Filters and paging for the inventory list.
+#[derive(Debug, Clone)]
+pub struct AssetFilter {
+    /// Case-insensitive substring matched against label and serial.
+    pub search: Option<String>,
+    /// Category code.
+    pub category: Option<String>,
+    /// State code.
+    pub state: Option<String>,
+    /// Restrict to the assets assigned to one PC.
+    pub pc_id: Option<PcId>,
+    /// Restrict to the rows the register and the fleet disagree about.
+    ///
+    /// The predicate states the same rule as [`krida_core::asset::observe`] in
+    /// SQL so paging and the derived badge agree; the integration suite checks
+    /// that they do, because two statements of one rule is exactly how a
+    /// "needs attention" list ends up disagreeing with its own rows.
+    pub attention: bool,
+    /// Column to order by.
+    pub sort: AssetSort,
+    /// Descending when true.
+    pub descending: bool,
+    /// Rows per page.
+    pub limit: i64,
+    /// Rows to skip.
+    pub offset: i64,
+}
+
+impl Default for AssetFilter {
+    fn default() -> Self {
+        Self {
+            search: None,
+            category: None,
+            state: None,
+            pc_id: None,
+            attention: false,
+            sort: AssetSort::Label,
+            descending: false,
+            limit: 50,
+            offset: 0,
+        }
+    }
+}
+
+/// The lateral join that answers "where is this serial right now".
+///
+/// A per-row query would make a 200-asset inventory cost 200 round trips, and a
+/// join to `devices` alone would multiply the asset row by every machine that
+/// reports the same serial. `count(*) OVER ()` before `LIMIT 1` keeps one row
+/// while still carrying how many machines claim the serial, which is what makes a
+/// cloned serial visible instead of silently choosing one machine.
+const ASSET_SEEN_JOIN: &str = "LEFT JOIN LATERAL ( \
+         SELECT d.pc_id, sp.name AS pc_name, count(*) OVER () AS n \
+         FROM devices d JOIN pcs sp ON sp.id = d.pc_id \
+         WHERE a.serial IS NOT NULL AND d.present \
+           AND lower(d.stable_key) = 'serial:' || lower(a.serial) \
+         ORDER BY lower(sp.name) ASC, sp.id ASC \
+         LIMIT 1 \
+     ) seen ON true";
+
+/// The select every asset query starts from, including the lateral join.
+///
+/// A function rather than a `const` so the join text exists once: the count needs
+/// the same join and the same predicate, and a `concat!` cannot take a constant.
+fn asset_select() -> String {
+    format!(
+        "SELECT a.id, a.label, a.category, a.serial, a.notes, a.state, \
+         a.pc_id, p.name AS pc_name, a.assigned_at, a.created_at, a.updated_at, a.retired_at, \
+         seen.pc_id AS seen_pc_id, seen.pc_name AS seen_pc_name, coalesce(seen.n, 0) AS seen_pc_count \
+         FROM assets a LEFT JOIN pcs p ON p.id = a.pc_id {ASSET_SEEN_JOIN}"
+    )
+}
+
+/// The `WHERE` clause shared by the inventory page and its count.
+///
+/// `$5` is the "needs attention" switch. The expression is deliberately the same
+/// rule as [`krida_core::asset::observe`]: retired and serial-less rows never
+/// need attention, an assigned unit is in trouble when no PC reports it or a
+/// different one does, and stock equipment that is plugged in was never
+/// assigned. The integration suite asserts the list and the badge agree.
+fn asset_filter_predicate() -> &'static str {
+    "WHERE ($1::text IS NULL \
+            OR a.label ILIKE $1 ESCAPE '\\' \
+            OR coalesce(a.serial, '') ILIKE $1 ESCAPE '\\') \
+       AND ($2::text IS NULL OR a.category = $2) \
+       AND ($3::text IS NULL OR a.state = $3) \
+       AND ($4::uuid IS NULL OR a.pc_id = $4) \
+       AND (NOT $5::boolean OR ( \
+            a.state <> 'retired' AND a.serial IS NOT NULL AND ( \
+                (a.pc_id IS NOT NULL AND (seen.pc_id IS NULL OR seen.pc_id <> a.pc_id)) \
+                OR (a.pc_id IS NULL AND seen.pc_id IS NOT NULL) \
+            ) \
+       ))"
+}
+
+fn asset_from_row(row: &PgRow) -> AssetRecord {
+    AssetRecord {
+        id: AssetId::from_uuid(row.get("id")),
+        label: row.get("label"),
+        category: row.get("category"),
+        serial: row.get("serial"),
+        notes: row.get("notes"),
+        state: row.get("state"),
+        pc_id: row.get::<Option<Uuid>, _>("pc_id").map(PcId::from_uuid),
+        pc_name: row.get("pc_name"),
+        assigned_at: row.get("assigned_at"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+        retired_at: row.get("retired_at"),
+        seen_pc_id: row
+            .get::<Option<Uuid>, _>("seen_pc_id")
+            .map(PcId::from_uuid),
+        seen_pc_name: row.get("seen_pc_name"),
+        seen_pc_count: row.get("seen_pc_count"),
+    }
+}
+
+fn search_pattern(search: Option<&str>) -> Option<String> {
+    search
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| format!("%{}%", escape_like(text)))
+}
+
+/// Counts the assets matching a filter.
+pub async fn count_assets(pool: &PgPool, filter: &AssetFilter) -> anyhow::Result<i64> {
+    // The count needs the same lateral join as the page, because the
+    // "needs attention" predicate reads `seen`. Counting with a cheaper query
+    // would make the pager disagree with the rows it pages.
+    let sql = format!(
+        "SELECT count(*) AS n FROM assets a {} {}",
+        ASSET_SEEN_JOIN,
+        asset_filter_predicate()
+    );
+    let row = sqlx::query(&sql)
+        .bind(search_pattern(filter.search.as_deref()).as_deref())
+        .bind(filter.category.as_deref())
+        .bind(filter.state.as_deref())
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .bind(filter.attention)
+        .fetch_one(pool)
+        .await?;
+    Ok(row.get::<i64, _>("n"))
+}
+
+/// Lists one page of the inventory.
+pub async fn list_assets(pool: &PgPool, filter: &AssetFilter) -> anyhow::Result<Vec<AssetRecord>> {
+    let sql = format!(
+        "{} {} ORDER BY {} LIMIT $6 OFFSET $7",
+        asset_select(),
+        asset_filter_predicate(),
+        filter.sort.order_by(filter.descending)
+    );
+    let rows = sqlx::query(&sql)
+        .bind(search_pattern(filter.search.as_deref()).as_deref())
+        .bind(filter.category.as_deref())
+        .bind(filter.state.as_deref())
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .bind(filter.attention)
+        .bind(filter.limit)
+        .bind(filter.offset)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.iter().map(asset_from_row).collect())
+}
+
+/// Lists every asset assigned to one PC.
+pub async fn list_assets_for_pc(pool: &PgPool, pc_id: PcId) -> anyhow::Result<Vec<AssetRecord>> {
+    let sql = format!(
+        "{} WHERE a.pc_id = $1 ORDER BY lower(a.label) ASC, a.id ASC",
+        asset_select()
+    );
+    let rows = sqlx::query(&sql)
+        .bind(pc_id.as_uuid())
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.iter().map(asset_from_row).collect())
+}
+
+/// Reads one asset.
+pub async fn get_asset(pool: &PgPool, id: AssetId) -> anyhow::Result<Option<AssetRecord>> {
+    let sql = format!("{} WHERE a.id = $1", asset_select());
+    let row = sqlx::query(&sql)
+        .bind(id.as_uuid())
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(asset_from_row))
+}
+
+/// Fields needed to register a peripheral.
+#[derive(Debug, Clone, Copy)]
+pub struct NewAsset<'a> {
+    /// Operator-facing name.
+    pub label: &'a str,
+    /// Category code.
+    pub category: &'a str,
+    /// Normalised serial, when there is one.
+    pub serial: Option<&'a str>,
+    /// Operator note.
+    pub notes: Option<&'a str>,
+    /// PC to assign it to immediately.
+    pub pc_id: Option<PcId>,
+    /// Who registered it.
+    pub created_by: Option<UserId>,
+}
+
+/// Registers an asset, optionally assigning it to a PC in the same statement.
+///
+/// Registration and initial assignment must not be two statements: a failure
+/// between them would leave an asset the operator did not ask for, and no way to
+/// roll it back that does not lose the registration.
+///
+/// # Errors
+///
+/// Fails when the serial is already registered to a live asset, which the partial
+/// unique index makes impossible rather than merely unlikely. The caller turns
+/// that into `serial_taken` by checking first; the index is the guarantee.
+pub async fn insert_asset(pool: &PgPool, new: &NewAsset<'_>) -> anyhow::Result<AssetId> {
+    let id = AssetId::new();
+    let state = if new.pc_id.is_some() {
+        "assigned"
+    } else {
+        "in_stock"
+    };
+    sqlx::query(
+        "INSERT INTO assets (id, label, category, serial, state, pc_id, assigned_at, notes, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, \
+                 CASE WHEN $6::uuid IS NULL THEN NULL ELSE now() END, $7, $8)",
+    )
+    .bind(id.as_uuid())
+    .bind(new.label)
+    .bind(new.category)
+    .bind(new.serial)
+    .bind(state)
+    .bind(new.pc_id.map(PcId::as_uuid))
+    .bind(new.notes)
+    .bind(new.created_by.map(UserId::as_uuid))
+    .execute(pool)
+    .await?;
+    Ok(id)
+}
+
+/// Whether a live asset already carries this serial.
+pub async fn serial_in_use(
+    pool: &PgPool,
+    serial: &str,
+    except: Option<AssetId>,
+) -> anyhow::Result<bool> {
+    let row = sqlx::query(
+        "SELECT 1 AS present FROM assets \
+         WHERE serial IS NOT NULL AND state <> 'retired' AND lower(serial) = lower($1) \
+           AND ($2::uuid IS NULL OR id <> $2) \
+         LIMIT 1",
+    )
+    .bind(serial)
+    .bind(except.map(AssetId::as_uuid))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+/// Updates the operator-editable fields of an asset.
+///
+/// Returns `false` when no such asset exists.
+pub async fn update_asset(
+    pool: &PgPool,
+    id: AssetId,
+    label: &str,
+    category: &str,
+    serial: Option<&str>,
+    notes: Option<&str>,
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE assets SET label = $2, category = $3, serial = $4, notes = $5, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(label)
+    .bind(category)
+    .bind(serial)
+    .bind(notes)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// The result of an assignment attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOutcome {
+    /// Assigned; carries the previous assignment for the audit trail.
+    Assigned {
+        /// The PC it was assigned to before this change, if any.
+        previous: Option<PcId>,
+    },
+    /// No such asset.
+    Missing,
+    /// The asset is retired and cannot be reassigned without a restore.
+    Retired,
+}
+
+/// Assigns an asset to a PC.
+///
+/// The read and the write happen in one transaction with the row locked, so two
+/// operators assigning at once cannot both be told they moved it from the same
+/// place, and a retire that lands first cannot be undone by an assignment written
+/// from a stale screen.
+pub async fn assign_asset(
+    pool: &PgPool,
+    id: AssetId,
+    pc_id: PcId,
+) -> anyhow::Result<AssignOutcome> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query("SELECT state, pc_id FROM assets WHERE id = $1 FOR UPDATE")
+        .bind(id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(row) = row else {
+        tx.rollback().await?;
+        return Ok(AssignOutcome::Missing);
+    };
+    let state: String = row.get("state");
+    if state == "retired" {
+        tx.rollback().await?;
+        return Ok(AssignOutcome::Retired);
+    }
+    let previous = row.get::<Option<Uuid>, _>("pc_id").map(PcId::from_uuid);
+
+    sqlx::query(
+        "UPDATE assets SET state = 'assigned', pc_id = $2, assigned_at = now(), updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(pc_id.as_uuid())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(AssignOutcome::Assigned { previous })
+}
+
+/// Returns an asset to stock. Returns `false` when it was not assigned.
+pub async fn unassign_asset(pool: &PgPool, id: AssetId) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE assets SET state = 'in_stock', pc_id = NULL, assigned_at = NULL, updated_at = now() \
+         WHERE id = $1 AND state = 'assigned'",
+    )
+    .bind(id.as_uuid())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Retires an asset. Only stock equipment can be retired: retiring an assigned
+/// peripheral would leave a PC expecting something that will never come back.
+pub async fn retire_asset(pool: &PgPool, id: AssetId) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE assets SET state = 'retired', retired_at = now(), updated_at = now() \
+         WHERE id = $1 AND state = 'in_stock'",
+    )
+    .bind(id.as_uuid())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Brings a retired asset back into stock.
+pub async fn restore_asset(pool: &PgPool, id: AssetId) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE assets SET state = 'in_stock', retired_at = NULL, updated_at = now() \
+         WHERE id = $1 AND state = 'retired'",
+    )
+    .bind(id.as_uuid())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Records an event exactly once.
 ///
 /// Returns `true` when stored, `false` when the identifier was already present,
@@ -676,23 +1180,86 @@ pub async fn insert_event(
     Ok(result.rows_affected() == 1)
 }
 
-/// Lists alerts, newest first, optionally filtered by state.
+/// Filters and paging for the alert queue.
+#[derive(Debug, Clone, Copy)]
+pub struct AlertFilter<'a> {
+    /// Lifecycle state code.
+    pub state: Option<&'a str>,
+    /// Severity code.
+    pub severity: Option<&'a str>,
+    /// Alert kind code.
+    pub kind: Option<&'a str>,
+    /// Restrict to one PC.
+    pub pc_id: Option<PcId>,
+    /// Rows per page.
+    pub limit: i64,
+    /// Rows to skip.
+    pub offset: i64,
+}
+
+impl Default for AlertFilter<'_> {
+    fn default() -> Self {
+        Self {
+            state: None,
+            severity: None,
+            kind: None,
+            pc_id: None,
+            limit: 50,
+            offset: 0,
+        }
+    }
+}
+
+/// The `WHERE` clause shared by the alert page and its count.
+fn alert_filter_predicate() -> &'static str {
+    "WHERE ($1::text IS NULL OR a.state = $1) \
+       AND ($2::text IS NULL OR a.severity = $2) \
+       AND ($3::text IS NULL OR a.kind = $3) \
+       AND ($4::uuid IS NULL OR a.pc_id = $4)"
+}
+
+/// Counts the alerts matching a filter.
+pub async fn count_alerts(pool: &PgPool, filter: &AlertFilter<'_>) -> anyhow::Result<i64> {
+    let sql = format!(
+        "SELECT count(*) AS n FROM alerts a {}",
+        alert_filter_predicate()
+    );
+    let row = sqlx::query(&sql)
+        .bind(filter.state)
+        .bind(filter.severity)
+        .bind(filter.kind)
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .fetch_one(pool)
+        .await?;
+    Ok(row.get::<i64, _>("n"))
+}
+
+/// Lists alerts, newest first, filtered by any combination of state, severity,
+/// kind and PC.
+///
+/// The order ends in `a.id DESC` because two alerts raised by one sweep share a
+/// timestamp; without the tiebreak a row could appear on two pages or none.
 pub async fn list_alerts(
     pool: &PgPool,
-    state: Option<&str>,
-    limit: i64,
+    filter: &AlertFilter<'_>,
 ) -> anyhow::Result<Vec<AlertRecord>> {
-    let rows = sqlx::query(
+    let sql = format!(
         "SELECT a.id, a.pc_id, p.name AS pc_name, a.device_id, a.kind, a.severity, a.state, \
                 a.detail, a.event_id, a.created_at, a.updated_at \
          FROM alerts a JOIN pcs p ON p.id = a.pc_id \
-         WHERE ($1::text IS NULL OR a.state = $1) \
-         ORDER BY a.created_at DESC LIMIT $2",
-    )
-    .bind(state)
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
+         {} \
+         ORDER BY a.created_at DESC, a.id DESC LIMIT $5 OFFSET $6",
+        alert_filter_predicate()
+    );
+    let rows = sqlx::query(&sql)
+        .bind(filter.state)
+        .bind(filter.severity)
+        .bind(filter.kind)
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .bind(filter.limit)
+        .bind(filter.offset)
+        .fetch_all(pool)
+        .await?;
     Ok(rows.iter().map(alert_record_from_row).collect())
 }
 
@@ -832,25 +1399,166 @@ pub async fn list_audit(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<AuditRe
         .collect())
 }
 
-/// Summary row for the fleet list.
-#[derive(Debug, Clone)]
-pub struct PcSummary {
-    /// Base record.
-    pub pc: PcRecord,
-    /// Count of peripherals currently attached.
-    pub devices_present: i64,
-    /// Count of unresolved alerts.
-    pub open_alerts: i64,
+/// Which column the fleet list is ordered by.
+///
+/// The wire supplies a code and the code selects a fixed `ORDER BY` fragment.
+/// No caller text ever reaches the statement, so sorting cannot become a second
+/// injection surface beside the search box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PcSort {
+    /// Machine name, case-insensitive (default).
+    #[default]
+    Name,
+    /// `online` before `offline`.
+    Status,
+    /// Last heartbeat, most recent first for a descending sort.
+    LastSeen,
+    /// Number of peripherals currently attached.
+    Devices,
+    /// Number of unresolved alerts.
+    Alerts,
+    /// When the agent enrolled.
+    Enrolled,
 }
 
-/// Lists the fleet with per-PC device and alert counts.
+impl PcSort {
+    /// Parses a wire code.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "name" => Some(Self::Name),
+            "status" => Some(Self::Status),
+            "last_seen" => Some(Self::LastSeen),
+            "devices" => Some(Self::Devices),
+            "alerts" => Some(Self::Alerts),
+            "enrolled" => Some(Self::Enrolled),
+            _ => None,
+        }
+    }
+
+    /// The `ORDER BY` tail for this column and direction.
+    ///
+    /// Every variant ends with `p.id ASC` so the order is total: two PCs with the
+    /// same name and the same heartbeat must not swap places between pages.
+    const fn order_by(self, descending: bool) -> &'static str {
+        match self {
+            // `lower()` because PostgreSQL's default collation puts "Z" before
+            // "a", which looks broken in a list of machine names.
+            Self::Name if descending => "lower(p.name) DESC, p.id ASC",
+            Self::Name => "lower(p.name) ASC, p.id ASC",
+            Self::Status if descending => "p.status DESC, lower(p.name) ASC, p.id ASC",
+            Self::Status => "p.status ASC, lower(p.name) ASC, p.id ASC",
+            // Never-seen PCs sort last in both directions: "least recently seen"
+            // is a useful question, "never seen" is not an answer to it.
+            Self::LastSeen if descending => "p.last_seen_at DESC NULLS LAST, p.id ASC",
+            Self::LastSeen => "p.last_seen_at ASC NULLS LAST, p.id ASC",
+            Self::Devices if descending => "devices_present DESC, lower(p.name) ASC, p.id ASC",
+            Self::Devices => "devices_present ASC, lower(p.name) ASC, p.id ASC",
+            Self::Alerts if descending => "open_alerts DESC, lower(p.name) ASC, p.id ASC",
+            Self::Alerts => "open_alerts ASC, lower(p.name) ASC, p.id ASC",
+            Self::Enrolled if descending => "p.enrolled_at DESC, p.id ASC",
+            Self::Enrolled => "p.enrolled_at ASC, p.id ASC",
+        }
+    }
+}
+
+/// Filters and paging for the fleet list.
+#[derive(Debug, Clone)]
+pub struct PcFilter {
+    /// Case-insensitive substring matched against name and location.
+    pub search: Option<String>,
+    /// `online`, `offline` or `revoked`; `None` for everything.
+    ///
+    /// A revoked PC is neither online nor offline: its agent cannot report at
+    /// all. Folding it into "offline" would hide the fact that the venue retired
+    /// the machine on purpose.
+    pub status: Option<String>,
+    /// Column to order by.
+    pub sort: PcSort,
+    /// Descending when true.
+    pub descending: bool,
+    /// Rows per page.
+    pub limit: i64,
+    /// Rows to skip.
+    pub offset: i64,
+}
+
+impl Default for PcFilter {
+    fn default() -> Self {
+        Self {
+            search: None,
+            status: None,
+            sort: PcSort::Name,
+            descending: false,
+            limit: 50,
+            offset: 0,
+        }
+    }
+}
+
+/// Escapes the characters that make an `ILIKE` pattern mean something else.
 ///
-/// The counts are computed in one statement with lateral subqueries. A
-/// per-row follow-up query would make the fleet view cost O(n) round trips,
-/// which is exactly the symptom that appears once a venue has a few hundred
-/// machines.
-pub async fn list_pcs_summary(pool: &PgPool) -> anyhow::Result<Vec<PcSummary>> {
-    let rows = sqlx::query(
+/// Without this, an operator searching for `50%` matches every PC and searching
+/// for `_` matches all of them. The escape character is declared in the query
+/// with `ESCAPE '\'`.
+#[must_use]
+pub fn escape_like(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len() + 8);
+    for character in raw.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+/// Receives the `WHERE` clause shared by the page and count queries.
+///
+/// The two statements must filter identically or the dashboard would report a
+/// total that disagrees with the pages it can actually load, so the predicate is
+/// written once.
+fn pc_filter_predicate() -> &'static str {
+    "WHERE ($1::text IS NULL OR p.name ILIKE $1 ESCAPE '\\' OR coalesce(p.location, '') ILIKE $1 ESCAPE '\\') \
+       AND ($2::text IS NULL \
+            OR ($2 = 'revoked' AND p.revoked_at IS NOT NULL) \
+            OR ($2 = 'online' AND p.revoked_at IS NULL AND p.status = 'online') \
+            OR ($2 = 'offline' AND p.revoked_at IS NULL AND p.status <> 'online'))"
+}
+
+/// Counts the PCs matching a filter.
+pub async fn count_pcs(pool: &PgPool, filter: &PcFilter) -> anyhow::Result<i64> {
+    let pattern = filter
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| format!("%{}%", escape_like(text)));
+    let sql = format!("SELECT count(*) AS n FROM pcs p {}", pc_filter_predicate());
+    let row = sqlx::query(&sql)
+        .bind(pattern.as_deref())
+        .bind(filter.status.as_deref())
+        .fetch_one(pool)
+        .await?;
+    Ok(row.get::<i64, _>("n"))
+}
+
+/// Lists one page of the fleet with per-PC device and alert counts.
+///
+/// The counts are computed in one statement with lateral subqueries. A per-row
+/// follow-up query would make the fleet view cost O(n) round trips, which is
+/// exactly the symptom that appears once a venue has a few hundred machines.
+/// Paging is `LIMIT`/`OFFSET` rather than a keyset cursor: the order is total and
+/// deterministic, and an operator looking at page three of a fleet list should
+/// get page three, not the rows that happened to follow their cursor.
+pub async fn list_pcs_page(pool: &PgPool, filter: &PcFilter) -> anyhow::Result<Vec<PcSummary>> {
+    let pattern = filter
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| format!("%{}%", escape_like(text)));
+    let sql = format!(
         "SELECT p.id, p.name, p.os_version, p.agent_version, p.location, p.status, \
                 p.last_seen_at, p.enrolled_at, p.revoked_at, \
                 coalesce(d.n, 0) AS devices_present, \
@@ -858,10 +1566,18 @@ pub async fn list_pcs_summary(pool: &PgPool) -> anyhow::Result<Vec<PcSummary>> {
          FROM pcs p \
          LEFT JOIN LATERAL (SELECT count(*) AS n FROM devices WHERE pc_id = p.id AND present) d ON true \
          LEFT JOIN LATERAL (SELECT count(*) AS n FROM alerts WHERE pc_id = p.id AND state <> 'resolved') a ON true \
-         ORDER BY p.name ASC",
-    )
-    .fetch_all(pool)
-    .await?;
+         {} \
+         ORDER BY {} LIMIT $3 OFFSET $4",
+        pc_filter_predicate(),
+        filter.sort.order_by(filter.descending)
+    );
+    let rows = sqlx::query(&sql)
+        .bind(pattern.as_deref())
+        .bind(filter.status.as_deref())
+        .bind(filter.limit)
+        .bind(filter.offset)
+        .fetch_all(pool)
+        .await?;
 
     Ok(rows
         .into_iter()
@@ -871,6 +1587,18 @@ pub async fn list_pcs_summary(pool: &PgPool) -> anyhow::Result<Vec<PcSummary>> {
             pc: pc_from_row(row),
         })
         .collect())
+}
+
+/// Summary row for the fleet list.
+
+#[derive(Debug, Clone)]
+pub struct PcSummary {
+    /// Base record.
+    pub pc: PcRecord,
+    /// Count of peripherals currently attached.
+    pub devices_present: i64,
+    /// Count of unresolved alerts.
+    pub open_alerts: i64,
 }
 
 /// A recent event joined with its device name.

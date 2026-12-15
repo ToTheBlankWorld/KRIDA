@@ -1,17 +1,33 @@
 import { QueryClient } from "@tanstack/react-query";
 
+import type { AlertFilters, FleetFilters, InventoryFilters } from "../lib/api/client";
 import { isUnauthorized } from "../lib/api/client";
+
+/**
+ * A stable fingerprint for a filter object.
+ *
+ * Two screens that build the same filters in a different key order must share a
+ * cache entry, and a filter that is absent must not produce a different entry
+ * from one that is `undefined`. Keys are sorted and undefined values dropped.
+ */
+export function filterKey(filters: object): string {
+  const entries = Object.entries(filters)
+    .filter(([, value]) => value !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  return JSON.stringify(entries);
+}
 
 /** Query keys, in one place so an invalidation cannot spell one differently. */
 export const queryKeys = {
   me: ["me"] as const,
   health: ["health"] as const,
   overview: ["overview"] as const,
-  alerts: (state?: string) => ["alerts", state ?? "all"] as const,
+  alerts: (filters: AlertFilters = {}) => ["alerts", filterKey(filters)] as const,
   alert: (id: string) => ["alert", id] as const,
   rules: ["alert-rules"] as const,
-  pcs: ["pcs"] as const,
+  pcs: (filters: FleetFilters = {}) => ["pcs", filterKey(filters)] as const,
   pc: (id: string) => ["pc", id] as const,
+  inventory: (filters: InventoryFilters = {}) => ["inventory", filterKey(filters)] as const,
   events: (fingerprint: string) => ["events", fingerprint] as const,
   audit: ["audit"] as const,
 };

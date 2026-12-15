@@ -527,10 +527,20 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/v1/alerts?state=` | Queue, newest first, capped at 200; an unrecognised `state` is `400`, never ignored |
+| GET | `/api/v1/alerts` | `state`, `severity`, `kind`, `pc_id`, `q`, `sort`, `dir`, `limit`, `offset`; paged, newest first. An unrecognised value is `400`, never ignored |
 | GET | `/api/v1/alerts/{id}` | The alert, its transition chain, and the linked event with the agent's original payload |
 | POST | `/api/v1/alerts/{id}/acknowledge` | `{"reason": "…"}` required; 200 / 404 / 409 |
 | POST | `/api/v1/alerts/{id}/resolve` | Same contract |
+| GET | `/api/v1/pcs` | `q`, `status`, `sort`, `dir`, `limit`, `offset`; paged. `sort` is an allow-list (`name`, `status`, `last_seen`, `devices`, `alerts`, `enrolled`) |
+| GET | `/api/v1/pcs/{id}` | One PC with its devices, the assets assigned to it and its recent events |
+| GET | `/api/v1/inventory` | `q`, `category`, `state`, `pc_id`, `attention`, `sort`, `dir`, `limit`, `offset`; the asset register, paged |
+| POST | `/api/v1/inventory` | Register a peripheral; `{label, category, serial?, notes?}` |
+| GET | `/api/v1/inventory/{id}` | One registered peripheral with its observation |
+| PATCH | `/api/v1/inventory/{id}` | Edit label, category, serial and notes |
+| POST | `/api/v1/inventory/{id}/assign` | `{pc_id}`; 409 `asset_assigned` when the unit is already on another PC, `asset_retired` when it is retired |
+| POST | `/api/v1/inventory/{id}/unassign` | Back to stock |
+| POST | `/api/v1/inventory/{id}/retire` | Requires the unit to be unassigned (`asset_assigned`); never deletes |
+| POST | `/api/v1/inventory/{id}/restore` | Retired → in stock |
 | GET | `/api/v1/alert-rules` | Every rule with its live value and the built-in default |
 | PATCH | `/api/v1/alert-rules/{kind}` | Owner only; validated against the same bounds as the `CHECK` constraints; audited |
 | GET | `/api/v1/events` | `pc_id`, `kind`, `since`, `until`, `cursor`, `limit`; keyset-paged |
@@ -538,6 +548,19 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 | GET | `/api/v1/audit?limit=` | Append-only admin trail, newest first |
 | POST | `/api/v1/auth/ws-ticket` | Issues a single-use socket ticket; needs a normal session |
 | GET | `/api/v1/ws?ticket=` | WebSocket upgrade; the ticket is consumed on redemption, used or not |
+
+**Paging (S08).** The fleet, alert queue and inventory pages share one `Paging` extractor: `limit`
+defaults to 50 and is capped at 200, `offset` must be non-negative, and `dir` accepts only `asc` or
+`desc`. Every list answers `{<rows>: […], total, limit, offset}` so the screen can render a pager
+without a second request. Nothing is silently clamped: a bad `limit`, `offset` or `dir` is a `400`, and
+a `sort` code outside the allow-list is `invalid_sort`. The sort code selects a constant `ORDER BY`
+fragment from a match arm — the caller's text never reaches the SQL — and every order ends with `id` so
+the page boundaries are total.
+
+The inventory list carries one filter that is policy rather than data: `attention=true` returns the rows
+where the register and the fleet disagree. The predicate is written to agree with
+`krida_core::asset::observe()` and the integration suite asserts the list matches the badge; `count_assets`
+reuses the same join so the pager cannot disagree with the rows it is paging.
 
 Pagination is keyset on `(occurred_at, id)`, not `OFFSET`: several events routinely share a millisecond,
 and an offset would shift every page whenever a new event arrived. The cursor is opaque to the client and
@@ -560,6 +583,8 @@ pcs ───< devices ─< device_events
 pcs ───< alerts ──> devices (device_id)
 alerts ──> device_events (event_id, the evidence)
 alerts ──< alert_transitions (append-only lifecycle log)
+assets ──> pcs (pc_id: where the register says the unit belongs)
+assets ··· devices (matched on the serial number, not a foreign key)
 alert_rules (one row per alert kind: the policy the engine reads)
 audit_log (no foreign key required; actor_kind says who)
 ```
@@ -582,6 +607,7 @@ design notes elsewhere in this repository still describe the intended shape.
 | `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present`, `absent_since` | Permanent |
 | `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d; no purge job yet |
 | `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `event_id`, `acknowledged_by`, `resolved_by` | Permanent |
+| `assets` | What the venue owns (D-043) | `label`, `category`, `serial` (unique on `lower(serial)` while not retired), `state` (`in_stock`/`assigned`/`retired`), `pc_id`, `assigned_at`, `retired_at`, `notes` | Permanent; retire is a state, not a delete |
 | `alert_rules` | Alert policy as data (D-035) | `kind` (primary key), `severity`, `verification_secs`, `cooldown_secs`, `enabled`, `updated_at` | Permanent; seeded by migration `0004` |
 | `alert_transitions` | Append-only lifecycle log (D-037) | `alert_id`, `from_state`, `to_state`, `actor_kind` (`user`/`system`), `actor_user_id`, `reason` (`CHECK` 3–500 characters) | Permanent |
 | `audit_log` | Append-only admin trail | `actor_user_id`, `actor_kind`, `action`, `target_type`, `target_id`, `metadata` (jsonb), `ip` | Permanent |
@@ -592,6 +618,23 @@ credential per PC is the supported shape. Rotation (D-034) replaces that one dig
 needed. Revocation sets `revoked_at` and replaces the digest with one whose plaintext was discarded, so
 the PC keeps its row, its events and its audit trail while its old secret stops working (migration
 `0003_pc_revocation.sql`).
+
+**The register is not the device list (S08).** `devices` is what an agent *saw*, keyed by
+`(pc_id, stable_key)`, and a row disappears from the working set with the machine. `assets` is what the
+venue *owns*, and it outlives any one PC: a keyboard registered as `KB-04` is still `KB-04` after it is
+unplugged, carried to another desk, or retired into a drawer. The two are joined by the serial number,
+and only by the serial number: the register stores the normalised form the agent's `serial:` identity tier
+uses, so a match is a text comparison rather than a guess about ports. An asset registered without a
+serial is a catalogue entry the product can never verify, which is why the fleet screen refuses to
+prefill one from a port-only device (`device_has_no_serial`).
+
+The `state` column is the register's own lifecycle (`in_stock` → `assigned` → `retired`, and back).
+*Observation* is not stored at all: `krida_core::asset::observe()` derives `in_stock`, `in_place`,
+`missing`, `moved`, `plugged_in`, `retired` or `unobservable` from the register row plus whether — and
+where — the fleet currently reports the serial. A stored observation would be a cached answer to a
+question the devices table can already answer, and it would go stale the moment an agent reported a
+change. The SQL predicate behind `attention=true` is written to agree with that function, and the
+integration suite asserts the two do not drift.
 
 ### 8.1 Integrity rules
 
@@ -621,6 +664,10 @@ As migrated, each with the query that justifies it:
 | `alerts_live_dedupe_idx` (partial unique) | Makes a duplicate live alert *impossible* rather than merely unlikely |
 | `alerts_device_idx (device_id, created_at DESC)` | "What has happened to this device" in the device detail and the moved-device lookup |
 | `alert_transitions_alert_idx (alert_id, created_at ASC)` | The detail chain, in the order the moves happened |
+| `assets_serial_live_key` (partial unique on `lower(serial)`, `state <> 'retired'`) | Registering a unit, and keeping two live rows from claiming one serial |
+| `assets_pc_idx` (partial, `pc_id IS NOT NULL`) | The PC detail panel and the inventory list filtered by `pc_id` |
+| `assets_state_label_idx (state, label)` | The inventory page filtered by state and ordered by label |
+| `devices_stable_key_lower_idx` (partial on `lower(stable_key)`, `present`) | The per-row serial lookup behind the inventory list. Measured on the 100-PC fixture: without it Postgres sequentially scanned `devices` once per registered asset, and the page cost grew as assets × devices |
 | `audit_created_idx`, `audit_actor_idx` | Audit feed and per-operator history |
 
 Every index above exists because the application issues that query. Unreferenced indexes are removed
@@ -660,6 +707,7 @@ Targets are **design budgets**. Rows marked *measured* have been verified; the r
 | Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured:** 388 req/s, 55× headroom |
 | Event ingestion | 100 bursts/s peak | **measured:** 2 347 events/s of 50-event batches |
 | Alert latency | p95 < 2 s observation → dashboard | **server side measured (S06):** p95 42 ms ingestion → alert row (21–42 ms across two runs), debug build, loopback. The dashboard leg is unmeasurable until Stage 07 |
+| Dashboard list read | p95 < 250 ms at 100 PCs | **measured (S08):** 100 PCs, 198 devices, 100 assets, debug build, loopback, 9 samples per endpoint — `/pcs` median 31 ms (p90 40 ms), `/inventory` median 42 ms (p90 52 ms, worst 53 ms), `/alerts` median 23 ms, `/overview` median 5 ms. Session lookup, JSON serialisation and the whole HTTP round trip are included |
 | Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **measured over 95 s:** 0.54 % of one core, 0.05 % of the machine (§6.6 of PROJECT_STATUS; a 1 h window is still open) |
 | Agent RAM | < 40 MiB working set | **measured:** 18.6 MiB working set, 7.8 MiB private after 3.5 min |
 | Server RAM | < 300 MiB steady state at 100 agents | not yet measured |

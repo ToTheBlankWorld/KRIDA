@@ -182,6 +182,39 @@ const PLACEHOLDER_SERIALS: &[&str] = &[
     "1234567890",
 ];
 
+/// Normalises a serial number for comparison and storage.
+///
+/// Returns `None` when the value is absent, blank, or a known placeholder that
+/// vendors emit in place of a real serial. The returned form is uppercased with
+/// whitespace removed, which is the form both the agent's identity key and the
+/// operator's asset register use: two spellings of one serial must not become
+/// two peripherals.
+#[must_use]
+pub fn normalise_serial(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let upper = raw.to_ascii_uppercase();
+    let collapsed: String = upper.chars().filter(|c| !c.is_whitespace()).collect();
+    if collapsed.is_empty()
+        || PLACEHOLDER_SERIALS
+            .iter()
+            .any(|placeholder| placeholder.eq_ignore_ascii_case(&collapsed))
+    {
+        return None;
+    }
+    // A serial made of a single repeated character carries no identity:
+    // devices that report "AAAAA" or "00000" are common and indistinguishable.
+    let mut chars = collapsed.chars();
+    if let Some(first) = chars.next()
+        && chars.all(|c| c == first)
+    {
+        return None;
+    }
+    Some(collapsed)
+}
+
 impl DeviceIdentity {
     /// Normalises a serial number for comparison.
     ///
@@ -189,28 +222,7 @@ impl DeviceIdentity {
     /// vendors emit in place of a real serial.
     #[must_use]
     pub fn normalised_serial(&self) -> Option<String> {
-        let raw = self.serial.as_deref()?.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let upper = raw.to_ascii_uppercase();
-        let collapsed: String = upper.chars().filter(|c| !c.is_whitespace()).collect();
-        if collapsed.is_empty()
-            || PLACEHOLDER_SERIALS
-                .iter()
-                .any(|placeholder| placeholder.eq_ignore_ascii_case(&collapsed))
-        {
-            return None;
-        }
-        // A serial made of a single repeated character carries no identity:
-        // devices that report "AAAAA" or "00000" are common and indistinguishable.
-        let mut chars = collapsed.chars();
-        if let Some(first) = chars.next()
-            && chars.all(|c| c == first)
-        {
-            return None;
-        }
-        Some(collapsed)
+        normalise_serial(self.serial.as_deref()?)
     }
 
     /// Normalises the topology path.
@@ -398,6 +410,24 @@ mod tests {
             assert_eq!(tier, IdentityTier::Topology, "placeholder {placeholder:?}");
             assert!(key.starts_with("topology:"));
         }
+    }
+
+    #[test]
+    fn serial_normalisation_is_the_same_function_for_agents_and_operators() {
+        // The asset register stores the serial an operator typed; the agent
+        // stores the serial a device reported. Both go through this function, so
+        // " kb 12 " and "KB12" cannot become two different peripherals.
+        assert_eq!(normalise_serial(" kb 12 ").as_deref(), Some("KB12"));
+        assert_eq!(normalise_serial("KB12").as_deref(), Some("KB12"));
+        assert_eq!(normalise_serial(""), None);
+        assert_eq!(normalise_serial("n/a"), None);
+        assert_eq!(normalise_serial("11111111"), None);
+        // A non-breaking space is whitespace too, so a serial pasted from a
+        // vendor's web page collapses to the same key the agent derives.
+        assert_eq!(
+            normalise_serial("serial-\u{a0}77").as_deref(),
+            Some("SERIAL-77")
+        );
     }
 
     #[test]

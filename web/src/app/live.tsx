@@ -92,7 +92,16 @@ function applyMessage(message: LiveMessage, queryClient: QueryClient): void {
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.alert(message.alert.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.pcs });
+      void queryClient.invalidateQueries({ queryKey: ["pcs"] });
+      return;
+    }
+    case "fleet.changed": {
+      // The register and the fleet are read by several screens; the message
+      // names the area, and the cache decides what to reload.
+      void queryClient.invalidateQueries({ queryKey: ["pcs"] });
+      void queryClient.invalidateQueries({ queryKey: ["pc"] });
+      void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
       return;
     }
     case "resync":

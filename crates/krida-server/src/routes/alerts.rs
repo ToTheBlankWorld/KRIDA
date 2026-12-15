@@ -9,11 +9,11 @@
 //! severity, so the API is the supported way to change how loudly a venue's rules
 //! fire (D-035).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use krida_core::alert::{AlertKind, AlertState, Severity};
-use krida_core::ids::AlertId;
+use krida_core::ids::{AlertId, PcId};
 use krida_core::rbac::Permission;
 use serde::Deserialize;
 use serde_json::json;
@@ -21,9 +21,10 @@ use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::JsonBody;
+use crate::extract::{JsonBody, QueryParams};
+use crate::paging::{self, Paging};
 use crate::state::AppState;
-use crate::store::{self, Actor, AuditTarget, TransitionOutcome};
+use crate::store::{self, Actor, AlertFilter, AuditTarget, TransitionOutcome};
 
 /// Minimum length of an operator's reason, matching the database constraint.
 pub const MIN_REASON: usize = 3;
@@ -42,21 +43,37 @@ pub fn router() -> Router<AppState> {
         .route("/alert-rules/{kind}", patch(update_rule))
 }
 
+/// Alert queue query parameters.
+///
+/// Every filter is optional and combinable, because the questions an operator
+/// actually asks are combinations: "critical, still open, on PC-07".
 #[derive(Debug, Deserialize)]
 struct ListQuery {
+    /// Lifecycle state code.
     state: Option<String>,
+    /// Severity code.
+    severity: Option<String>,
+    /// Alert kind code.
+    kind: Option<String>,
+    /// Restrict to one PC.
+    pc_id: Option<Uuid>,
+    /// Page size.
+    limit: Option<i64>,
+    /// Rows to skip.
+    offset: Option<i64>,
 }
 
 async fn list_alerts(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(query): Query<ListQuery>,
+    QueryParams(query): QueryParams<ListQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::ViewFleet)?;
 
     // An unrecognised filter is rejected rather than ignored: silently
     // returning everything would look like the filter worked.
-    if let Some(raw) = &query.state
+    let state_code = paging::optional(query.state.as_deref());
+    if let Some(raw) = state_code
         && AlertState::from_code(raw).is_none()
     {
         return Err(ApiError::invalid(
@@ -64,13 +81,51 @@ async fn list_alerts(
             "Unknown alert state filter.",
         ));
     }
+    let severity = paging::optional(query.severity.as_deref());
+    if let Some(raw) = severity
+        && Severity::from_code(raw).is_none()
+    {
+        return Err(ApiError::invalid(
+            "invalid_severity",
+            "Severity must be info, warning or critical.",
+        ));
+    }
+    let kind = paging::optional(query.kind.as_deref());
+    if let Some(raw) = kind
+        && AlertKind::from_code(raw).is_none()
+    {
+        return Err(ApiError::invalid(
+            "invalid_kind",
+            "Unknown alert kind filter.",
+        ));
+    }
+    let page = Paging::parse(query.limit, query.offset)?;
 
-    let rows = store::list_alerts(&state.db, query.state.as_deref(), 200)
+    let filter = AlertFilter {
+        state: state_code,
+        severity,
+        kind,
+        pc_id: query.pc_id.map(PcId::from_uuid),
+        limit: page.limit,
+        offset: page.offset,
+    };
+
+    // The total is counted separately so the dashboard can say "12 of 31"
+    // without paging through the rest to find out.
+    let total = store::count_alerts(&state.db, &filter)
+        .await
+        .map_err(ApiError::Internal)?;
+    let rows = store::list_alerts(&state.db, &filter)
         .await
         .map_err(ApiError::Internal)?;
 
     let alerts: Vec<serde_json::Value> = rows.iter().map(alert_json).collect();
-    Ok(Json(json!({ "alerts": alerts })))
+    Ok(Json(json!({
+        "alerts": alerts,
+        "total": total,
+        "limit": page.limit,
+        "offset": page.offset,
+    })))
 }
 
 /// One alert with the history that explains it.
