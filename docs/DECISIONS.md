@@ -1580,6 +1580,62 @@ remains unchanged — its three entries were already reachability-triaged in `SE
 - *Positive:* the packaging gate is green and reproducible; the decision and its rationale live in version
   control rather than in an operator's shell history.
 - *Negative:* the `chrono` advisory is suppressed, not fixed. Removing the ignore requires the planned
-  timestamp migration; the entry is tracked in `PROJECT_STATUS.md` §17.
+  timestamp migration; the entry is tracked in `PROJECT_STATUS.md` §18.
 - *Negative:* `CDLA-Permissive-2.0` is accepted for the root-certificate data crates; if a future crate
   introduces the licence for code, the allow-list comment must be revisited.
+
+---
+
+## D-060: Run the Stage 14 acceptance scenario with five real agent runtimes and scripted mock devices on one host
+
+**Status:** Accepted — **Stage:** 14
+
+**Context.** The Stage 14 acceptance scenario in the product brief names five gaming PCs and a mouse
+disconnect on PC 03. The reference environment has one Windows host, no second physical PC, no switched USB
+hardware and no Firefox, WebKit, NVDA or TalkBack installation. Skipping the scenario would leave the
+release pipeline unexamined; claiming physical hardware evidence that does not exist would violate
+`AGENTS.md` §3.1 and §7.
+
+**Decision.** The acceptance harness lives outside the workspace in `scripts/e2e/`:
+
+- `scripts/e2e/agent` is a standalone Rust crate (`krida-e2e-agent`, own workspace and lockfile) that runs
+  one real `Runtime<MockDeviceSource>` per PC with three serial-bearing mock peripherals (mouse, keyboard,
+  headset) and a loopback TCP control channel (`unplug`, `plug`, `state`, `shutdown`). Each PC is its own
+  process with its own outbox, credential, TLS pinning, enrolment and heartbeat.
+- `scripts/e2e/browser-acceptance.mjs` drives the built dashboard in installed Chrome or Edge over the
+  Chrome DevTools Protocol with no third-party packages; it signs in through the login form, keeps the
+  Alerts screen open and asserts live rows arrive by WebSocket without a reload.
+- `scripts/e2e/run-acceptance.ps1` creates a scratch PostgreSQL database and fresh venue PKI, starts the
+  release `krida-server.exe` over TLS, runs all thirteen steps against the real server API and the real
+  browser UI, and writes timestamps, assertions, logs and screenshots to a work directory. The scratch
+  database is dropped and recreated at the start; the development database is never touched.
+
+Three interpretations and tolerances are fixed for the demonstration:
+
+1. KRIDA has no separate PC-create API. Step 2 issues five single-use enrolment tokens through
+   `POST /api/v1/enrollment-tokens`; the five PC rows are created when the five agents enrol in step 3.
+   That is the product's only registration workflow.
+2. Step 4 registers the fifteen peripherals through `POST /api/v1/inventory` (the endpoint the dashboard
+   Register dialog calls), using the serials the agents report.
+3. The harness shortens presence settle times in its own generated agent configuration
+   (`arrival_settle_ms`/`removal_settle_ms` 150 ms, `silent_grace_ms` 1000 ms) and starts the server with
+   `KRIDA_HEARTBEAT_SECS=5` and `KRIDA_OFFLINE_AFTER_SECS=10` so a run completes in minutes. Production
+   defaults are unchanged, and the built-in `peripheral_removed` alert rule (20 s verification, 300 s
+   cooldown) is left untouched so the alert timing exercises the real rule.
+
+**Consequences.**
+
+- *Positive:* the release server, five real agent runtimes, TLS pinning, enrolment, outbox queueing/drain,
+  alert lifecycle, WebSocket live push and the dashboard were exercised together reproducibly, with one
+  command, on one host.
+- *Negative:* the run proves the software pipeline from device decision to dashboard, not SetupAPI
+  notification delivery, a physical USB unplug, replug or port change, a real five-PC venue LAN, or
+  hardware timing. Those remain explicitly **Not tested** in `PROJECT_STATUS.md` §16.
+- *Negative:* the browser run covers Edge (159) in the primary run and Chrome (158) in a supplementary
+  run (both Chromium-based). Firefox, WebKit/Playwright, NVDA and TalkBack are **Not tested** on this host
+  and remain in the open-items table. The CDP driver launches the browser with
+  `--ignore-certificate-errors` because the ephemeral venue CA is not installed in the test account's
+  trust store, so browser-side certificate validation is **Not tested**; agent TLS pinning and the
+  harness's `curl.exe --cacert` API calls verify the chain instead.
+- *Neutral:* the harness is a test script, not a product feature; it is not in the workspace members, not
+  packaged into any installer and not reachable from the product binaries.

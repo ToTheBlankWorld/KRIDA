@@ -218,8 +218,9 @@ the device enumeration path. The one-hour window therefore remains open and is r
    complete without failure under 100-agent load, and the lost-acknowledgement test proves replay
    idempotency, but no per-batch p50/p95 was collected under load. The transport logs `elapsed_ms` per call
    at `debug` level for a later targeted run.
-3. **All load is single-host loopback.** A 100-agent LAN run is a Stage 13/14 item; the loopback figures
-   are a floor for server cost, not a network claim.
+3. **All load is single-host loopback.** A 100-agent or five-PC LAN run remains open after Stage 14; the
+   loopback figures are a floor for server cost, not a network claim. Stage 14 executed the acceptance
+   scenario over loopback TLS only (`END_TO_END_ACCEPTANCE.md` §3).
 4. **The outbox high-water mark is documented but not compacted.** At the default 50 000-event cap and the
    measured 765 bytes/event, an outbox file can hold ~38 MiB after reaching the cap even if it drains;
    `redb` does not return freed space. That is the documented budget for this stage; compaction or a
@@ -236,3 +237,25 @@ the device enumeration path. The one-hour window therefore remains open and is r
   measurements remain the only figures.
 - Physical hardware device unplug/replug (unchanged; mock source only).
 - A full one-hour soak; see §6.1.
+
+## 8. Stage 14 end-to-end acceptance timings
+
+The Stage 14 acceptance run (2026-12-15, release server, five separate agent runtimes with scripted
+peripherals, PostgreSQL 16 in Docker, Edge 159 over loopback TLS; `END_TO_END_ACCEPTANCE.md` §4.1) recorded
+latencies for each scenario transition. These are demonstration timings, not a capacity measurement; the
+Stage 12 figures above remain the load reference.
+
+| Measurement | Result | Notes |
+| --- | --- | --- |
+| Unplug request → server event observed via API | 674 ms | Includes 150 ms harness presence settle and API polling |
+| Event `occurred_at` → `received_at` | 22 ms | `17:12:04.610471+00` → `17:12:04.632679+00` |
+| Event occurrence → `peripheral_removed` alert created | 33,047 ms | Built-in 20 s verification window plus the 15 s maintenance-sweep alignment; rule defaults unchanged |
+| Alert created → row visible in the open dashboard | 62 ms | WebSocket `alert.created` frame at +26 ms, row at +62 ms; no reload |
+| Reconnect request → device present and alert auto-resolved | 537 ms | Includes 150 ms presence settle |
+| Agent stop → offline detected and `pc_offline` alert created | 12,237 ms | 10 s offline threshold (`KRIDA_OFFLINE_AFTER_SECS=10`) plus sweep alignment |
+| Server restart ready → agents reconnected / PC-01 heartbeat advanced | 220 ms | Restart on the same database and PKI |
+| Server restart ready → dashboard live WebSocket re-established | ~1.4 s | Fresh ticketed connection, `Live` badge restored |
+| Server restart ready → three agent outboxes drained | 2,560 ms | 6 queued events, stored exactly once (0 duplicate IDs), 0 events reached DB while down |
+
+Not verified by Stage 14: the one-hour idle CPU window (Stage 12's 808.5 s result at 0.52 % of one core
+remains the only idle measurement) and real-LAN transport (all runs loopback). Both remain in §6.1 and §7.

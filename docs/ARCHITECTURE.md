@@ -910,3 +910,24 @@ Designed-for, not built:
 - **Mobile companion**: the REST/WS API is already the sole contract, so a mobile client is an additional consumer. Not started; not claimed.
 - **Multi-venue**: `venues` exists in the schema with a single row. Multi-tenant isolation would require row-level security and a review of every query — deliberately not assumed.
 - **Higher fleet density**: the server is stateless apart from the database, so horizontal scaling is possible if a venue ever needs it. Not built.
+
+---
+
+## 13. Test and demonstration harnesses (not product code)
+
+The Stage 14 acceptance harness lives in `scripts/e2e/` deliberately outside the Cargo workspace:
+
+- `scripts/e2e/agent/` is a standalone crate (`krida-e2e-agent`, own workspace and lockfile) that runs
+  one real `Runtime<MockDeviceSource>` per process with three serial-bearing mock peripherals and a
+  loopback TCP control channel (`unplug`, `plug`, `state`, `shutdown`). It shares the real agent's
+  enrolment, TLS pinning, sealed credential, outbox, heartbeat and presence pipeline; only the device
+  source is scripted.
+- `scripts/e2e/browser-acceptance.mjs` is a zero-dependency Node driver for installed Edge/Chrome over the
+  Chrome DevTools Protocol. It signs in through the login form, holds the Alerts screen open, records
+  navigation entries and WebSocket frames, and controls the dashboard through a loopback HTTP API.
+- `scripts/e2e/run-acceptance.ps1` orchestrates the thirteen acceptance steps against the release server
+  and a scratch PostgreSQL database, writing timestamped evidence, logs and screenshots.
+
+Nothing in `scripts/e2e/` is compiled into a product binary, shipped in an installer, or reachable from the
+server; it exists to reproduce the software path and record what was and was not proved (D-060,
+[END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md)).

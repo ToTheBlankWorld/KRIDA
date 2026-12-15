@@ -593,7 +593,7 @@ existing runtime and outbound client and opens no listener — and was checked a
 | Simulator token handling | Unit tests: tokens are trimmed and truncated to the agent count; too few or duplicate tokens are refused; an unknown flag is rejected before files are touched | **Passed** |
 | Live TLS listener | Release server started with `krida-server init` venue PKI on `127.0.0.1:18443`; `/healthz` over TLS → `200` with `Strict-Transport-Security: max-age=31536000`; simulated agents authenticated with the single-use tokens and pinned `venue-ca.pem` | **Passed** |
 | Per-address budget still applies to simulated agents | Each simulated PC bound its own `127.0.0.1 + i`; 100-agent runs produced 100.7 req/s with zero `429` responses | **Passed** (by construction and observation) |
-| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** — triaged and carried in `PROJECT_STATUS.md` §17; closed in Stage 13 (§12.1 Stage 13 table) |
+| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** — triaged and carried in `PROJECT_STATUS.md` §18; closed in Stage 13 (§12.1 Stage 13 table) |
 
 Stage 13 added the installer and server service host. Its security surface was exercised elevated on
 Windows (`PROJECT_STATUS.md` §15.4):
@@ -610,9 +610,21 @@ Windows (`PROJECT_STATUS.md` §15.4):
 | Reinstall preserves identity | CA cert/key and server leaf/key hashes unchanged across reinstall; service health after reinstall | **Passed** |
 | Deployment scripts keep credentials out of transcripts | Installer takes URL from parameter/environment, never prints it; AST parse and non-elevated refusal checks passed | **Passed** |
 | Dependency policy | `cargo deny check`: `advisories ok, bans ok, licenses ok, sources ok`; `CDLA-Permissive-2.0` allow-listed, `RUSTSEC-2026-0543` reviewed ignore (D-059) | **Passed** |
-| Code signing of MSI | No Authenticode signature; integrity via SHA-256 sidecar only | **Not implemented** — accepted risk in `PROJECT_STATUS.md` §17 |
+| Code signing of MSI | No Authenticode signature; integrity via SHA-256 sidecar only | **Not implemented** — accepted risk in `PROJECT_STATUS.md` §18 |
 
-### 12.2 Still planned, after Stage 13
+Stage 14's acceptance harness exercises the real server and agent security path end to end on one host
+(`PROJECT_STATUS.md` §16.4, `END_TO_END_ACCEPTANCE.md`):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Fresh PKI per run, TLS listener verified by clients | `krida-server init` generates a new venue CA/leaf; agents pin `venue-ca.pem`; the harness calls the API with `curl.exe --cacert venue-ca.pem` (hostname verification enabled, revocation check disabled only on loopback with an ephemeral CA) | **Passed** |
+| Single-use enrolment tokens | Five tokens issued through `POST /api/v1/enrollment-tokens`; five separate agent processes enrol once each; a second use is refused by the existing token tests | **Passed** |
+| Operator credentials stay out of files and command lines | Owner password generated per run, sent via stdin/environment; the browser password is passed only through `KRIDA_E2E_PASSWORD`; no password is written to evidence, logs or process command lines | **Passed** |
+| Harness secrets stay out of the repository | Agent data directories, PKI keys, cookies and tickets live only in the run work directory under `%TEMP%`; `no_credential_shaped_string_is_committed` scans all tracked files including `scripts/e2e/` | **Passed** |
+| Dashboard session and live channel | The browser signs in through the login form, receives the session cookie and a single-use WebSocket ticket; `alert.created`/`alert.updated` frames arrive on the open socket without reload | **Passed** |
+| Browser certificate verification | The test driver launches Edge/Chrome with `--ignore-certificate-errors` because the ephemeral venue CA is not installed in the test account's trust store | **Not tested** in the browser; agent pinning and `curl --cacert` verification **Passed** (documented harness caveat, D-060) |
+
+### 12.2 Still planned, after Stage 14
 
 - Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
 - Agent impersonation sweep as a single test: missing, malformed, revoked and cross-PC credentials.

@@ -869,8 +869,13 @@ Execute and record the five-PC acceptance scenario from the product brief, exact
 13. Stop the server, generate events, restart; verify queued delivery.
 
 ### Completion criteria
-- [ ] Every step executed and captured with timestamps and artefact evidence.
-- [ ] Any deviation documented rather than papered over.
+- [x] Every step executed and captured with timestamps and artefact evidence.
+- [x] Any deviation documented rather than papered over.
+
+*Executed 2026-12-15 on one Windows host with five real agent runtimes and scripted mock peripherals over
+TLS loopback (D-060); per-step timestamps, checks and screenshots are published in
+[END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md) and `PROJECT_STATUS.md` §16. The physical five-PC
+venue and physical USB unplug remain listed as not tested.*
 
 ### Git commit strategy
 `docs(demo): publish end-to-end acceptance evidence`, `test(e2e): add reproducible acceptance harness`.

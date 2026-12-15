@@ -127,6 +127,7 @@ generator or deployment helpers into a release build:
 | `scripts/smoke/` | PowerShell scripts that drive a running server end to end, and the elevated hardware probe that changes one peripheral while the agent watches. |
 | `scripts/package/` | Stage 13 agent MSI build (`build-agent-msi.ps1`, WiX 3.14 external) and elevated lifecycle verification (`test-agent-msi.ps1`). |
 | `scripts/deploy/` | Stage 13 server deployment, service verification, port/firewall enumeration and database backup/restore scripts. See [DEPLOYMENT.md](DEPLOYMENT.md). |
+| `scripts/e2e/` | Stage 14 end-to-end acceptance harness: standalone `krida-e2e-agent` crate (real runtime with mock peripherals and a loopback control channel), the zero-dependency CDP browser driver and the 13-step orchestrator. See [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md). |
 
 ```powershell
 cargo build --release --manifest-path scripts/perf-load/Cargo.toml --target-dir target/perf-load
@@ -155,6 +156,25 @@ real venue the certificate is signed by the venue CA and the switch is omitted. 
 `127.0.0.1 + i` as source address, so the server's per-address limiter treats each simulated PC as a
 separate LAN address. `scripts/perf/run-load.ps1`, `recovery-drill.ps1` and the results in
 [PERFORMANCE.md](PERFORMANCE.md) automate the sampling and assertions around these commands.
+
+The Stage 14 acceptance harness builds and runs as follows. It requires the release binaries, the built
+dashboard (`web/dist`), Node 22+ (for the built-in `fetch`/`WebSocket`), an installed Edge or Chrome, and
+the development PostgreSQL container. The browser password is generated per run, passed only through the
+process environment and never written to a file or command line.
+
+```powershell
+cargo build --workspace --release
+cargo build --release --manifest-path scripts/e2e/agent/Cargo.toml --target-dir target/e2e
+cmd /c "cd web && pnpm build"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\e2e\run-acceptance.ps1
+# optional: -WorkDir <dir> -Port 8460 -Database krida_s14_e2e_chrome -Browser chrome
+```
+
+The script recreates its scratch database (`krida_s14_e2e` by default), generates a fresh venue PKI,
+bootstraps an owner, runs steps 1–13 and teardown, and leaves `acceptance-evidence.json`,
+`acceptance-summary.json`, `report.txt`, browser evidence, agent/server logs and screenshots in the work
+directory (default `%TEMP%\opencode\krida-stage14`). It is a harness, not a shipped feature; see
+[END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md) for the interpretation rules and results.
 
 ---
 

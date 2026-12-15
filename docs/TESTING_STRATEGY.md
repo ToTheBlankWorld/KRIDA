@@ -324,6 +324,27 @@ deployment; the Docker-transport backup path is not the native `pg_dump`/`pg_res
 major upgrade is an optional branch that was not executed; the MSI is unsigned; and the scripts need UAC
 elevation so they are not CI gates. These are stated as limitations in `PROJECT_STATUS.md` §15.8.
 
+### 3.13 End-to-end acceptance harness (Stage 14)
+
+The Stage 14 acceptance scenario is executed by `scripts/e2e/run-acceptance.ps1`, not by `cargo test`,
+because it drives the release server, five separate agent processes, PostgreSQL and a real browser over
+several minutes of start/stop/restart transitions. The harness prints one `PASS`/`FAIL` line per check,
+writes a timestamped `report.txt` and a structured `acceptance-evidence.json`, and exits non-zero on any
+failure.
+
+| Component | Protocol |
+| --- | --- |
+| `scripts/e2e/agent` | Standalone `krida-e2e-agent` crate (not a workspace member). One process runs one real `Runtime<MockDeviceSource>` with a mouse, keyboard and headset whose stable keys are `serial:<prefix>-MOUSE|KEYBOARD|HEADSET`. A loopback TCP control channel accepts `unplug <device>`, `plug <device>`, `state` and `shutdown`, and returns JSON. Each process has its own data directory, outbox, sealed credential, TLS pinning, enrolment and heartbeat. Harness config uses short presence settle times (150/150/1000 ms). |
+| `scripts/e2e/browser-acceptance.mjs` | Node 22+ zero-dependency Chrome DevTools Protocol driver for installed Edge/Chrome. Signs in through the login form (`KRIDA_E2E_PASSWORD` from the environment), keeps the Alerts screen open, records navigation entries and marker identity to prove no reload, collects WebSocket `alert.created`/`alert.updated` frames, acknowledges through the alert detail dialog, verifies the History list, the resolved alert, PC screens and the Live badge, and exposes a loopback HTTP control API used by the orchestrator. |
+| `scripts/e2e/run-acceptance.ps1` | Recreates a scratch database and fresh venue PKI, bootstraps an owner, starts `target/release/krida-server.exe` with `KRIDA_HEARTBEAT_SECS=5` and `KRIDA_OFFLINE_AFTER_SECS=10`, issues five single-use enrolment tokens (step 2), starts five harness agents (step 3), registers 15 assets through `POST /api/v1/inventory` (step 4), disconnects PC-03's mouse (step 5), waits for the stored event (step 6), drives the browser through the live alert, acknowledge and history (steps 7–9), reconnects and verifies automatic resolution (step 10), shuts down PC-05 and waits for offline detection and `pc_offline` (step 11), restarts the server and verifies recovery and dashboard reconnect (step 12), then stops the server, generates unplug/plug events on three agents and verifies outbox drain with exactly-once storage after restart (step 13). |
+
+**What this proves and what it does not.** It proves the release software path from device decision to
+server ingestion, alert rules, WebSocket live push and dashboard rendering under real process restarts and
+outbox queueing. It is one host with scripted mock peripherals over loopback TLS, not a physical five-PC
+venue, not SetupAPI notification delivery or a physical USB unplug, and not a real-LAN transport
+measurement; Firefox, WebKit, NVDA and TalkBack remain untested on this host (D-060). Run results are
+published in [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md).
+
 ---
 
 ## 4. Security testing
