@@ -305,27 +305,44 @@ User credentials follow the same discipline: password change invalidates all oth
 
 ## 8. Network policy
 
-Target state:
+Target state (and deployed state since Stage 13):
 
 | Port | Bind | Protocol | Purpose | Exposure |
 | --- | --- | --- | --- | --- |
-| 8443 | LAN interface | HTTPS + WSS | Dashboard and agent API | Required |
-| 8081 | `127.0.0.1` | HTTP | Health/readiness probe | Loopback only |
-| 5432 | `127.0.0.1` | PostgreSQL | Database | Loopback only |
+| 8443 | LAN interface (deployment `0.0.0.0:8443`) | HTTPS + WSS | Dashboard, REST/agent API and `/healthz` | Inbound from `LocalSubnet`, restricted to `krida-server.exe` |
+| 5432 | `127.0.0.1` | PostgreSQL | Database | Loopback only — no inbound rule |
 | — | none | — | Agent listeners | None — outbound only |
 
-**Current state (Stage 05).** The server serves `/healthz` and the API on one socket, TLS-terminated
-with the venue certificate, default bind `127.0.0.1:8443`. A plaintext bind on any non-loopback address
-is **refused at startup** (`ensure_listener_is_safe`), so the LAN port cannot be opened without
-certificates — the default and the control cannot drift apart. Moving the default to `0.0.0.0:8443` is
-a deployment decision for Stage 13, and the agent never listens on any port.
+**Current state (Stage 13).** There is one TLS listener: `/healthz` is served on the same socket as the
+API and dashboard; there is no separate health port. The console default remains `127.0.0.1:8080`, the
+deployed service reads `KRIDA_BIND=0.0.0.0:8443` from `%ProgramData%\KRIDA-Server\server.env`. A plaintext
+bind on any non-loopback address is **refused at startup** (`ensure_listener_is_safe`), so the LAN port
+cannot be opened without certificates. The agent never listens on any port.
+
+`scripts/deploy/install-server.ps1` removes prior `KRIDA Server TCP *` rules and creates
+`KRIDA Server TCP <port>`: inbound allow for TCP `<port>` from `LocalSubnet` to the installed
+`krida-server.exe` only. `scripts/deploy/verify-ports.ps1` (elevated) reads live sessions and firewall
+filter tables and fails on any deviation: a socket on the HTTPS port not owned solely by `krida-server`,
+a PostgreSQL listener not loopback-only, a `krida-agent` listener, a server socket on another port, any
+enabled inbound allow rule covering the HTTPS port or naming `krida-server.exe` without a non-Any remote
+scope and the server executable, or any enabled inbound allow rule opening TCP 5432. An elevated
+deployment test ran this enumerator against the installed service and passed; the caveat that rules with
+`LocalPort = Any` are not attributed to the server port is documented in `DEPLOYMENT.md` §1.
+
+`server.env` is ACL-restricted (Administrators/SYSTEM full, `LocalService` read) so the database password
+is not placed in machine-wide environment variables. The service runs as `NT AUTHORITY\LocalService` and
+can read the server leaf/key but not `venue-ca.key`; the PKI directory and `server.env` carry no
+Users/Everyone ACE.
 
 Certificate lifecycle is an operator procedure, not an automated one: `krida-server init` writes
-`venue-ca.pem`, `venue-ca.key`, `server.pem` and `server.key` into a directory it refuses to overwrite,
-and the agent's `server.ca_cert` must point at the venue CA. Rotating the server leaf while keeping the
-CA does not disturb enrolled agents; replacing the CA re-enrols the fleet (D-032).
-
-No inbound port is opened by the agent. The server never binds `0.0.0.0` for the database. A firewall guidance document ships with the deployment guide (S13) and the port set is verified by enumeration during that stage.
+`venue-ca.pem`, `venue-ca.key`, `server.pem` and `server.key` into a directory it refuses to overwrite
+(10-year CA, 2-year leaf; the printed fingerprint is over the CA certificate DER), and the agent's
+`server.ca_cert` must point at the venue CA. `krida-server rotate-server` reissues the server leaf and key
+under the unchanged CA for renewal or SAN changes without disturbing enrolled agents; replacing the CA
+re-enrols the fleet (D-032, D-057). The venue CA publishes no CRL or OCSP responder, so `curl.exe` on
+Windows needs `--cacert` and `--ssl-no-revoke`; agent revocation is server-side credential revocation, not
+certificate revocation. The deployment guide, firewall guidance and certificate/CA custody procedure ship
+in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 
@@ -576,15 +593,36 @@ existing runtime and outbound client and opens no listener — and was checked a
 | Simulator token handling | Unit tests: tokens are trimmed and truncated to the agent count; too few or duplicate tokens are refused; an unknown flag is rejected before files are touched | **Passed** |
 | Live TLS listener | Release server started with `krida-server init` venue PKI on `127.0.0.1:18443`; `/healthz` over TLS → `200` with `Strict-Transport-Security: max-age=31536000`; simulated agents authenticated with the single-use tokens and pinned `venue-ca.pem` | **Passed** |
 | Per-address budget still applies to simulated agents | Each simulated PC bound its own `127.0.0.1 + i`; 100-agent runs produced 100.7 req/s with zero `429` responses | **Passed** (by construction and observation) |
-| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** — triaged and carried in `PROJECT_STATUS.md` §16 |
+| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** — triaged and carried in `PROJECT_STATUS.md` §17; closed in Stage 13 (§12.1 Stage 13 table) |
 
-### 12.2 Still planned, after Stage 12
+Stage 13 added the installer and server service host. Its security surface was exercised elevated on
+Windows (`PROJECT_STATUS.md` §15.4):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Database password not in machine environment | Service reads `server.env`; ACL asserted Administrators/SYSTEM full, `LocalService` read, no Users/Everyone ACE | **Passed** |
+| Service accounts least privilege | `sc.exe qc` / WMI confirmed `KRIDAServer` and `KRIDAAgent` run as `NT AUTHORITY\LocalService`; automatic start | **Passed** |
+| CA key custody | `venue-ca.key` ACL asserted Administrators full and not readable by `LocalService` or local users; deployment copies only `venue-ca.pem` to gaming PCs | **Passed** |
+| Server key ACL | `server.key` readable by `LocalService`; no Users/Everyone ACE | **Passed** |
+| Firewall and ports | `verify-ports.ps1` live enumeration: 8443 owned only by `krida-server`, 5432 loopback only, no agent listener, no other server port, 8443 rules restricted to non-Any remote scope and server exe, no enabled inbound allow rule for 5432 | **Passed** |
+| Plaintext and untrusted CA refused | Live probes on the service listener: plaintext HTTP on 8443 failed; HTTPS without `venue-ca.pem` failed; HTTPS with the venue CA succeeded for `localhost` and `127.0.0.1` | **Passed** |
+| Agent configuration preserved | MSI seeds `agent.toml` with `NeverOverwrite`/`Permanent`; elevated uninstall left the file present | **Passed** |
+| Reinstall preserves identity | CA cert/key and server leaf/key hashes unchanged across reinstall; service health after reinstall | **Passed** |
+| Deployment scripts keep credentials out of transcripts | Installer takes URL from parameter/environment, never prints it; AST parse and non-elevated refusal checks passed | **Passed** |
+| Dependency policy | `cargo deny check`: `advisories ok, bans ok, licenses ok, sources ok`; `CDLA-Permissive-2.0` allow-listed, `RUSTSEC-2026-0543` reviewed ignore (D-059) | **Passed** |
+| Code signing of MSI | No Authenticode signature; integrity via SHA-256 sidecar only | **Not implemented** — accepted risk in `PROJECT_STATUS.md` §17 |
+
+### 12.2 Still planned, after Stage 13
 
 - Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
 - Agent impersonation sweep as a single test: missing, malformed, revoked and cross-PC credentials.
 - Replay of enrolment tokens and event batches under load.
-- TLS verification on a real listener: wrong CA, expired certificate, hostname mismatch.
+- A non-loopback TLS listener test covering hostname mismatch and an expired certificate (the wrong-CA
+  refusal and plaintext refusal were verified on the installed service in Stage 13; the Stage 13 listener
+  used `localhost`/`127.0.0.1` SANs over loopback).
 - Concurrency sweeps for the register assignment and the second-live-session race.
+- Real multi-machine LAN deployment and firewall/router testing; real-LAN transport measurement.
+- An automated, unattended deployment verification path (the Stage 13 scripts require UAC elevation).
 - A CI workflow (blocked: the push token lacks the `workflow` scope), which is where
   `cargo-audit`, `cargo-deny` and the source scans belong. Until then the scans run as part of
   `cargo test`, which is strictly weaker: a developer who does not run the suite does not run them.
@@ -624,11 +662,12 @@ These are known and explicitly accepted for the current stage.
 | --- | --- | --- |
 | Administrative access to a gaming PC allows stopping the agent | Inherent to user-mode endpoint agents; tampering becomes an `agent_unresponsive` signal | S03, S12 |
 | Single-venue data model | Matches the product; multi-tenant isolation is not assumed | S15 |
-| Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery | S13 |
+| Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery. Stage 13 delivers an unsigned MSI with a SHA-256 sidecar; signed update delivery is still outstanding | S15 |
+| Unsigned agent MSI and operator-verified checksum | SmartScreen/Defender may warn until code signing is available; operators must verify the SHA-256 sidecar before installing. Signing is a release-readiness item, not a missing control inside the package | S15 |
 | No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S12 |
 | **Plain HTTP on loopback** | Allowed for development only. The listener refuses a non-loopback plaintext bind, so the plaintext case cannot reach the LAN by configuration | S05 — **closed** for LAN use |
 | **The request limiter is in-process and per address** | One server per venue is the deployment unit, so a shared counter would be infrastructure the product does not have. It stops a single address flooding any class; it cannot see a caller that rotates addresses, and it resets on restart. The per-email throttle (below) is the per-account control | S12 — re-examine if a multi-node deployment appears |
 | **The login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart | S12 |
 | **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S12 |
-| **`cargo audit` reports two unreachable vulnerabilities** | `libsqlite3-sys` and `rsa` are in `Cargo.lock` as optional `sqlx` backends that this build never enables (verified on every target), and `chrono` is unmaintained with no fixed release. Resolving them means a `sqlx` major upgrade and, for `chrono`, a migration of the domain model — both are decisions, not patches (§5.4.1). `cargo deny check` additionally rejects `CDLA-Permissive-2.0` for the `webpki` root bundles because it is not on `deny.toml`'s allow-list; that is a licence-review decision for Stage 13 | before the first release (CDLA decision Stage 13) |
+| **`cargo audit` reports two unreachable vulnerabilities** | `libsqlite3-sys` and `rsa` are in `Cargo.lock` as optional `sqlx` backends that this build never enables (verified on every target), and `chrono` is unmaintained with no fixed release. Resolving them means a `sqlx` major upgrade and, for `chrono`, a migration of the domain model — both are decisions, not patches (§5.4.1). Stage 13 closed `cargo deny check`: `CDLA-Permissive-2.0` (the `webpki` root bundles) is allow-listed and `RUSTSEC-2026-0543` is explicitly ignored with rationale in `deny.toml` (D-059); the `chrono` migration remains a follow-up | before the first release (decision closed Stage 13; migration follows) |
 | **Session rows never expire from the table** | `expires_at` is enforced on every request, so an expired session cannot be used. Nothing deletes the rows yet, so the table grows without bound — a housekeeping gap, not an access-control one | S12 |

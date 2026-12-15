@@ -832,9 +832,16 @@ Make installation something a venue technician can complete reliably.
 - LAN naming and certificate guidance.
 
 ### Completion criteria
-- [ ] Clean-machine install and uninstall verified on Windows.
-- [ ] Backup and restore verified.
-- [ ] Ports documented and verified with a firewall enumeration.
+- [x] Clean-machine install and uninstall verified on Windows.
+- [x] Backup and restore verified.
+- [x] Ports documented and verified with a firewall enumeration.
+
+Evidence: [DEPLOYMENT.md](DEPLOYMENT.md), `PROJECT_STATUS.md` §15. The agent MSI was built warning-free with
+WiX 3.14, installed and uninstalled silently on the reference Windows host as a clean machine; the server
+install/uninstall verification ran elevated with `verify-ports.ps1` enumerating sockets and firewall rules;
+backup and restore ran against fresh PostgreSQL databases with SHA-256, archive magic, schema and row-level
+checks. `cargo deny check` now passes. Limitations are recorded in `PROJECT_STATUS.md` §15.8 (unsigned MSI,
+WiX not vendored, native `pg_dump` path not exercised, no real venue LAN).
 
 ### Git commit strategy
 `feat(packaging): add Windows agent installer`, `docs(deploy): add installation and LAN guide`.

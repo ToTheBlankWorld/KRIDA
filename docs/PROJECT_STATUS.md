@@ -3,9 +3,9 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-15 |
-| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12** |
-| In progress | none — Stage 12 is complete except for the items listed in §14.7 |
-| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route now states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10–100 simulated PCs with recovery drills passing without event loss. There is still no packaging and no installer. |
+| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13** |
+| In progress | none — Stage 13 is complete except for the items listed in §15.8 |
+| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route now states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10–100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. The packages are unsigned, no real multi-machine venue LAN has been run, and Stage 14 (demonstration) and Stage 15 (readiness) remain. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -28,7 +28,8 @@
 | 10 | Session Management and Disconnection Policy | **Complete** with stated limitations | Customer sessions with a database-enforced one-live-per-PC rule, the desk check taken from the asset register, `ManageSessions`, session-aware alerts, the opt-in disconnection policy evaluated by a pure function in the sweep with the heartbeat notice, and a session board plus settings screen. The toast dependency was replaced with an in-repo notifier to reclaim bundle space (D-051). §12 |
 | 11 | Security Hardening | **Complete** with stated limitations | One declared route catalogue enforced before body parsing, a per-address token-bucket limiter (login/agent/API), a 512 KiB body cap refused with `413`, HSTS only on a TLS listener, query strings kept out of logs, and two source scans (catalogue drift, credential shapes) running as tests. §13 |
 | 12 | Performance and Reliability | **Complete** with stated limitations | Multi-agent simulator inside the real agent binary (D-055), load levels at 10/30/50/100 simulated PCs over TLS, server-kill and PostgreSQL-restart drills with zero event loss, lost-acknowledgement replay test, 10-minute soak and a shorter idle-agent window. §14 |
-| 13–15 | Packaging, demonstration, readiness | Not started | |
+| 13 | Installer and Deployment | **Complete** with stated limitations | WiX MSI for the agent (install/uninstall preserved config verified elevated), `KRIDAServer` LocalService service host reading ACL-protected `server.env` with rolling logs, deployment/uninstall scripts and firewall/port verifier, backup/restore verified on fresh databases, LAN naming and certificate guidance. §15 |
+| 14–15 | End-to-end demonstration, readiness | Not started | |
 
 Stages are listed by the order in the roadmap, which places the server before the agent transport
 (DECISIONS, sequencing note). 04 was therefore built before 02, and 05/06 were pulled forward only as far
@@ -41,12 +42,12 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. 124 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). 82 unit tests, 18 engine, 44 HTTP and 5 security integration tests |
-| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. 113 unit tests, 1 ignored |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. 88 unit tests, 18 engine, 44 HTTP and 5 security integration tests |
+| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 113 unit tests, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 119 unit tests across 12 files; gated typecheck, lint, build and bundle budget |
 | Database | Eight migrations apply cleanly from empty to a working schema |
 | Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
-| Deployment | A development-compose file. No installer, no release artefact |
+| Deployment | `docs/DEPLOYMENT.md`; `deploy/windows/agent/KridaAgent.wxs` + `scripts/package/build-agent-msi.ps1` (WiX 3.14 MSI, unsigned); `scripts/deploy/` install/uninstall server, deployment test, port/firewall verifier, database backup/restore. Development compose remains for local work |
 
 ---
 
@@ -1620,7 +1621,7 @@ linear scan in the hundreds of nanoseconds does not need one.
 | `cargo deny check` | **Failed** — two findings: three `CDLA-Permissive-2.0` crates (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12, pulled by `sqlx-core`) are not on the licence allow-list, and `chrono` triggers the unmaintained advisory. The wildcard path-dependency errors (`krida-agent`, `krida-server` depending on `krida-core` without a version) were fixed in this stage by adding `version = "0.1.0"`; `bans` and `sources` now pass, with duplicate-version warnings only |
 
 No licence allow-list or advisory ignore was added in this stage because each is a supply-chain policy decision, not a
-performance change; both findings are carried in §16.
+performance change; both findings are carried in §17.
 
 ### 14.2 What was implemented
 
@@ -1655,7 +1656,7 @@ performance change; both findings are carried in §16.
 | Server process killed and restarted mid-run (20 agents, 8.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | PostgreSQL container stopped and restarted mid-run (20 agents, 10.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | 30-agent mixed soak, 600 s | **Passed** — 9 146 delivered + 30 outbox = 9 176 enqueued, 0 failures/duplicates/dropped, DB +9 146 rows, server memory flat |
-| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** — 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run (§15.17) |
+| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** — 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run (§16.17) |
 
 Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
 
@@ -1669,7 +1670,7 @@ Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
 | TLS listener live check: release server with venue PKI over `127.0.0.1:18443`; `/healthz` → `200`, `Strict-Transport-Security` present | **Passed** |
 | TLS wrong CA, expired certificate and hostname mismatch | **Not tested** — unchanged; the load runs used the correct venue CA |
 | Source-address binding cannot bypass the Stage 11 per-address limiter: each simulated PC used a distinct `127.0.0.1 + i`, and no load run received `429` | **Passed** (by construction and observation) |
-| `cargo audit` / `cargo deny check` | **Failed** — triaged and carried; see §14.1 and §16 |
+| `cargo audit` / `cargo deny check` | **Failed** — triaged and carried; see §14.1 and §17 (`cargo deny check` passed in Stage 13, §15.1) |
 
 No hidden capability was added: the simulator only drives the existing runtime, mock device source and
 outbound client; it opens no listener.
@@ -1715,7 +1716,156 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
 
 ---
 
-## 15. Known limitations
+## 15. Stage 13 verification results
+
+### 15.1 Quality gate
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | **Passed** |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** |
+| `cargo test --workspace --features krida-server/integration` | **Passed** — 393 passed, 3 ignored, 0 failed (krida-agent 113 passed / 1 ignored, krida-core 124, krida-server 88 / 2 ignored, engine 18, HTTP 44, security 5, CLI 5, doctest 1) |
+| `cargo build --workspace --release` | **Passed** |
+| Web gates (`typecheck`, `lint`, `test`, `build`, `bundle:check`) | **Passed** — 12 files / 119 tests, bundle 199.8 KiB JS (budget 210), 7.2 KiB CSS (budget 20), 160.2 KiB entry (budget 180) |
+| `cargo audit` | **Failed** — unchanged triage from Stage 02: `libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071 are absent from the built graph; `chrono` RUSTSEC-2026-0543 unmaintained with no fixed release (§5.4.1) |
+| `cargo deny check` | **Passed** — `advisories`, `bans`, `licenses` and `sources` all ok; `CDLA-Permissive-2.0` allowed and `RUSTSEC-2026-0543` explicitly ignored with rationale (D-059, `deny.toml`) |
+
+The six new `krida-server` unit tests cover `Config::from_file` (parsing, malformed lines, shared
+validation) and the PKI fingerprint/rotation behaviour. No frontend source changed; the web gates were
+re-run to confirm the unchanged dashboard still builds within budget.
+
+### 15.2 What was implemented
+
+| Area | Delivered |
+| --- | --- |
+| Agent installer | `deploy/windows/agent/KridaAgent.wxs` (WiX 3.14, x64 MSI): installs `C:\Program Files\KRIDA Agent\krida-agent.exe`, registers `KRIDAAgent` as automatic `NT AUTHORITY\LocalService` with restart-on-failure actions (5 s, three restarts, 24 h reset via `util:ServiceConfig`), starts the service, seeds `C:\ProgramData\KRIDA\agent.toml` non-destructively (`NeverOverwrite`/`Permanent`), sets the data-directory ACL (`LocalService` modify, `Administrators` full), removes service and binary on uninstall while preserving configuration. `scripts/package/build-agent-msi.ps1` compiles and links it with a SHA-256 sidecar; `scripts/package/test-agent-msi.ps1` drives the elevated lifecycle checks |
+| Server service host | `crates/krida-server/src/service_host.rs`: `krida-server service install|uninstall|start|stop|status|run`; `KRIDAServer` automatic `NT AUTHORITY\LocalService`, launch arguments `service run`, failure actions 5 s / 30 s / 60 s and 24 h reset; configuration from ACL-protected `%ProgramData%\KRIDA-Server\server.env` via `Config::from_file`; daily rolling logs via `KRIDA_LOG_DIR`; `logs\startup-error.log` fallback for failures before logging starts; `unsafe` opted in only in this file (D-058) |
+| PKI | `pki.rs` reports the SHA-256 fingerprint of the CA certificate DER; `rotate_server(directory, names)` issues a new server leaf/key under the existing CA without touching CA files; `krida-server rotate-server [directory]` CLI; unit tests for CA-preservation and refusal when no CA exists |
+| Server deployment | `scripts/deploy/install-server.ps1` (stop/uninstall prior service and wait, copy binaries/web, reuse or create PKI, apply ACLs, write `server.env`, replace `KRIDA Server TCP *` rule with a `LocalSubnet` rule naming the exe, register/start, report transcript), `uninstall-server.ps1` (preserves data unless `-RemoveData`), `verify-ports.ps1` (live socket and firewall enumeration), `test-server-deployment.ps1` (full elevated install/reinstall/uninstall verification) |
+| Backup / restore | `scripts/deploy/backup-database.ps1` (`pg_dump -Fc` custom format, atomic temp rename, SHA-256 sidecar, ACL hardening), `restore-database.ps1` (sidecar and `PGDMP` magic checks, `--no-owner --no-privileges --exit-on-error`, `-RecreateDatabase`/`-Clean`, refuses populated target without a mode) |
+| Documentation | `docs/DEPLOYMENT.md` (ports and topology, PostgreSQL setup, server install/upgrade/uninstall, MSI build/install/enrol/uninstall, LAN naming and certificate/CA custody guidance, backup/restore/upgrade runbooks, automated verification), ADRs D-056–D-059, updated `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md`, `SECURITY.md`, `TESTING_STRATEGY.md`, `PROJECT_STATUS.md`, `PROJECT_ROADMAP.md` |
+| Dependency policy | `deny.toml`: `CDLA-Permissive-2.0` allow-listed with a review note; `RUSTSEC-2026-0543` ignored with a review note (D-059) |
+
+### 15.3 Functional verification (elevated, Windows 11 10.0.26300 x64)
+
+**Agent MSI — build and elevated lifecycle (`scripts/package/test-agent-msi.ps1`).** Built with WiX
+3.14.1 warning-free; `KridaAgent-0.1.0-x64.msi` is 4,018,176 bytes with SHA-256
+`0f866a76720837da1208e1a9e286e26ee57eab0a5e7a301d3dee67046de7c881`; its embedded executable and seed
+config hashes match the release `krida-agent.exe` and `agent.toml.example`. The elevated test log ended
+`RESULT PASSED`:
+
+| Check | Result |
+| --- | --- |
+| MSI matches its SHA-256 sidecar; `msiexec /i /qn` exits 0 | **Passed** |
+| `krida-agent.exe` installed under Program Files; `KRIDAAgent` registered, automatic, not disabled, visible through WMI, runs as `LocalService`, points at the installed binary | **Passed** |
+| `sc qfailure`: `RESTART -- Delay = 5000 milliseconds`, reset period 24 h | **Passed** |
+| `agent.toml` seeded in `C:\ProgramData\KRIDA`; `LocalService` modify and `Administrators` full on the data directory | **Passed** |
+| Service reaches `Running`; writes `health.json`, opens its outbox, writes a log file; `probe` exits 0 while running and reports the installed service's health sample | **Passed** |
+| `msiexec /x /qn` exits 0; service, binary and install directory removed; `agent.toml` preserved across uninstall; product removed from Add/Remove Programs | **Passed** |
+| In-place `-UpgradeMsiPath` major upgrade | **Not tested** (documented limitation) |
+
+**Server deployment — elevated end-to-end (`scripts/deploy/test-server-deployment.ps1`).** The script
+drove `install-server.ps1`, `verify-ports.ps1` and `uninstall-server.ps1 -RemoveData` against the release
+package, built `web/dist` and the development PostgreSQL container reachable on loopback. Log ended
+`RESULT PASSED`:
+
+| Check | Result |
+| --- | --- |
+| Install: binaries and dashboard copied; venue CA, server certificate and key generated; `LocalService` granted read on server key and write on logs; `server.env` written with restricted ACL; `KRIDAServer` registered automatic, runs as `LocalService`, launches `service run`, reaches `Running` | **Passed** |
+| `sc qfailure`: restart actions present with delays 5 s / 30 s / 60 s | **Passed** |
+| Directory/file ACLs: Administrators/SYSTEM full on data dir, `LocalService` traverse; no Users/Everyone ACE on data dir, log dir, `server.env` or keys; `LocalService` can write logs and read `server.env` and server key; CA key not readable by `LocalService` or local users | **Passed** |
+| TLS `/healthz` succeeds with `--cacert venue-ca.pem` for `localhost` and `127.0.0.1`; HTTPS without the venue CA is refused; plaintext HTTP on 8443 fails | **Passed** |
+| Service wrote its startup line to the daily log file | **Passed** |
+| `verify-ports.ps1`: TCP 8443 listening and owned only by `krida-server`; TCP 5432 listening on loopback only; `krida-agent` has no listening socket; `krida-server` opens only the HTTPS port; enabled inbound allow rule exists for 8443, every TCP 8443 / `krida-server` rule is limited to a non-Any remote scope and names the installed server exe; no enabled inbound allow rule opens 5432 | **Passed** |
+| Re-running `install-server.ps1`: new process runs; `venue-ca.pem`, `venue-ca.key`, `server.pem` and `server.key` hashes unchanged; HTTPS health still succeeds after reinstall | **Passed** |
+| Uninstall with `-RemoveData`: service removed, `KRIDA Server TCP *` firewall rules removed, install directory and data directory removed, TCP 8443 no longer listening | **Passed** |
+
+After the tests the machine was clean: no `KRIDAAgent`/`KRIDAServer` services, no
+`C:\Program Files\KRIDA *` directories, no `C:\ProgramData\KRIDA-Server`, zero KRIDA firewall rules
+(`C:\ProgramData\KRIDA` remains by design from the MSI test, which preserves configuration).
+
+**Backup and restore.** Verified against two dedicated fresh PostgreSQL databases
+(`krida_stage13_src` / `krida_stage13_dst`) in the development container:
+
+| Check | Result |
+| --- | --- |
+| `backup-database.ps1` custom-format dump: 46,124 bytes, SHA-256 `60f47cd7299162588efa3f727da9fadb90063dc11fb3e447d4f825c1fdce495f`, sidecar written | **Passed** |
+| `restore-database.ps1 -RecreateDatabase` restores marker row, 16 tables present, SHA-256 sidecar verified | **Passed** |
+| `restore-database.ps1 -Clean` in-place restore restores marker row | **Passed** |
+| Negative cases: corrupted sidecar, non-archive file, missing restore mode exit non-zero | **Passed** |
+| A release server started against the restored database answers `/healthz` with JSON | **Passed** |
+| Temporary verification databases dropped afterwards | **Passed** |
+| Native `pg_dump.exe` / `pg_restore.exe` / `psql.exe` path (`-DatabaseUrl`) | **Not tested** (no native client on the host; Docker transport used) |
+
+**Script robustness.** All eight new PowerShell scripts passed AST parsing; non-elevated invocation
+is refused with a clear message and non-zero exit; argument validation rejects invalid inputs (bad
+version, missing WiX tools, missing binary). `install-server.ps1` and `uninstall-server.ps1` transcripts
+never printed the database URL.
+
+### 15.4 Security verification
+
+| Aspect | Method | Result |
+| --- | --- | --- |
+| Database password not in machine environment/registry | Service reads `%ProgramData%\KRIDA-Server\server.env`; ACL is Administrators/SYSTEM full and `LocalService` read only; test asserted `server.env` has no Users/Everyone ACE | **Passed** |
+| Least-privilege service accounts | `KRIDAServer` and `KRIDAAgent` both run as `NT AUTHORITY\LocalService`; verified through SCM/WMI | **Passed** |
+| CA key custody | `venue-ca.key` ACL asserted: Administrators full, not readable by `LocalService` or local users | **Passed** |
+| Server key exposure limited | `server.key` readable by `LocalService` and Administrators; no Users/Everyone ACE; not distributed to agents (deployment guide separates `venue-ca.pem` only) | **Passed** |
+| Firewall scope | `verify-ports.ps1` asserts every rule covering 8443 or naming `krida-server.exe` has non-Any remote scope and names the executable; no inbound allow for 5432; no other owned listening ports | **Passed** |
+| Plaintext and untrusted CA refused | Live elevated probes: plaintext HTTP on 8443 failed; HTTPS without the venue CA failed; HTTPS with the pinned CA succeeded | **Passed** |
+| Agent config preserved against tampering/by uninstall | MSI `agent.toml` `NeverOverwrite`/`Permanent`; elevated uninstall left the file in place | **Passed** |
+| No secrets in the repository | `tests/security.rs` credential scan still passes; deployment scripts take the database URL from parameter/environment and keep it out of transcripts | **Passed** |
+| Dependency policy | `cargo deny check` → `advisories ok, bans ok, licenses ok, sources ok`; `cargo audit` triage unchanged | **Passed** (`cargo deny`), **Failed** triaged (`cargo audit`, §5.4.1) |
+| Unsigned package | MSI has no Authenticode signature; SHA-256 sidecar is the integrity check | **Accepted risk**, documented in `DEPLOYMENT.md` and §17 |
+
+### 15.5 Performance
+
+**Not applicable** for this stage: the installer and service-host changes add no request-path work,
+and no performance measurement was repeated. Stage 12 figures remain the reference (`PERFORMANCE.md`);
+the deployed-installation real-LAN transport and one-hour idle CPU runs remain open (§17).
+
+### 15.6 Regression
+
+The complete workspace suite, release build, frontend gates and `cargo deny check` were re-run after
+the final edits: **Passed** (table in §15.1). No existing test was weakened; the three ignored tests
+are unchanged from Stage 12.
+
+### 15.7 Defects found during the stage and fixed
+
+| Defect | Fix |
+| --- | --- |
+| MSI install failed with Windows Installer Error 1923 (`CreateService` rejected `LocalService`) | Changed the WiX `ServiceInstall` account to `NT AUTHORITY\LocalService`; rebuilt and re-verified |
+| WiX warning CNDL1150 from deprecated `ServiceConfigFailureActions` usage | Replaced with `util:ServiceConfig ServiceName="KRIDAAgent"` setting restart actions/reset; build warning-free |
+| Server `ca_fingerprint` was computed from the wrong certificate material | `pki.rs` now computes it over the CA certificate DER and a unit test asserts it differs from the server leaf fingerprint |
+| Reinstall could overwrite a running server executable or leave stale firewall rules | `install-server.ps1` stops/uninstalls the prior service and waits until absent; removes all prior `KRIDA Server TCP *` rules before adding the restricted one; preserves existing PKI |
+| Deployment verification TLS calls failed on Windows Schannel with "revocation status is unknown" (LAN CA has no CRL/OCSP) | Added `--ssl-no-revoke` to `curl.exe` probes while keeping `--cacert` chain and hostname verification; documented for operators |
+| `cargo deny check` failed on `CDLA-Permissive-2.0` and `chrono` advisory | Allowed the licence and recorded the reviewed advisory ignore in `deny.toml` (D-059) |
+
+### 15.8 What is not tested or only partially covered
+
+- **The agent MSI is unsigned and WiX is not vendored.** Rebuilding requires a developer-supplied WiX
+  3.14 binary directory; the in-place major-upgrade path (`-UpgradeMsiPath`) was not run, and code
+  signing/SmartScreen behaviour is untested. Operators must verify the SHA-256 sidecar.
+- **No native PostgreSQL client path was exercised.** Backup and restore ran through the Docker
+  container's `pg_dump`/`pg_restore` on loopback; the `-DatabaseUrl` native path, a native PostgreSQL 16
+  installation, the dedicated `krida_app` role creation, and a scheduled backup job were not run.
+  Backup/restore was not measured on a production-sized database or to a network share.
+- **No real multi-machine venue LAN deployment.** Server verification ran on one host over loopback
+  with `localhost`/`127.0.0.1` SANs; DNS/hosts name resolution, a routable client, switch/firewall
+  interaction, hostname-mismatch and expired-certificate rejection were not driven on a real LAN. The
+  real-LAN transport measurement remains open.
+- **`rotate-server` was unit-tested, not exercised through the installed service CLI.** The CA custody
+  and leaf-rotation procedure is documented and tested at the library level; its ACL regrant flow is
+  documented but was not run end to end.
+- **Elevated deployment scripts are not in CI.** They require UAC elevation, a clean machine and a
+  running PostgreSQL container; they were run manually on the reference host, and UAC prompts make them
+  unsuitable for unattended CI as written.
+- **`cargo audit` is still not green** (unchanged triage); `chrono` is suppressed via a reviewed
+  `deny.toml` ignore, not migrated. The one-hour idle CPU run and all other Stage 12/13 carry-overs
+  remain as listed in §17.
+
+---
+
+## 16. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
@@ -1750,10 +1900,11 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
 12. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
 13. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
     has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
-14. **Dependency checks are not green.** Two `cargo audit` advisories remain in `Cargo.lock` though
-    outside the built graph (§5.2, §7.7), `chrono` is unmaintained with no fixed release, and
-    `cargo deny check` fails because `CDLA-Permissive-2.0` for the `webpki` root bundles is not on the
-    licence allow-list (§14.1, Stage 12).
+14. **Dependency checks are not fully green.** Two `cargo audit` advisories remain in `Cargo.lock` though
+    outside the built graph (§5.2, §7.7), and `chrono` is unmaintained with no fixed release. Stage 13
+    closed the `cargo deny check` findings: `CDLA-Permissive-2.0` is allow-listed and
+    `RUSTSEC-2026-0543` is explicitly ignored with rationale (D-059), while `chrono` remains
+    unmaintained.
 15. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
     high-water mark until it is deleted. Stage 12 quantified it: 765 bytes/event over 10 000 events, so
     the default 50 000-event cap corresponds to roughly 38 MiB on a gaming PC if the cap is reached.
@@ -1831,82 +1982,100 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
 43. **Idle CPU is marginally over budget in the short window.** The agent wakes every 250 ms and enumerates
     devices each tick; 13.5 minutes measured 0.52 % of one core against a 0.5 % target, so the one-hour run
     must be completed and the tick/enumeration cost reviewed if the figure holds.
+44. **The agent MSI is unsigned and WiX is not vendored.** Rebuilding requires an external WiX 3.14
+    binary directory; SmartScreen/Defender may warn and operators must verify the SHA-256 sidecar.
+45. **The in-place MSI major upgrade was not driven.** Only clean install and clean uninstall ran; the
+    configuration-preservation attributes (`NeverOverwrite`/`Permanent`) and `MajorUpgrade` are asserted
+    by inspection, not by an executed upgrade.
+46. **Backup/restore was not exercised through native PostgreSQL binaries.** The Docker container's
+    `pg_dump`/`pg_restore` ran on loopback; the `-DatabaseUrl` path, a native PostgreSQL 16 install, the
+    dedicated `krida_app` role and a scheduled backup task were not run. Scale was two small fresh
+    databases, not a venue-sized history.
+47. **No real venue LAN deployment has been run.** Server deployment verification used one host over
+    loopback with `localhost`/`127.0.0.1` SANs; DNS/hosts naming, a second machine, switches/firewalls,
+    hostname-mismatch and expired-certificate refusal were not driven on a LAN. The Stage 12 transport
+    figures remain loopback.
+48. **The server service host is Windows-only and `rotate-server` is unit-tested only.** No Linux service
+    unit exists; the installed-CLI rotation path and its `LocalService` ACL regrant were not run end to
+    end. `server.env` is rewritten by each install.
+49. **Elevated deployment verification is manual.** The scripts require UAC and a clean machine; they are
+    not part of CI, and no unattended path exists.
+50. **`chrono` remains unmaintained under a reviewed ignore.** `cargo audit` still reports the triaged
+    advisories; `cargo deny check` passes because the advisory and licence are explicitly recorded in
+    `deny.toml` (D-059), not because the dependency was migrated.
 
 ---
 
-## 16. Open items carried forward
+## 17. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
-| Venue CA custody and rotation procedure | High — the trust anchor for every agent | 13 |
+| Automated venue CA rollover (custody, `rotate-server` and agent re-enrolment documented in `DEPLOYMENT.md` §6) | Medium — replacing the CA still requires fleet re-enrolment | later |
 | `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — neither crate is in the built graph (§7.7) | 04 follow-up |
-| `chrono` unmaintained (RUSTSEC-2026-0543) | Low — no fixed release; cargo-deny needs an explicit ignore or a migration decision | 13 |
-| `CDLA-Permissive-2.0` not on the `deny.toml` allow-list (`webpki-root-certs`, `webpki-roots` via `sqlx-core`) | Low — licence review, not a vulnerability | 13 |
-| Heartbeat latency investigation | Low (capacity is sufficient) | 13 |
-| Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | 13 |
-| Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 13 |
-| Real-LAN transport measurement | Medium — loopback only so far (100 simulated PCs at Stage 12) | 13 |
+| `chrono` migration to clear RUSTSEC-2026-0543 | Low — currently a reviewed `deny.toml` ignore (D-059); no fixed release | later |
+| Heartbeat latency investigation | Low (capacity is sufficient) | 14/15 |
+| Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | 14/15 |
+| Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 14/15 |
+| Real-LAN transport measurement | Medium — loopback only so far (100 simulated PCs at Stage 12) | 14 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
-| Static asset compression (`Content-Encoding`) | Medium — 583 KiB cold vs 173 KiB gzipped | 13 |
-| Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 13 |
-| `fleet.changed` delivery on a subscribed socket | Low — publish and parse are covered, the round trip is not | 13 |
-| Concurrent assignment of one asset (row lock not raced) | Low — `FOR UPDATE` is the mechanism, not a proven race | 13 |
-| Concurrent session start on one PC | Low — a partial unique index settles it; two simultaneous inserts were never driven | 13 |
+| Static asset compression (`Content-Encoding`) | Medium — 583 KiB cold vs 173 KiB gzipped | 14/15 |
+| Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 14/15 |
+| `fleet.changed` delivery on a subscribed socket | Low — publish and parse are covered, the round trip is not | 14/15 |
+| Concurrent assignment of one asset (row lock not raced) | Low — `FOR UPDATE` is the mechanism, not a proven race | 14/15 |
+| Concurrent session start on one PC | Low — a partial unique index settles it; two simultaneous inserts were never driven | 14/15 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium — semantics built, not AT-verified | 14 |
-| Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 13 |
+| Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 14 |
 | `tamper_suspected` has a rule and no producer | Low — the row is inert until inventory rules exist | later |
-| Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 13 |
+| Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 14/15 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
 | A desk check has never run against a physical PC | Medium — the fixture fleet supplied the devices; no real rental with a real unplug | 02/03 follow-up |
 | The heartbeat session notice has no consumer | Low — the wire contract is tested; no agent UI displays it | agent UI stage |
 | Sessions record no price, so there is no billing | Low — duration and end reason are recorded; invoices are not a feature | later |
 | Bluetooth identity resolution | Low | 03 follow-up |
-| One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low — budget open, tick/enumeration review if confirmed | 13 |
-| Outbox compaction (high-water budget documented: ~38 MiB at the 50 000-event cap) | Low — space is never returned | 13 |
+| One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low — budget open, tick/enumeration review if confirmed | 14 |
+| Outbox compaction (high-water budget documented: ~38 MiB at the 50 000-event cap) | Low — space is never returned | 14/15 |
 | CI on GitHub | Medium | as soon as credentials allow |
-| `cargo deny check` allow-list/advisory decision (wildcard path deps fixed in Stage 12; license and chrono findings remain) | Medium | next gate |
-| Export truncation beyond the disclosed cap | Low — the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | 13 |
-| Health history has no release-build or multi-reader measurement | Low — 124 ms worst sample on debug | 13 |
+| Export truncation beyond the disclosed cap | Low — the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | 14/15 |
+| Health history has no release-build or multi-reader measurement | Low — 124 ms worst sample on debug | 14/15 |
 | No agent on real hardware has sent a health sample | Medium — wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
-| Per-batch latency distribution under load | Medium — Stage 12 proved completion/loss only | 13 |
-| Dropped TCP while the server stays healthy; socket reconnect during ticket redemption | Medium — recovery drills covered process/DB restarts only | 13 |
-| Database failure during a maintenance sweep | Low — only active-ingestion restart was drilled | 13 |
-| Multi-hour soak (mixed and idle) | Low — 10 min mixed / 13.5 min idle in Stage 12 | 13 |
-| Dashboard list and live-channel latency under fleet load | Medium — Stage 12 load had no dashboard client | 13 |
+| Per-batch latency distribution under load | Medium — Stage 12 proved completion/loss only | 14/15 |
+| Dropped TCP while the server stays healthy; socket reconnect during ticket redemption | Medium — recovery drills covered process/DB restarts only | 14/15 |
+| Database failure during a maintenance sweep | Low — only active-ingestion restart was drilled | 14/15 |
+| Multi-hour soak (mixed and idle) | Low — 10 min mixed / 13.5 min idle in Stage 12 | 14/15 |
+| Dashboard list and live-channel latency under fleet load | Medium — Stage 12 load had no dashboard client | 14/15 |
+| Native PostgreSQL deployment, dedicated `krida_app` role, native `pg_dump`/`pg_restore` path and scheduled backup task | Medium — Stage 13 verified the Docker-transport path on fresh databases | 14/15 |
+| Agent MSI code signing and in-place major-upgrade run | Medium — package is unsigned; `-UpgradeMsiPath` was not run | 14/15 |
+| Real multi-machine venue LAN deployment and non-loopback TLS name/hostname/expiry test | Medium — Stage 13 verified single-host loopback only | 14 |
+| Unattended deployment verification in CI | Low — scripts require UAC elevation and a clean machine | as soon as credentials allow |
 
 Closed by Stage 11: rate limiting on agent and operator routes (the token-bucket limiter) and request size
 limits on ingestion (the 512 KiB cap). Both were High/Medium in this table and are now enforced rather than
-planned; the residual limits of the in-process limiter are §15.8 and §15.9.
+planned; the residual limits of the in-process limiter are §16.8 and §16.9.
+
+Closed by Stage 13: the dependency-policy decision (`CDLA-Permissive-2.0` allow-listed, `RUSTSEC-2026-0543`
+reviewed ignore, `cargo deny check` passes — D-059) and venue CA custody/leaf-rotation guidance with the
+`rotate-server` command (`DEPLOYMENT.md` §6); automated CA rollover remains open. The remaining items
+originally listed for Stage 13 were outside the installer scope and are carried to Stage 14/15.
 
 ---
 
-## 17. Next recommended task
+## 18. Next recommended task
 
-**Stage 13 — Installer and Deployment (roadmap §16).** Stage 12 put the real agent binary under load and
-proved the server and database recover without event loss; what is still missing is a way to install and
-run the product without a developer at the keyboard.
-
-The roadmap's Stage 13 scope, in order:
-
-1. **Windows agent installer** (MSI or WiX) that registers the service, writes the initial configuration,
-   and uninstalls cleanly — verified on a clean Windows machine.
-2. **Server deployment guide** covering PostgreSQL setup, service hosting and firewall rules, with ports
-   enumerated and verified.
-3. **Backup, restore and upgrade procedures**, verified by a real restore test.
-4. **LAN naming and certificate guidance** for `krida-server init`, the venue CA and agent enrolment.
-
-Two carry-overs belong with the deployment work because they are operational rather than performance:
-the real-LAN transport measurement and the one-hour idle CPU measurement should be taken on the deployed
-installation once the service host exists. The supply-chain allow-list decision for `CDLA-Permissive-2.0`
-and the `chrono` advisory should be closed before packaging produces release artefacts.
-
-The **assistive-technology and cross-browser pass** remains overdue and belongs with Stage 14's end-to-end
-demonstration rather than the installer.
+**Stage 14 — End-to-End Demonstration (roadmap §17, "End-to-End Demonstration").** Stage 13 produced the
+installer, service host and deployment runbooks. Stage 14 executes and records the five-PC acceptance
+scenario from the product brief with real agents: start the server, register five PCs, connect five agents,
+register a mouse/keyboard/headset per PC, disconnect the mouse from PC 03 and verify the event reaches the
+server, the dashboard alert appears in real time, acknowledge the alert, confirm it in history, reconnect
+and verify state recovery, stop an agent and verify offline detection, restart the server and verify
+recovery, then stop the server, generate events, restart and verify queued delivery. Every step needs
+timestamps and artefact evidence; any deviation (including any step that cannot be run on available
+hardware) is recorded rather than papered over. The overdue assistive-technology (NVDA/TalkBack) and
+cross-browser pass belongs with this demonstration.
 
 ---
-## 18. How this document is maintained
+## 19. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

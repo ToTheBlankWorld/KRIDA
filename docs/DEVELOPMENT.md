@@ -70,8 +70,12 @@ cargo test --workspace
 | Enumerate the real Windows device tree | `cargo run -p krida-agent --example probe` (`KRIDA_PROBE_SECONDS` sets the watch window) |
 | Hardware notification probe (elevated) | `powershell -File scripts/smoke/device-notification-probe.ps1` — see [TESTING_STRATEGY §3.4](TESTING_STRATEGY.md) |
 | Generate docs | `cargo doc --workspace --no-deps --document-private-items` |
-| Dependency advisories | `cargo audit` |
-| Licence and dependency policy | `cargo deny check` |
+| Dependency advisories | `cargo audit` (see `SECURITY.md` §5.4.1 for the triaged entries) |
+| Licence and dependency policy | `cargo deny check` (passes since Stage 13; D-059) |
+| Build the agent MSI (needs WiX 3.14 on disk) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\build-agent-msi.ps1 -WixBin <dir> -Version 0.1.0 -OutputDir target\package` |
+| Verify the agent MSI lifecycle (elevated, clean host) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\test-agent-msi.ps1 -MsiPath <msi>` |
+| Install/verify the server service (elevated) | `scripts\deploy\install-server.ps1`, `scripts\deploy\test-server-deployment.ps1`, `scripts\deploy\verify-ports.ps1` — see [DEPLOYMENT.md](DEPLOYMENT.md) |
+| Back up / restore the database | `scripts\deploy\backup-database.ps1`, `scripts\deploy\restore-database.ps1` — see [DEPLOYMENT.md](DEPLOYMENT.md) §7 |
 | Frontend install (from Stage 07) | `cmd /c "pnpm install"` inside `web/` |
 | Frontend typecheck | `cmd /c "pnpm typecheck"` |
 | Frontend lint | `cmd /c "pnpm lint"` |
@@ -113,14 +117,16 @@ cmd /c "pnpm bundle:check"
 
 ### 3.2 Tools that live outside the workspace
 
-Two pieces of tooling are deliberately not workspace members, so that `cargo build --workspace` never
-pulls a load generator into a release build:
+Tooling is deliberately outside the workspace, so that `cargo build --workspace` never pulls a load
+generator or deployment helpers into a release build:
 
 | Path | What it is |
 | --- | --- |
 | `scripts/perf-load/` | Standalone Rust load generator (own `[workspace]` table). See [TESTING_STRATEGY.md §5](TESTING_STRATEGY.md). Superseded for fleet load by `krida-agent simulate` (D-055); kept for HTTP-only checks. |
 | `scripts/perf/` | Stage 12 load and reliability harness: token provisioning, load levels with resource sampling, recovery drills, and result collection around the real agent binary. See [PERFORMANCE.md](PERFORMANCE.md). |
 | `scripts/smoke/` | PowerShell scripts that drive a running server end to end, and the elevated hardware probe that changes one peripheral while the agent watches. |
+| `scripts/package/` | Stage 13 agent MSI build (`build-agent-msi.ps1`, WiX 3.14 external) and elevated lifecycle verification (`test-agent-msi.ps1`). |
+| `scripts/deploy/` | Stage 13 server deployment, service verification, port/firewall enumeration and database backup/restore scripts. See [DEPLOYMENT.md](DEPLOYMENT.md). |
 
 ```powershell
 cargo build --release --manifest-path scripts/perf-load/Cargo.toml --target-dir target/perf-load
@@ -218,6 +224,12 @@ passphrase-protected, so custody of the host is the remaining protection (D-032)
 listener needs `--cacert dev-pki\venue-ca.pem --ssl-no-revoke`, since the machine's trust store does not
 know this CA — which is the point.
 
+To renew the server leaf or change its SANs without regenerating the CA (and without re-enrolling
+agents), run `cargo run -p krida-server -- rotate-server .\dev-pki` with `KRIDA_TLS_NAMES` set; it keeps
+`venue-ca.pem`/`venue-ca.key` and the CA fingerprint unchanged and replaces `server.pem`/`server.key`.
+Deployment-specific PKI custody, ACLs and the installed service command are in
+[DEPLOYMENT.md](DEPLOYMENT.md) §4 and §6.
+
 Migrations run automatically before the listener binds. A schema that cannot be migrated is a startup
 failure, because serving requests against a half-migrated database produces failures that look like
 application bugs.
@@ -278,12 +290,19 @@ runs inside the same second collide and the second is correctly reported as a du
 
 ### 4.4 The Windows agent
 
-The agent is a single binary with no installer of its own yet. Build it in release first; the smoke
-scripts run `target\release\krida-agent.exe` and do not build for you.
+The agent is a single binary; it can be run from `target\release` during development or installed on a
+gaming PC with the WiX MSI (`scripts\package\build-agent-msi.ps1`, `deploy\windows\agent\KridaAgent.wxs`).
+Build the release binary first; the smoke scripts run `target\release\krida-agent.exe` and do not build
+for you.
 
 ```powershell
 cargo build --release -p krida-agent
 ```
+
+The MSI installs the binary under Program Files, registers `KRIDAAgent`, seeds `%ProgramData%\KRIDA\agent.toml`
+when absent and preserves it on uninstall; see [DEPLOYMENT.md](DEPLOYMENT.md) §5 for building, signing
+status, installing, configuring, enrolling, rotating a credential and uninstalling. The service
+subcommands below remain available on the binary itself for development and recovery.
 
 | Subcommand | What it does | Needs elevation |
 | --- | --- | --- |
@@ -365,28 +384,34 @@ rules are part of the gate and stop working.
 
 ## 5. Configuration
 
-Configuration is environment-only at present, later sources winning:
+`krida-server` validates configuration once at startup through one shared path. There are two sources:
 
-1. Compiled-in defaults
-2. Environment variables prefixed `KRIDA_`
-
-A configuration file is planned but does not exist; treat this list as the current truth rather than
-the target.
+1. **Console entry point** (`krida-server` with no subcommand): compiled-in defaults overridden by
+   environment variables prefixed `KRIDA_`.
+2. **Windows service entry point** (`krida-server service run`, installed by `scripts/deploy/install-server.ps1`):
+   reads `%ProgramData%\KRIDA-Server\server.env` via `Config::from_file` instead of process environment, so
+   the database password sits in one ACL-protected file rather than machine-wide environment variables.
+   The file is `KEY=VALUE`: blank lines and lines beginning `#` are ignored, keys are uppercase ASCII
+   letters/digits/underscores, values are unquoted and may contain `=` (only the first `=` splits), and
+   every value goes through the same validation as the console path. A malformed file fails startup.
+   `install-server.ps1` rewrites the file from its parameters on every install, so manual edits are lost
+   on upgrade (see [DEPLOYMENT.md](DEPLOYMENT.md) §4).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KRIDA_DATABASE_URL` | *(required)* | PostgreSQL connection string, `postgres://` or `postgresql://` |
-| `KRIDA_BIND` | `127.0.0.1:8080` | Listener address. Loopback by default, on purpose; a non-loopback value requires TLS |
+| `KRIDA_BIND` | `127.0.0.1:8080` | Listener address. Loopback by default, on purpose; a non-loopback value requires TLS (deployment uses `0.0.0.0:8443`) |
 | `KRIDA_TLS_CERT` | *(unset)* | Path to the server certificate. Required for a non-loopback bind |
 | `KRIDA_TLS_KEY` | *(unset)* | Path to the server private key |
 | `KRIDA_SESSION_TTL_HOURS` | `12` | Dashboard session lifetime, 1–720 |
 | `KRIDA_HEARTBEAT_SECS` | `15` | Interval advertised to agents, 5–3600 |
 | `KRIDA_OFFLINE_AFTER_SECS` | `45` | Silence before a PC is offline; must be ≥ the heartbeat interval |
-| `KRIDA_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie |
+| `KRIDA_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie (deployment keeps `true`; loopback development with plain HTTP sets `false`) |
 | `KRIDA_HEALTH_RETENTION_DAYS` | `90` | Days of host health samples kept, 1–3650; the sweep deletes older rows (D-048) |
 | `KRIDA_EVENT_RETENTION_DAYS` | `365` | Days of event history kept, 1–3650; the sweep deletes older rows (D-048) |
 | `KRIDA_WEB_DIR` | `web/dist` | Directory the server serves the built dashboard from; absence is a `503`, not a blank page |
-| `RUST_LOG` | `info` | Tracing filter |
+| `KRIDA_LOG_DIR` | *(unset)* | If set, directory for daily rolling `krida-server.log.YYYY-MM-DD` files (`tracing-appender`); unset writes to stderr only. Deployed service uses `C:\ProgramData\KRIDA-Server\logs` |
+| `RUST_LOG` | `info` | Tracing filter, read from the process environment (console default `info,krida_server=info`; a Windows service has no `RUST_LOG` unless set machine-wide or in the process environment) |
 
 `krida-server init` reads two more, both only for that subcommand:
 
@@ -401,16 +426,19 @@ The bootstrap binary reads `KRIDA_BOOTSTRAP_EMAIL`, `KRIDA_BOOTSTRAP_PASSWORD` (
 ```powershell
 $env:KRIDA_DATABASE_URL = "postgres://krida@127.0.0.1:5432/krida"
 $env:KRIDA_BIND = "0.0.0.0:8443"
-$env:KRIDA_TLS_CERT = "C:\ProgramData\KRIDA\pki\server.pem"
-$env:KRIDA_TLS_KEY = "C:\ProgramData\KRIDA\pki\server.key"
+$env:KRIDA_TLS_CERT = ".\dev-pki\server.pem"
+$env:KRIDA_TLS_KEY = ".\dev-pki\server.key"
 $env:RUST_LOG = "krida_server=debug,tower_http=info"
 ```
 
 **Rules.**
 
-- Secrets are supplied by environment or a permission-restricted file, never committed.
+- Secrets are supplied by environment, the ACL-protected `server.env` in service mode, or another
+  permission-restricted file, never committed.
 - A malformed configuration fails at startup with a precise message — never a partially configured server.
 - `.env` files are ignored by Git. `.env.example` documents the variable names with non-secret placeholders.
+- Deployment-specific `server.env` generation, ACLs and the service lifecycle are in
+  [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 
@@ -466,7 +494,7 @@ HTTPS remotes only. `git fetch` and compare before pushing. Never force-push, ne
 
 ### 7.1 Rust
 
-- Edition 2024, stable toolchain, `unsafe` denied at the workspace level. `krida-agent`'s Windows platform module opts in deliberately, with a safety justification on every block.
+- Edition 2024, stable toolchain, `unsafe` denied at the workspace level. `krida-agent`'s Windows platform module and `crates/krida-server/src/service_host.rs` (the `windows-service` macro entry point, D-058) opt in deliberately, with the boundary documented on every block or module header.
 - Modules stay focused; a file that grows past roughly 600 lines is usually doing too much.
 - Errors: `thiserror` for typed library errors, `anyhow` only in binaries and tests. No `unwrap`/`expect` on paths reachable by external input.
 - Public items are documented; internal items are documented when the reason is not obvious from the signature.
@@ -500,6 +528,9 @@ HTTPS remotes only. `git fetch` and compare before pushing. Never force-push, ne
 | `unexpected argument 'clippy' found` from `rustup-init` | Components must be passed as repeated `-c` flags | `rustup component add clippy rustfmt` |
 | `cargo` not found after install | `PATH` not refreshed | Restart the shell |
 | `connection refused` on 5432 | Database container not running | `docker compose up -d` and wait for healthy |
+| `curl` fails with "revocation status is unknown" against the venue CA | Private CA has no CRL/OCSP endpoint | Use `curl.exe --cacert venue-ca.pem --ssl-no-revoke` (chain and hostname checks remain on) |
+| `KRIDAServer` service stops immediately after install | Malformed `server.env`, missing TLS file, or database unreachable | Read `C:\ProgramData\KRIDA-Server\logs\startup-error.log` and the latest daily log; inspect the install transcript |
+| `msiexec` fails with Error 1923 installing the agent MSI | Service account was written as bare `LocalService` | The WiX source uses `NT AUTHORITY\LocalService`; rebuild from the repository source (D-056) |
 | Clippy failure only in CI | Different toolchain version | Run `rustup show`; CI and local must match |
 
 ---

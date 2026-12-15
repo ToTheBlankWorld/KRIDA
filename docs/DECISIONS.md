@@ -1439,3 +1439,147 @@ that would overflow the last octet, so a simulation can never bind a routable ad
   30-second load level, and the process count would measure the test host rather than the server.
 - *Not tested by this decision:* actual device notifications through `MockDeviceSource` are model-driven
   and remain no evidence about Win32 SetupAPI behaviour (unchanged from Stage 02).
+
+---
+
+## D-056: The Windows agent ships as a WiX MSI that preserves its configuration
+
+**Status:** Accepted — **Stage:** 13
+
+**Context.** The agent already had an `install`/`uninstall` CLI that registered `KRIDAAgent` and wrote a
+default configuration, but it required a developer at the keyboard with the binary in hand. A gaming PC
+needs a package that can be copied, hash-verified, installed silently and removed cleanly without
+discarding the venue's `agent.toml` on repair or upgrade. The agent's `install` CLI also registers only
+the service; the package must additionally seed configuration with an ACL and create an Add/Remove
+Programs entry.
+
+**Decision.** `deploy/windows/agent/KridaAgent.wxs` declares a per-machine x64 MSI built by
+`scripts/package/build-agent-msi.ps1` with WiX Toolset 3.14 (`candle`/`light`, `WixUtilExtension`), which
+is deliberately not vendored. The package:
+
+- installs `C:\Program Files\KRIDA Agent\krida-agent.exe` from the release build;
+- registers `KRIDAAgent` as an automatic `NT AUTHORITY\LocalService` service (fully qualified account
+  name — `LocalService` alone is refused by `CreateService` with error 1923) with restart-on-failure
+  actions configured through `util:ServiceConfig` (three restarts at 5 s, reset 24 h);
+- starts the service on install, stops it on both install and uninstall, removes the service and binary
+  on uninstall;
+- seeds `C:\ProgramData\KRIDA\agent.toml` from `crates/krida-agent/agent.toml.example` with
+  `NeverOverwrite="yes"` and `Permanent="yes"`, so an upgrade or uninstall never replaces or deletes
+  venue configuration;
+- grants `LocalService` modify/delete/create-child and `Administrators` full control on the data
+  directory;
+- uses `MajorUpgrade` with `AllowSameVersionUpgrades="yes"`.
+
+**Consequences.**
+
+- *Positive:* the package was built warning-free and verified by `test-agent-msi.ps1` in an elevated run
+  on Windows: silent install, service account/start path/failure actions (`sc qfailure`), seeded config
+  and ACL, health sample and log written by the running service, silent uninstall, service/binary gone,
+  `agent.toml` preserved.
+- *Positive:* rebuilding the MSI is a single script invocation and the embedded executable and config
+  hashes match the release binary and example file.
+- *Negative:* WiX is an external prerequisite and the MSI is **not digitally signed**. Operators must
+  verify the published SHA-256 sidecar before installing, and SmartScreen/Defender may warn until a
+  signing certificate exists (Stage 15).
+- *Not tested:* the `-UpgradeMsiPath` in-place major-upgrade path was not driven; only clean install and
+  clean uninstall ran. The test asserts the configuration preservation mechanism statically through the
+  MSI's `NeverOverwrite`/`Permanent` attributes.
+- *Rejected:* a self-extracting script or custom EXE installer. It would duplicate the Windows Installer
+  service/repair/rollback semantics and cannot be audited as a declarative package.
+
+---
+
+## D-057: KRIDA Server runs as a LocalService Windows service reading an ACL-protected `server.env`
+
+**Status:** Accepted — **Stage:** 13
+
+**Context.** A venue server must start without a console and without a developer. The console server read
+all configuration from process environment variables, which works for `cargo run` but not for a service:
+machine-wide environment variables are shared with every local process and are stored in the registry,
+including the database password. Logs went only to stdout, which the Service Control Manager discards.
+Stopping and replacing a running executable also requires deregistering the service first.
+
+**Decision.** `krida-server` gained a `service` subcommand family
+(`install|uninstall|start|stop|status|run`) backed by `crates/krida-server/src/service_host.rs`.
+`service install` registers `KRIDAServer` as an automatic `NT AUTHORITY\LocalService` service with
+launch arguments `service run`, restart actions at 5 s, 30 s and 60 s, a 24 h reset period and failure
+actions enabled on non-crash exits. `service run` dispatches through the SCM and loads its configuration
+from `%ProgramData%\KRIDA-Server\server.env` via `Config::from_file`. The file parser shares one lookup
+and validation path with `Config::from_env`; blank lines and `#` comments are ignored, keys are restricted
+to `[A-Z0-9_]+`, values are taken verbatim after the first `=` (no quoting), and any validation failure
+stops the service. `KRIDA_LOG_DIR` adds daily rolling files through `tracing-appender`; failures before
+logging starts are appended to `logs\startup-error.log` by the service wrapper. `scripts/deploy/install-server.ps1`
+performs the deployment: stops/uninstalls a previous service and waits up to 30 s for it to disappear,
+copies binaries and web assets, reuses an existing venue PKI or generates one with `krida-server init`,
+sets ACLs (Administrators/SYSTEM full, `LocalService` read/execute on data and PKI, modify on logs, read on
+the server leaf cert/key; the CA key is never readable by `LocalService`), writes `server.env` with
+Administrators/SYSTEM full and `LocalService` read, creates a `LocalSubnet`-scoped inbound firewall rule
+naming the installed executable, and starts the service. `uninstall-server.ps1` is the inverse and keeps
+the data directory unless `-RemoveData` is passed.
+
+**Consequences.**
+
+- *Positive:* the database password lives in one ACL-protected file instead of machine environment
+  variables; the service runs with least privilege; logs survive a detached console; re-running the
+  installer is an upgrade that preserves the venue CA and enrolled agents.
+- *Positive:* the full deployment path was verified elevated on Windows, including service account,
+  failure actions, ACLs, `server.env`, TLS `/healthz` with the pinned venue CA, plaintext refusal,
+  daily log, reinstall preserving PKI hashes, and uninstall removing the service, rule, binaries and data.
+- *Negative:* the service is Windows-only; a Linux service unit is not provided because the target venue
+  server is Windows. `server.env` is rewritten on every install, so manual edits are lost on upgrade. A
+  manual `rotate-server` rewrites `server.key` with the generator ACL and requires regranting
+  `LocalService` read (or re-running `install-server.ps1`) — documented in `DEPLOYMENT.md`.
+- *Rejected:* storing configuration in registry environment variables or command-line arguments — both
+  are readable by other local principals or process listings.
+
+---
+
+## D-058: The server service host is the second permitted `unsafe` boundary
+
+**Status:** Accepted — **Stage:** 13
+
+**Context.** The workspace denies `unsafe` at the crate level. The `windows-service` crate's
+`define_windows_service!` macro expands to an `extern "system"` entry point with raw pointers and FFI
+registration, which cannot compile under a blanket denial. The agent already had a narrow opt-in for its
+Windows platform module.
+
+**Decision.** `crates/krida-server/src/service_host.rs` opts in with `#![allow(unsafe_code)]`; the module
+header states that the macro is the only generated unsafe boundary and references this ADR. The rest of
+the workspace remains denied. `AGENTS.md` §6 and `DEVELOPMENT.md` §7.1 name this file as the second
+permitted exception.
+
+**Consequences.**
+
+- *Positive:* the service host uses the maintained `windows-service` crate instead of hand-written SCM
+  FFI, while the exception stays confined to one documented file.
+- *Negative:* an `allow` on the whole module also covers any `unsafe` later added to it. Review of changes
+  to this file must check that only the macro's boundary remains. A future refactor could narrow the
+  attribute to the macro invocation if the crate supports it.
+
+---
+
+## D-059: Close the packaging dependency policy with a licence allow-list entry and a reviewed advisory ignore
+
+**Status:** Accepted — **Stage:** 13
+
+**Context.** Stage 12 left `cargo deny check` failing on two supply-chain policy questions while the task
+was performance work: `CDLA-Permissive-2.0` (the licence of `webpki-root-certs` and `webpki-roots`, pulled
+transitively by `sqlx-core`) was not on the licence allow-list, and `chrono` 0.4.45 triggers
+RUSTSEC-2026-0543 (unmaintained, informational, no fixed release). Both must be settled before packaging
+produces release artefacts.
+
+**Decision.** `deny.toml` adds `CDLA-Permissive-2.0` to the licence allow-list with a review note, and
+ignores `RUSTSEC-2026-0543` with a note that the advisory is informational and the `chrono` migration
+(`krida-core` timestamp type plus `sqlx` integration) is a cross-cutting follow-up outside the deployment
+stage. `cargo deny check` then exits 0 with advisories, bans, licences and sources passing. `cargo audit`
+remains unchanged — its three entries were already reachability-triaged in `SECURITY.md` §5.4.1: the
+`libsqlite3-sys` and `rsa` advisories are outside the built graph and `chrono` has no fixed release.
+
+**Consequences.**
+
+- *Positive:* the packaging gate is green and reproducible; the decision and its rationale live in version
+  control rather than in an operator's shell history.
+- *Negative:* the `chrono` advisory is suppressed, not fixed. Removing the ignore requires the planned
+  timestamp migration; the entry is tracked in `PROJECT_STATUS.md` §17.
+- *Negative:* `CDLA-Permissive-2.0` is accepted for the root-certificate data crates; if a future crate
+  introduces the licence for code, the allow-list comment must be revisited.

@@ -116,7 +116,7 @@ Constraints: this crate has **no** `tokio`, no `sqlx`, no `windows`, no filesyst
 
 ### 3.2 `krida-agent` — the Windows service
 
-**Introduced: Stages 02–03, network layer in Stage 05.**
+**Introduced: Stages 02–03, network layer in Stage 05, Windows installer in Stage 13.**
 
 ```text
                        ┌──────────────────────────────────────────┐
@@ -197,6 +197,14 @@ require an elevated process, and they refuse to run without one. `uninstall` sto
 for the SCM to report `STOPPED` before deleting the registration: deleting a *running* service only
 marks it for deletion, which would leave a live agent behind an "uninstalled" report (D-031).
 
+**Packaging (Stage 13).** `deploy/windows/agent/KridaAgent.wxs` declares a per-machine x64 MSI built with
+WiX 3.14 by `scripts/package/build-agent-msi.ps1`, which embeds the release binary and
+`agent.toml.example` and writes a SHA-256 sidecar. The package installs `krida-agent.exe` under
+`C:\Program Files\KRIDA Agent`, registers `KRIDAAgent` as automatic `NT AUTHORITY\LocalService` with
+restart-on-failure actions, starts it, seeds `%ProgramData%\KRIDA\agent.toml` only when absent
+(`NeverOverwrite`/`Permanent`) and grants the `LocalService`/`Administrators` data-directory ACL. Uninstall
+removes the service and binary and deliberately preserves `agent.toml` (D-056). The package is unsigned.
+
 **Implemented in Stage 03.** The crate contains the Windows-free half — the `platform::DeviceSource`
 trait, `platform::mock::MockDeviceSource`, `inventory::assemble`, `monitor::Monitor`, `presence`, plus
 `config`, `outbox`, `health`, `logging` and `service` — and `platform::windows` (SetupAPI and
@@ -265,6 +273,21 @@ read" true for routes nobody has written yet.
 The sweeper is a single task spawned at startup. It is not a scheduler: retention rides the same tick
 as everything else, because a purge that runs every fifteen seconds needs no cron.
 
+**Service hosting, configuration and PKI (Stage 13).** `crates/krida-server/src/service_host.rs` registers
+`KRIDAServer` with the Service Control Manager as an automatic `NT AUTHORITY\LocalService` service whose
+launch arguments are `service run`, with restart actions at 5 s, 30 s and 60 s and a 24 h reset period
+(D-057). In service mode the configuration is read from the ACL-protected
+`%ProgramData%\KRIDA-Server\server.env` through `Config::from_file`, which shares one validation path with
+`Config::from_env`; the console entry point still reads process environment variables. `KRIDA_LOG_DIR`
+enables daily rolling log files via `tracing-appender`; startup failures before logging is initialised are
+appended to `logs\startup-error.log`. `pki.rs` computes the reported SHA-256 fingerprint over the CA
+certificate DER and exposes `rotate_server`, reached via `krida-server rotate-server`, which signs a new
+server leaf and key under the existing CA without touching the CA files. `scripts/deploy/install-server.ps1`
+copies binaries and the dashboard, creates or reuses the venue PKI, applies ACLs, writes `server.env`,
+creates a `LocalSubnet`-scoped firewall rule naming the executable and registers/starts the service;
+`uninstall-server.ps1` reverses it while preserving data unless `-RemoveData` is passed; `verify-ports.ps1`
+asserts the live socket and firewall contract. See [DEPLOYMENT.md](DEPLOYMENT.md).
+
 **The alert engine** (`alerts.rs`, driven by `engine.rs`) is not a separate service. There are two
 entry points and one policy source:
 
@@ -316,14 +339,28 @@ as the `system` actor with the fact that justified them.
 
 | Component | Host | Port | Protocol |
 | --- | --- | --- | --- |
-| KRIDA Server (API + SPA) | Server PC | 8443 | HTTPS/WSS (TLS 1.3) |
-| KRIDA Server (health probe, loopback only) | Server PC | 8081 | HTTP on `127.0.0.1` |
+| KRIDA Server (API + SPA + `/healthz`) | Server PC (`KRIDAServer` service, `LocalService`) | 8443 | HTTPS/WSS (TLS 1.3) |
 | PostgreSQL | Server PC | 5432 | Loopback only — never exposed to the LAN |
-| KRIDA Agent | Each gaming PC | — | Outbound only |
+| KRIDA Agent (`KRIDAAgent` service, MSI-installed) | Each gaming PC | — | Outbound only; no listening socket |
 
-**Surfaces:** the server exposes one LAN-facing port. PostgreSQL binds to loopback. The agent makes outbound connections only and listens on nothing. Port 80 is not opened; if plain HTTP is needed for a first-run redirect it is a documented opt-in for the setup wizard only and is disabled in production configuration.
+**Surfaces:** the server exposes one LAN-facing port (default deployment bind `0.0.0.0:8443`); `/healthz` is
+served on the same TLS listener, so there is no separate health port. PostgreSQL binds to loopback.
+`verify-ports.ps1` asserts this against live sockets and Windows Firewall: TCP 8443 owned only by
+`krida-server.exe`, 5432 loopback only, no agent listener, every enabled inbound allow rule covering 8443
+or naming the server exe restricted to a non-Any remote scope and the installed exe, and no inbound allow
+rule for 5432. Port 80 is not opened; a plaintext listener on a routable address is refused at startup.
 
-**Name resolution.** The server registers itself on the LAN, and the dashboard is documented as `https://krida-server.local:<port>`. mDNS/LLMNR availability differs between Windows versions and routers, so the deployment guide documents three supported access paths in order of preference: dedicated A record on the venue router, static entry in the hosts file, or direct IP. Named access is a convenience, never a requirement for the certificate (see §5.3).
+**Name resolution.** KRIDA runs no mDNS responder. [DEPLOYMENT.md](DEPLOYMENT.md) documents three supported
+access paths in order of preference: a dedicated router/DNS A record (with a static IP or DHCP reservation
+for the server), a static hosts-file entry on each client, or the direct IP address. Every name and IP
+clients use must be in the server certificate SANs (`KRIDA_TLS_NAMES`); named access is convenience, never
+a certificate requirement (see §5.3).
+
+**Server host layout.** Binaries and dashboard live in `C:\Program Files\KRIDA Server`; mutable state
+(`server.env`, `pki\`, `logs\`) lives in `C:\ProgramData\KRIDA-Server` with ACLs restricting
+`server.env` and the server key to `LocalService` read plus Administrators/SYSTEM full; `venue-ca.key` is
+not readable by `LocalService` or local users. Backups and restore are shell runbooks over PostgreSQL
+(`backup-database.ps1` / `restore-database.ps1`), not an in-server feature.
 
 ### 4.2 Development deployment
 
@@ -383,19 +420,30 @@ retry (DECISIONS D-033, D-034).
 
 KRIDA runs a small local PKI so that encrypted transport does not depend on internet reachability or public DNS:
 
-- `krida-server init` (**implemented**) generates a venue root CA and a server certificate signed by it.
+- `krida-server init` (**implemented**) generates a venue root CA (10-year validity) and a server
+  certificate (2-year validity) signed by it. The printed SHA-256 fingerprint is over the CA certificate
+  DER so it can be compared with the `venue-ca.pem` delivered to agents.
+- `krida-server rotate-server` (**implemented, unit-tested**) signs a new server leaf and key under the
+  existing CA with a new SAN list without touching the CA files or its fingerprint. Enrolled agents keep
+  trusting the same CA; operators must regrant `LocalService` read on the new `server.key` (documented in
+  `DEPLOYMENT.md` §6) or re-run the installer, which reapplies ACLs while reusing the PKI.
 - The root CA private key is written only to the server host. `init` creates it empty, tightens its ACL
   to Administrators, SYSTEM and owner rights, and only then writes the key, so it never exists under an
-  inherited read permission. It is not passphrase-protected, and a server that runs as a dedicated
-  service account needs that account granted read access explicitly (D-032).
+  inherited read permission. It is not passphrase-protected. The deployed `KRIDAServer` service runs as
+  `LocalService`, which is granted read access to `server.pem`/`server.key` but **not** to `venue-ca.key`
+  (D-032). The CA is not included in any automatic backup.
 - Agents **pin the venue CA** as their only root: `Transport` is built from `server.ca_cert` with
   `tls_certs_only`, so a share-level man-in-the-middle presenting any other certificate fails the
   handshake, public CA or not.
 - The listener refuses to bind a non-loopback address without TLS (`ensure_listener_is_safe`), so the
   LAN port and the certificate cannot get out of step.
-- The dashboard will be served with the same server certificate (Stage 07). The deployment guide documents
-  installing the venue CA into the owner workstation's trust store so that browsers accept it.
+- The dashboard is served with the same server certificate. The deployment guide documents installing the
+  venue CA into the owner workstation's trust store so that browsers accept it; agents do not use the
+  Windows trust store.
 - Plain HTTP is available only on loopback.
+- The venue CA publishes no CRL or OCSP responder, so Windows Schannel `curl.exe` needs `--ssl-no-revoke`
+  together with `--cacert venue-ca.pem`. Agent revocation is server-side credential revocation, not
+  certificate revocation; replacing the CA re-enrols the fleet.
 
 Rationale and rejected alternatives are recorded in [DECISIONS.md](DECISIONS.md#d-005-tls-with-a-venue-local-ca-instead-of-plain-http-on-the-lan).
 

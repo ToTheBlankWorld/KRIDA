@@ -304,6 +304,26 @@ and only the first two can be made by an ordinary assertion.
   shows the two sign-ins and the retention note. The same fixture is read as a technician: no Export
   button, no Audit entry in the sidebar, and `/audit` renders the permission refusal.
 
+### 3.12 Packaging and deployment verification (Stage 13)
+
+Deployment is tested by elevated PowerShell scripts on Windows, not by unit tests, because the statements
+being proved are about Windows Installer, the Service Control Manager, NTFS ACLs, Windows Firewall and
+live TLS sockets. Each script prints one `PASS`/`FAIL` assertion per check and exits non-zero on any
+failure; logs are kept beside the verification run.
+
+| Script | Protocol |
+| --- | --- |
+| `scripts/package/build-agent-msi.ps1` | Compiles `deploy/windows/agent/KridaAgent.wxs` against `target/release/krida-agent.exe` and `agent.toml.example` with WiX 3.14, links `KridaAgent-<Version>-x64.msi`, writes the SHA-256 sidecar. Negative cases: invalid version, missing WiX tool, missing binary fail before producing a package |
+| `scripts/package/test-agent-msi.ps1` | Elevated, clean-machine required. Verifies the sidecar and installs silently; checks installed path, service registration/account/start type/launch path, `sc qfailure` restart actions and reset period, seeded `agent.toml`, data-directory ACL, service reaching `Running`, `health.json`, outbox and log existence, `probe`; uninstalls silently and asserts service/binary/directory removed, `agent.toml` preserved and Add/Remove Programs entry gone. Optionally drives `-UpgradeMsiPath` with an edited config (not run in Stage 13) |
+| `scripts/deploy/test-server-deployment.ps1` | Elevated, clean-machine required, release binaries, built `web/dist` and reachable loopback PostgreSQL. Drives `install-server.ps1`; checks installed files, service account/start/failure actions, directory and file ACLs (no Users/Everyone ACE; CA key unreadable by `LocalService`), `server.env` ACL, TLS `/healthz` with the pinned CA for `localhost`/`127.0.0.1`, refusal without the CA, plaintext refusal on 8443, daily log, `verify-ports.ps1`; re-runs install and asserts PKI hashes unchanged and health still served; uninstalls with `-RemoveData` and asserts service/rule/files/data gone and port closed |
+| `scripts/deploy/verify-ports.ps1` | Elevated live enumeration of `Get-NetTCPConnection`, firewall rule/port/address/application filters and owning processes. Fails on any deviation from the port contract in `DEPLOYMENT.md` §1. The `Any`-port rule caveat is documented |
+| `scripts/deploy/backup-database.ps1` / `restore-database.ps1` | Backup writes custom-format dump atomically with SHA-256 sidecar and ACL hardening; restore verifies sidecar and `PGDMP` magic, refuses a populated target without `-RecreateDatabase`/`-Clean`, uses `--no-owner --no-privileges --exit-on-error`. Negative cases: corrupted sidecar, non-archive and missing mode fail non-zero. A server is started against the restored database and must answer `/healthz` |
+
+**What is not proved by these scripts.** A test run on one host over loopback is not a multi-machine LAN
+deployment; the Docker-transport backup path is not the native `pg_dump`/`pg_restore` path; in-place MSI
+major upgrade is an optional branch that was not executed; the MSI is unsigned; and the scripts need UAC
+elevation so they are not CI gates. These are stated as limitations in `PROJECT_STATUS.md` §15.8.
+
 ---
 
 ## 4. Security testing
@@ -682,7 +702,8 @@ one-hour idle CPU window (the Stage 12 idle window was shorter and is stated wit
 | Test | `cargo test --workspace --features krida-server/integration` | yes |
 | Build | `cargo build --workspace --release` | yes |
 | Advisories | `cargo audit` | yes |
-| Dependency policy | `cargo deny check` | yes |
+| Dependency policy | `cargo deny check` | yes — **Passed** since Stage 13 (CDLA allow-listed, chrono reviewed ignore, D-059); `cargo audit` remains triaged-failing (§5.4.1) |
+| Packaging / deployment (Windows, manual) | `scripts/package/build-agent-msi.ps1`, `scripts/package/test-agent-msi.ps1`, `scripts/deploy/test-server-deployment.ps1`, `scripts/deploy/verify-ports.ps1`, backup/restore scripts | outside `cargo test`; require elevation and a clean host; run manually on the reference Windows host (Stage 13 evidence in `PROJECT_STATUS.md` §15) |
 | Frontend typecheck | `pnpm typecheck` | from S07 — **implemented** |
 | Frontend lint | `pnpm lint` | from S07 — **implemented** |
 | Frontend unit tests | `pnpm test` (Vitest + Testing Library) | from S07 — **implemented** |
