@@ -32,6 +32,7 @@ usage: krida-agent [command]
   stop                    stop the service
   status                  print the service state
   probe [--data-dir D]    print local state without changing it
+  simulate [options]      run N synthetic agents against a server (load tests)
 ";
 
 fn main() -> ExitCode {
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
         Some("stop") => report(service_host::stop()),
         Some("status") => status(),
         Some("probe") => probe(&arguments[1..]),
+        Some("simulate") => simulate(&arguments[1..]),
         Some("help" | "--help" | "-h") => {
             print(USAGE);
             Ok(())
@@ -227,6 +229,43 @@ fn probe(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> {
         }
         Ok(None) => print("health: absent"),
         Err(error) => print(&format!("health_unavailable: {error}")),
+    }
+    Ok(())
+}
+
+/// Runs the multi-agent load simulator.
+fn simulate(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> {
+    let options = krida_agent::simulator::Options::parse(arguments)?;
+    let summary = krida_agent::simulator::run(&options)?;
+    let totals = &summary.totals;
+    print(&format!(
+        "simulation: agents={} elapsed_ms={} ticks={} enqueued={} delivered={} duplicates={} batches={} heartbeats={} failures={} dropped={} outbox_depth={} errors={}",
+        summary.agents,
+        summary.elapsed_ms,
+        totals.ticks,
+        totals.enqueued,
+        totals.events_delivered,
+        totals.duplicates,
+        totals.batches,
+        totals.heartbeats,
+        totals.failures,
+        totals.dropped,
+        totals.outbox_depth,
+        summary.errors()
+    ));
+    for agent in &summary.per_agent {
+        if let Some(error) = &agent.error {
+            print(&format!(
+                "  agent {} ({}): error: {error}",
+                agent.index, agent.machine_name
+            ));
+        }
+    }
+    if summary.errors() > 0 {
+        return Err(krida_agent::error::AgentError::Runtime(format!(
+            "{} simulated agent(s) reported an error",
+            summary.errors()
+        )));
     }
     Ok(())
 }

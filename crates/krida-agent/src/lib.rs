@@ -38,4 +38,5 @@ pub mod monitor;
 pub mod outbox;
 pub mod platform;
 pub mod service;
+pub mod simulator;
 pub mod transport;

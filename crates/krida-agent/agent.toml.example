@@ -73,6 +73,12 @@ url = ""
 # enrolled; delete this line afterwards. It is not a credential and cannot
 # authenticate the agent on its own.
 # enrollment_token = ""
+# Optional fleet label displayed instead of the machine's host name. The
+# server records it as reported and never uses it as an identity.
+# machine_name = "PC-03"
+# Optional source IP address to bind for outbound requests. Leave unset on a
+# venue PC; it exists for multi-homed hosts and the load simulator.
+# local_address = "192.168.1.23"
 # Seconds between heartbeats. The server may stretch this; its answer wins.
 heartbeat_secs = 15
 # Per-request timeout in seconds. Must be shorter than heartbeat_secs so one

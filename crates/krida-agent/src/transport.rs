@@ -302,6 +302,15 @@ fn build_client(server: &ServerConfig) -> Result<reqwest::blocking::Client, Agen
         builder = builder.https_only(true);
     }
 
+    if let Some(raw) = &server.local_address {
+        let address: std::net::IpAddr = raw.parse().map_err(|error| {
+            AgentError::Config(format!(
+                "server.local_address {raw:?} is not an IP address: {error}"
+            ))
+        })?;
+        builder = builder.local_address(address);
+    }
+
     builder
         .build()
         .map_err(|error| AgentError::Runtime(format!("cannot build the HTTP client: {error}")))

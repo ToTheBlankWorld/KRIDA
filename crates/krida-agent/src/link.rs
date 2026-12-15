@@ -318,7 +318,11 @@ impl<A: AgentApi> Link<A> {
         let request = RegisterRequest {
             protocol_version: PROTOCOL_VERSION,
             enrollment_token: token,
-            machine_name: machine_name(),
+            machine_name: self
+                .config
+                .machine_name
+                .clone()
+                .unwrap_or_else(machine_name),
             os_version: os_version(),
             agent_version: env!("CARGO_PKG_VERSION").to_owned(),
         };
@@ -670,6 +674,8 @@ mod tests {
         heartbeats: Cell<usize>,
         batches: Cell<usize>,
         delivered_events: Cell<usize>,
+        lose_next_ack: Cell<bool>,
+        dedup_next: Cell<bool>,
         credential: RefCell<Option<String>>,
     }
 
@@ -685,8 +691,16 @@ mod tests {
                 heartbeats: Cell::new(0),
                 batches: Cell::new(0),
                 delivered_events: Cell::new(0),
+                lose_next_ack: Cell::new(false),
+                dedup_next: Cell::new(false),
                 credential: RefCell::new(None),
             }
+        }
+
+        /// The next batch is stored by the "server" but the answer never
+        /// arrives, and a replay of it is reported as duplicates.
+        fn lose_next_batch_ack(&self) {
+            self.lose_next_ack.set(true);
         }
 
         fn fail_heartbeat(&self, error: TransportError) {
@@ -740,6 +754,25 @@ mod tests {
         ) -> Result<EventBatchResponse, TransportError> {
             if let Some(error) = self.batch_failures.borrow_mut().pop_front() {
                 return Err(error);
+            }
+            if self.lose_next_ack.replace(false) {
+                // The server committed the batch; the connection dropped before
+                // the response reached the agent.
+                self.batches.set(self.batches.get() + 1);
+                self.delivered_events
+                    .set(self.delivered_events.get() + request.events.len());
+                self.dedup_next.set(true);
+                return Err(TransportError::Network(
+                    "connection closed after commit".to_owned(),
+                ));
+            }
+            if self.dedup_next.replace(false) {
+                self.batches.set(self.batches.get() + 1);
+                return Ok(EventBatchResponse {
+                    accepted: 0,
+                    duplicates: request.events.len(),
+                    rejected: 0,
+                });
             }
             self.batches.set(self.batches.get() + 1);
             self.delivered_events
@@ -983,6 +1016,50 @@ mod tests {
         let report = link.poll(t0() + chrono::Duration::seconds(120), &outbox, 0, 0, None);
         assert!(report.batch_delivered, "{report:?}");
         assert!(outbox.is_empty().expect("len"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_lost_acknowledgement_replays_the_batch_and_reports_duplicates() {
+        let scratch = Scratch::new("lost ack");
+        let outbox = scratch.outbox();
+
+        let mock = Mock::new();
+        let mut link = Link::with_api(
+            mock,
+            server(Some("token-token-token-token-token-")),
+            None,
+            scratch.credential_path(),
+        );
+        link.poll(t0(), &outbox, 0, 0, None);
+
+        outbox
+            .enqueue(&QueuedEvent::now(EventKind::AgentStarted, None, t0()))
+            .expect("enqueue");
+        outbox
+            .enqueue(&QueuedEvent::now(EventKind::AgentStopped, None, t0()))
+            .expect("enqueue");
+
+        // The first attempt is committed server-side but the answer is lost.
+        link.api.as_ref().expect("api").lose_next_batch_ack();
+        let report = link.poll(t0(), &outbox, 0, 0, None);
+        assert!(report.failed, "{report:?}");
+        assert_eq!(
+            outbox.len().expect("len"),
+            2,
+            "an unacknowledged batch stays in the outbox and will be replayed"
+        );
+
+        let report = link.poll(t0() + chrono::Duration::seconds(120), &outbox, 0, 0, None);
+        assert!(report.batch_delivered, "{report:?}");
+        assert_eq!(report.duplicates, 2, "{report:?}");
+        assert!(outbox.is_empty().expect("len"));
+        assert_eq!(link.counters().events, 2, "duplicates settle the batch");
+        assert_eq!(
+            link.counters().batches,
+            1,
+            "only the accepted attempt counts as a delivered batch"
+        );
     }
 
     #[cfg(windows)]

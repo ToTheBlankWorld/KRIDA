@@ -247,6 +247,22 @@ pub struct ServerConfig {
     /// operator deletes it afterwards.
     #[serde(default)]
     pub enrollment_token: Option<String>,
+    /// The name the fleet should show for this PC.
+    ///
+    /// Defaults to the machine's host name. It exists because a provisioned
+    /// image cannot always choose its own host name, and because the load
+    /// simulator runs many agents on one host and must label them distinctly.
+    /// The server records what is reported and never reuses it as an identity.
+    #[serde(default)]
+    pub machine_name: Option<String>,
+    /// Source address the HTTP client binds to, when one is wanted.
+    ///
+    /// A venue agent leaves this unset and the operating system picks the
+    /// interface. The load simulator sets a distinct loopback address per
+    /// simulated PC so the server sees one address per machine, as it would on
+    /// a LAN, instead of putting a hundred machines behind one budget.
+    #[serde(default)]
+    pub local_address: Option<String>,
     /// Seconds between heartbeats.
     #[serde(default = "default_heartbeat_secs")]
     pub heartbeat_secs: u64,
@@ -304,6 +320,8 @@ impl Default for ServerConfig {
             url: String::new(),
             ca_cert: None,
             enrollment_token: None,
+            machine_name: None,
+            local_address: None,
             heartbeat_secs: default_heartbeat_secs(),
             request_timeout_secs: default_request_timeout_secs(),
             batch_size: default_batch_size(),
@@ -348,6 +366,14 @@ impl ServerConfig {
                 "server.ca_cert is required: the agent trusts the venue CA and nothing else"
                     .to_owned(),
             ));
+        }
+
+        if let Some(raw) = &self.local_address
+            && raw.parse::<std::net::IpAddr>().is_err()
+        {
+            return Err(AgentError::Config(format!(
+                "server.local_address must be an IP address, got {raw:?}"
+            )));
         }
 
         check_range("server.heartbeat_secs", self.heartbeat_secs, 5, 3_600)?;
@@ -818,6 +844,34 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
             .count();
         assert_eq!(temporary, 0, "temporary file must be renamed or removed");
+    }
+
+    #[test]
+    fn a_malformed_local_address_is_rejected_and_a_valid_one_accepted() {
+        let temp = TempDir::new();
+        let mut config = config_in(temp.path());
+        config.server.url = "https://127.0.0.1:8443".to_owned();
+        config.server.ca_cert = Some(temp.path().join("venue-ca.pem"));
+        config.server.local_address = Some("not-an-ip".to_owned());
+        let error = config.validate().expect_err("must reject");
+        assert!(error.to_string().contains("local_address"));
+
+        config.server.local_address = Some("127.0.0.7".to_owned());
+        config.validate().expect("a loopback address is valid");
+    }
+
+    #[test]
+    fn a_machine_name_override_round_trips_through_the_file() {
+        let temp = TempDir::new();
+        let mut config = config_in(temp.path());
+        config.server.url = "https://127.0.0.1:8443".to_owned();
+        config.server.ca_cert = Some(temp.path().join("venue-ca.pem"));
+        config.server.machine_name = Some("SIM-042".to_owned());
+        let path = temp.path().join(CONFIG_FILE_NAME);
+        config.save(&path).expect("save");
+        let loaded = AgentConfig::load(&path).expect("load");
+        assert_eq!(loaded.server.machine_name.as_deref(), Some("SIM-042"));
+        assert!(loaded.server.local_address.is_none());
     }
 
     #[test]
