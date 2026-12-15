@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { PageHeader } from "../components/PageHeader";
+import { HealthCard } from "../components/health/HealthCard";
 import { AssetStateBadge, ObservationBadge } from "../components/inventory/badges";
 import { AssetDialog } from "../components/inventory/AssetDialog";
 import type { RegisterPrefill } from "../components/inventory/AssetDialog";
@@ -94,6 +95,8 @@ export function PcDetailPage() {
           </div>
         </dl>
       </Card>
+
+      <HealthCard pcId={pc.id} />
 
       <Card className="mt-4">
         <CardHeader

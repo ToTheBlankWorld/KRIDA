@@ -29,6 +29,21 @@ pub const DEFAULT_HEARTBEAT_SECS: u32 = 15;
 /// raise an alert, short enough that a stolen machine is noticed quickly.
 pub const DEFAULT_OFFLINE_AFTER_SECS: u64 = 45;
 
+/// Default time host health samples are kept, in days.
+///
+/// An agent samples once a minute, so 90 days is about 130 000 rows per PC. A
+/// venue of 100 machines therefore holds roughly 13 million rows, which is
+/// small for PostgreSQL and enough for a term-over-term comparison.
+pub const DEFAULT_HEALTH_RETENTION_DAYS: u64 = 90;
+
+/// Default time the event log is kept, in days.
+///
+/// One year: the product's own timeline talks about a term, and an owner asked
+/// "who was on PC-07 last March" needs the answer. The purge is a sweep, not a
+/// cascade, and the retention is reported on the history screen so an empty
+/// table is never mistaken for "nothing happened".
+pub const DEFAULT_EVENT_RETENTION_DAYS: u64 = 365;
+
 /// Default directory containing the built dashboard.
 ///
 /// Relative to the process working directory, which is how the Windows service
@@ -69,6 +84,10 @@ pub struct Config {
     pub cookie_secure: bool,
     /// Directory containing the built dashboard (`index.html` and `assets/`).
     pub web_dir: PathBuf,
+    /// Days of host health samples the server keeps.
+    pub health_retention_days: u32,
+    /// Days of event history the server keeps.
+    pub event_retention_days: u32,
 }
 
 impl Config {
@@ -137,6 +156,20 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_WEB_DIR));
 
+        let health_retention_days =
+            parse_u64("KRIDA_HEALTH_RETENTION_DAYS", DEFAULT_HEALTH_RETENTION_DAYS)?;
+        let event_retention_days =
+            parse_u64("KRIDA_EVENT_RETENTION_DAYS", DEFAULT_EVENT_RETENTION_DAYS)?;
+        // Ten years is not a policy, it is a typo. Both are refused at startup
+        // so an operator cannot silently configure "keep everything" by
+        // writing an extra digit.
+        if !(1..=3_650).contains(&health_retention_days) {
+            bail!("KRIDA_HEALTH_RETENTION_DAYS must be between 1 and 3650");
+        }
+        if !(1..=3_650).contains(&event_retention_days) {
+            bail!("KRIDA_EVENT_RETENTION_DAYS must be between 1 and 3650");
+        }
+
         Ok(Self {
             database_url,
             bind_addr,
@@ -147,6 +180,10 @@ impl Config {
             offline_after: Duration::from_secs(offline_after_secs),
             cookie_secure,
             web_dir,
+            health_retention_days: u32::try_from(health_retention_days)
+                .context("health retention out of range")?,
+            event_retention_days: u32::try_from(event_retention_days)
+                .context("event retention out of range")?,
         })
     }
 }

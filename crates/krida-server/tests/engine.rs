@@ -11,6 +11,7 @@ use krida_core::alert::{AlertKind, AlertState};
 use krida_core::device::{DeviceCategory, DeviceSnapshot, IdentityTier};
 use krida_core::event::{DeviceEvent, EventKind};
 use krida_core::ids::{AlertId, DeviceId, EventId, PcId};
+use krida_core::protocol::HealthSample;
 use krida_server::alerts;
 use krida_server::engine;
 use krida_server::{AppState, Config, db, store};
@@ -53,6 +54,8 @@ impl Db {
             cookie_secure: false,
             tls: None,
             web_dir: std::path::PathBuf::from("web/dist"),
+            health_retention_days: 90,
+            event_retention_days: 365,
         };
         let state = AppState::new(pool.clone(), config);
         Self {
@@ -896,4 +899,55 @@ async fn a_structurally_invalid_batch_is_rejected_before_it_is_stored() {
         .await
         .expect("count");
     assert_eq!(stored, 0);
+}
+
+#[tokio::test]
+async fn retention_removes_only_history_older_than_its_window() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-Retention").await;
+    let now = Utc::now();
+
+    // The configured windows are 365 days for events and 90 for samples; each
+    // pair straddles its cutoff.
+    for days in [500i64, 1] {
+        let event = DeviceEvent {
+            event_id: EventId::new(),
+            pc_id: pc,
+            occurred_at: now - chrono::Duration::days(days),
+            kind: EventKind::AgentStarted,
+            device: None,
+        };
+        store::insert_event(&db.pool, &event, None, &serde_json::json!({}))
+            .await
+            .expect("event");
+    }
+    for days in [200i64, 0] {
+        let sample = HealthSample {
+            sampled_at: now - chrono::Duration::days(days),
+            cpu_percent: 5.0,
+            memory_used_bytes: 1,
+            memory_total_bytes: 2,
+            disk_total_bytes: 10,
+            disk_available_bytes: 5,
+        };
+        store::insert_host_sample(&db.pool, pc, &sample)
+            .await
+            .expect("sample");
+    }
+
+    engine::sweep(&db.state).await.expect("sweep");
+
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM device_events")
+        .fetch_one(&db.pool)
+        .await
+        .expect("events");
+    assert_eq!(events, 1, "the event outside the 365-day window survived");
+    let samples: i64 = sqlx::query_scalar("SELECT count(*) FROM host_samples")
+        .fetch_one(&db.pool)
+        .await
+        .expect("samples");
+    assert_eq!(samples, 1, "the sample outside the 90-day window survived");
 }

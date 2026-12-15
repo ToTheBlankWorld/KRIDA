@@ -154,6 +154,14 @@ export type EventRecord = z.infer<typeof eventSchema>;
 export const eventsSchema = z.object({
   events: z.array(eventSchema),
   next_cursor: z.string().nullable(),
+  // Retention travels with the page so an empty table is never read as "nothing
+  // happened": it may simply be older than the window. `days: null` would mean
+  // the history is kept forever, which is not a state this server has.
+  retention: z.object({
+    days: z.number(),
+    oldest_occurred_at: z.string().nullable(),
+    newest_occurred_at: z.string().nullable(),
+  }),
 });
 
 export type EventPage = z.infer<typeof eventsSchema>;
@@ -321,7 +329,55 @@ export const auditEntrySchema = z.object({
 
 export type AuditEntry = z.infer<typeof auditEntrySchema>;
 
-export const auditSchema = z.object({ entries: z.array(auditEntrySchema) });
+export const auditSchema = z.object({
+  entries: z.array(auditEntrySchema),
+  total: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+  // The audit trail is evidence; the server does not purge it. A numeric value
+  // here would mean that promise was broken.
+  retention: z.object({
+    days: z.number().nullable(),
+    oldest_created_at: z.string().nullable(),
+    newest_created_at: z.string().nullable(),
+  }),
+});
+
+/** Ranges the host-health chart offers. The server decides the bucket size. */
+export const HEALTH_RANGES = ["15m", "1h", "6h", "24h", "7d", "30d", "90d"] as const;
+
+export const healthRangeSchema = z.enum(HEALTH_RANGES);
+
+export type HealthRange = z.infer<typeof healthRangeSchema>;
+
+/**
+ * One bucket of a host's health series.
+ *
+ * `samples: 0` with null measurements is an outage, not a reading of zero. The
+ * chart must draw a gap there; a line through it would invent data.
+ */
+export const healthPointSchema = z.object({
+  at: z.string(),
+  samples: z.number(),
+  cpu_percent: z.number().nullable(),
+  memory_used_percent: z.number().nullable(),
+  disk_free_percent: z.number().nullable(),
+});
+
+export type HealthPoint = z.infer<typeof healthPointSchema>;
+
+export const healthSeriesSchema = z.object({
+  range: healthRangeSchema,
+  from: z.string(),
+  to: z.string(),
+  bucket_secs: z.number(),
+  retention_days: z.number(),
+  oldest_sample_at: z.string().nullable(),
+  latest_sample_at: z.string().nullable(),
+  points: z.array(healthPointSchema),
+});
+
+export type HealthSeries = z.infer<typeof healthSeriesSchema>;
 
 /**
  * Live messages.

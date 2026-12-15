@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod assets;
 pub mod events;
 pub mod fleet;
+pub mod history;
 pub mod live;
 pub mod web;
 
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .merge(assets::router())
         .merge(alerts::router())
         .merge(events::router())
+        .merge(history::router())
         .merge(admin::router())
         .merge(live::router());
 

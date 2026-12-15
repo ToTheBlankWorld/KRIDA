@@ -19,6 +19,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sysinfo::{Disks, System};
 
+use krida_core::protocol::HealthSample;
+
 use crate::config::write_atomic;
 use crate::error::AgentError;
 
@@ -69,6 +71,24 @@ pub struct HealthSnapshot {
 }
 
 impl HealthSnapshot {
+    /// The subset of this snapshot the heartbeat carries to the server.
+    ///
+    /// The local file keeps per-disk detail, hostname and outbox state for the
+    /// operator standing at the machine; the wire sample is only the series the
+    /// dashboard plots. Sending the rest would be history the server does not
+    /// store and bytes a venue LAN does not need to carry every minute.
+    #[must_use]
+    pub fn to_wire_sample(&self) -> HealthSample {
+        HealthSample {
+            sampled_at: self.sampled_at,
+            cpu_percent: self.cpu_percent,
+            memory_used_bytes: self.memory_used_bytes,
+            memory_total_bytes: self.memory_total_bytes,
+            disk_total_bytes: self.disk_total_bytes,
+            disk_available_bytes: self.disk_available_bytes,
+        }
+    }
+
     /// Percentage of disk space still free, or `None` when the machine reports
     /// no disks.
     // Precision loss and truncation are irrelevant for a percentage in a
@@ -204,6 +224,36 @@ mod tests {
         std::env::temp_dir()
             .join(format!("krida-health-{}-{id}", std::process::id()))
             .join(name)
+    }
+
+    #[test]
+    fn the_wire_sample_carries_the_series_and_nothing_else() {
+        let sample = HealthSnapshot {
+            sampled_at: Utc::now(),
+            cpu_percent: 12.5,
+            memory_used_bytes: 4 * 1024 * 1024 * 1024,
+            memory_total_bytes: 16 * 1024 * 1024 * 1024,
+            disks: Vec::new(),
+            disk_total_bytes: 1_000,
+            disk_available_bytes: 250,
+            uptime_secs: 90,
+            os_name: "Windows 11".to_owned(),
+            os_version: "24H2".to_owned(),
+            host_name: "PC-01".to_owned(),
+            agent_version: "0.1.0".to_owned(),
+            device_count: 5,
+            outbox_depth: 2,
+            outbox_overflow: false,
+        };
+        let wire = sample.to_wire_sample();
+        assert_eq!(wire.cpu_percent, 12.5);
+        assert_eq!(wire.memory_used_bytes, sample.memory_used_bytes);
+        assert_eq!(wire.disk_available_bytes, 250);
+        // The host-only detail is not on the wire: only the plotted series is.
+        assert_eq!(
+            serde_json::to_value(&wire).expect("serialise")["host_name"],
+            serde_json::Value::Null
+        );
     }
 
     #[test]

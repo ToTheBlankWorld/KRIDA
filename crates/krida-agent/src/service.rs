@@ -379,7 +379,13 @@ impl<S: DeviceSource> Runtime<S> {
             .unsigned_abs();
         let device_count =
             u32::try_from(self.monitor.inventory().entries.len()).unwrap_or(u32::MAX);
-        let link = self.link.poll(now, &self.outbox, uptime_secs, device_count);
+        let link = self.link.poll(
+            now,
+            &self.outbox,
+            uptime_secs,
+            device_count,
+            self.last_sample.as_ref(),
+        );
         if link.state != self.last_link_state {
             match link.state {
                 LinkState::Rejected => error!(

@@ -38,6 +38,7 @@ use krida_core::protocol::{EventBatchRequest, HeartbeatRequest, RegisterRequest}
 use crate::config::ServerConfig;
 use crate::credential::Credential;
 use crate::error::AgentError;
+use crate::health::HealthSnapshot;
 use crate::outbox::Outbox;
 use crate::transport::{AgentApi, Backoff, Transport, TransportError};
 
@@ -267,6 +268,7 @@ impl<A: AgentApi> Link<A> {
         outbox: &Outbox,
         uptime_secs: u64,
         device_count: u32,
+        health: Option<&HealthSnapshot>,
     ) -> LinkReport {
         let mut report = LinkReport {
             state: self.state,
@@ -291,7 +293,7 @@ impl<A: AgentApi> Link<A> {
                 if self.rotation_due(now) {
                     self.try_rotate(now, &mut report);
                 } else if !self.try_deliver(now, outbox, &mut report) && self.heartbeat_due(now) {
-                    self.try_heartbeat(now, outbox, uptime_secs, device_count, &mut report);
+                    self.try_heartbeat(now, outbox, uptime_secs, device_count, health, &mut report);
                 }
             }
         }
@@ -414,6 +416,7 @@ impl<A: AgentApi> Link<A> {
         outbox: &Outbox,
         uptime_secs: u64,
         device_count: u32,
+        health: Option<&HealthSnapshot>,
         report: &mut LinkReport,
     ) {
         let request = HeartbeatRequest {
@@ -422,6 +425,7 @@ impl<A: AgentApi> Link<A> {
             uptime_secs,
             device_count,
             outbox_depth: u32::try_from(outbox.len().unwrap_or(0)).unwrap_or(u32::MAX),
+            health: health.map(HealthSnapshot::to_wire_sample),
         };
 
         let Some(api) = self.api.as_ref() else {
@@ -807,7 +811,7 @@ mod tests {
             AgentLink::open(&ServerConfig::default(), &scratch.credential_path()).expect("open");
         assert_eq!(link.state(), LinkState::Disabled);
         assert!(!link.is_enabled());
-        assert!(!link.poll(t0(), &outbox, 0, 0).failed);
+        assert!(!link.poll(t0(), &outbox, 0, 0, None).failed);
         assert!(link.pc_id().is_none());
     }
 
@@ -830,7 +834,7 @@ mod tests {
         );
 
         // First poll: enrolment, since there is no credential.
-        let report = link.poll(t0(), &outbox, 1, 3);
+        let report = link.poll(t0(), &outbox, 1, 3, None);
         assert!(report.enrolled, "{report:?}");
         assert_eq!(link.state(), LinkState::Online);
         assert_eq!(link.pc_id(), Some(pc_id));
@@ -840,7 +844,7 @@ mod tests {
         );
 
         // Second poll: no heartbeat is due yet, so the queued event goes out.
-        let report = link.poll(t0(), &outbox, 2, 3);
+        let report = link.poll(t0(), &outbox, 2, 3, None);
         assert!(report.batch_delivered, "{report:?}");
         assert_eq!(report.events_delivered, 1);
         assert!(
@@ -851,7 +855,7 @@ mod tests {
 
         // Third poll: the interval has elapsed, so liveness is reported.
         let later = t0() + chrono::Duration::seconds(20);
-        let report = link.poll(later, &outbox, 21, 3);
+        let report = link.poll(later, &outbox, 21, 3, None);
         assert!(report.heartbeated, "{report:?}");
 
         assert_eq!(link.counters().batches, 1);
@@ -873,7 +877,7 @@ mod tests {
             None,
             scratch.credential_path(),
         );
-        link.poll(t0(), &outbox, 0, 0);
+        link.poll(t0(), &outbox, 0, 0, None);
 
         // Break the token so the re-enrolment path cannot be taken.
         link.config.enrollment_token = None;
@@ -883,7 +887,7 @@ mod tests {
             .fail_heartbeat(TransportError::Unauthorized);
 
         let later = t0() + chrono::Duration::seconds(20);
-        let report = link.poll(later, &outbox, 20, 0);
+        let report = link.poll(later, &outbox, 20, 0, None);
         assert!(report.failed);
         assert_eq!(link.state(), LinkState::Rejected, "{report:?}");
         assert!(
@@ -893,7 +897,13 @@ mod tests {
 
         // Rejected is terminal: the next poll must not touch the network.
         let calls_before = link.api.as_ref().expect("api").calls();
-        let report = link.poll(later + chrono::Duration::seconds(3_600), &outbox, 0, 0);
+        let report = link.poll(
+            later + chrono::Duration::seconds(3_600),
+            &outbox,
+            0,
+            0,
+            None,
+        );
         assert!(!report.failed);
         assert_eq!(link.api.as_ref().expect("api").calls(), calls_before);
     }
@@ -912,7 +922,7 @@ mod tests {
             None,
             scratch.credential_path(),
         );
-        link.poll(t0(), &outbox, 0, 0);
+        link.poll(t0(), &outbox, 0, 0, None);
         assert_eq!(link.state(), LinkState::Online);
 
         link.api
@@ -920,13 +930,13 @@ mod tests {
             .expect("api")
             .fail_heartbeat(TransportError::Unauthorized);
         let later = t0() + chrono::Duration::seconds(20);
-        link.poll(later, &outbox, 20, 0);
+        link.poll(later, &outbox, 20, 0, None);
         assert_eq!(link.state(), LinkState::Unenrolled);
 
         // The backoff delays the second attempt; once it elapses, the token that
         // is still configured is used to enrol again.
         let after_backoff = later + chrono::Duration::seconds(120);
-        let report = link.poll(after_backoff, &outbox, 0, 0);
+        let report = link.poll(after_backoff, &outbox, 0, 0, None);
         assert!(report.enrolled, "{report:?}");
         assert_eq!(link.state(), LinkState::Online);
         assert_eq!(link.pc_id(), Some(pc_id));
@@ -945,7 +955,7 @@ mod tests {
             None,
             scratch.credential_path(),
         );
-        link.poll(t0(), &outbox, 0, 0);
+        link.poll(t0(), &outbox, 0, 0, None);
 
         link.api
             .as_ref()
@@ -955,7 +965,7 @@ mod tests {
             .enqueue(&QueuedEvent::now(EventKind::AgentStarted, None, t0()))
             .expect("enqueue");
 
-        let report = link.poll(t0(), &outbox, 0, 0);
+        let report = link.poll(t0(), &outbox, 0, 0, None);
         assert!(report.failed, "{report:?}");
         assert_eq!(link.counters().failures, 1);
         assert!(
@@ -965,11 +975,11 @@ mod tests {
 
         // Held events are not retried inside the backoff window.
         let calls_before = link.api.as_ref().expect("api").calls();
-        link.poll(t0() + chrono::Duration::seconds(1), &outbox, 0, 0);
+        link.poll(t0() + chrono::Duration::seconds(1), &outbox, 0, 0, None);
         assert_eq!(link.api.as_ref().expect("api").calls(), calls_before);
 
         // After the window the batch is retried and accepted.
-        let report = link.poll(t0() + chrono::Duration::seconds(120), &outbox, 0, 0);
+        let report = link.poll(t0() + chrono::Duration::seconds(120), &outbox, 0, 0, None);
         assert!(report.batch_delivered, "{report:?}");
         assert!(outbox.is_empty().expect("len"));
     }
@@ -982,7 +992,7 @@ mod tests {
         let mock = Mock::new();
         let mut link = Link::with_api(mock, server(None), None, scratch.credential_path());
 
-        let report = link.poll(t0(), &outbox, 0, 0);
+        let report = link.poll(t0(), &outbox, 0, 0, None);
         assert!(!report.enrolled);
         assert_eq!(link.state(), LinkState::Rejected);
         assert_eq!(link.api.as_ref().expect("api").calls(), 0);
@@ -1012,7 +1022,7 @@ mod tests {
         link.credential_written_at = Some(written);
         let now = DateTime::<Utc>::from(written) + chrono::Duration::seconds(7_300);
 
-        let report = link.poll(now, &outbox, 0, 0);
+        let report = link.poll(now, &outbox, 0, 0, None);
         assert!(report.rotated, "{report:?}");
         assert_eq!(link.counters().rotations, 1);
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { api } from "./client";
+import { api, auditExportPath, eventsExportPath } from "./client";
 
 /**
  * Wire-contract check.
@@ -109,7 +109,18 @@ const CALLS: Call[] = [
     path: `/api/v1/inventory/${ID}/restore`,
   },
   { name: "events", run: () => api.events(), method: "GET", path: "/api/v1/events" },
-  { name: "audit", run: () => api.audit(25), method: "GET", path: "/api/v1/audit" },
+  {
+    name: "audit",
+    run: () => api.audit({ limit: 25 }),
+    method: "GET",
+    path: "/api/v1/audit",
+  },
+  {
+    name: "hostHealth",
+    run: () => api.hostHealth(ID, "24h"),
+    method: "GET",
+    path: `/api/v1/pcs/${ID}/health`,
+  },
 ];
 
 describe("api wire contract", () => {
@@ -148,11 +159,62 @@ describe("api wire contract", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await api.audit(25).catch(() => undefined);
+    await api.audit({ limit: 25 }).catch(() => undefined);
     const [input] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(new URL(input, "http://venue.local").search).toBe("?limit=25");
 
     vi.unstubAllGlobals();
+  });
+
+  it("filters event history by free text and by range code", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.events({ q: "keyboard", pcId: ID }).catch(() => undefined);
+    await api.hostHealth(ID, "7d").catch(() => undefined);
+
+    const urls = fetchMock.mock.calls.map((call) => {
+      const [input] = call as unknown as [string, RequestInit];
+      return new URL(input, "http://venue.local");
+    });
+    expect(urls[0]?.searchParams.get("q")).toBe("keyboard");
+    expect(urls[0]?.searchParams.get("pc_id")).toBe(ID);
+    expect(urls[1]?.searchParams.get("range")).toBe("7d");
+
+    vi.unstubAllGlobals();
+  });
+
+  /**
+   * Exports are plain links, not fetches, so the address they point at is the
+   * contract: the same filters as the screen, and no paging parameters, because
+   * an export is the whole filtered result rather than the page in view.
+   */
+  it("builds export links from the filters but not from the paging cursor", () => {
+    const events = new URL(
+      eventsExportPath({ q: "keyboard", kind: "device_connected", cursor: "x", limit: 50 }),
+      "http://venue.local",
+    );
+    expect(events.pathname).toBe("/api/v1/events/export");
+    expect(events.searchParams.get("q")).toBe("keyboard");
+    expect(events.searchParams.get("kind")).toBe("device_connected");
+    expect(events.searchParams.has("cursor")).toBe(false);
+    expect(events.searchParams.has("limit")).toBe(false);
+
+    const audit = new URL(
+      auditExportPath({ action: "auth.login", offset: 50, limit: 10 }),
+      "http://venue.local",
+    );
+    expect(audit.pathname).toBe("/api/v1/audit/export");
+    expect(audit.searchParams.get("action")).toBe("auth.login");
+    expect(audit.searchParams.has("offset")).toBe(false);
+    expect(audit.searchParams.has("limit")).toBe(false);
   });
 
   /**

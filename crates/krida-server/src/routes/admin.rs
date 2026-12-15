@@ -1,6 +1,6 @@
 //! Administration: overview, audit, enrolment tokens and operator accounts.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{Duration, Utc};
@@ -30,7 +30,6 @@ pub const MAX_PASSWORD_LENGTH: usize = 256;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/overview", get(overview))
-        .route("/audit", get(audit))
         .route("/enrollment-tokens", get(list_tokens).post(create_token))
         .route("/users", get(list_users).post(create_user))
         .route("/users/{id}/deactivate", post(deactivate_user))
@@ -52,42 +51,6 @@ async fn overview(
         "critical_alerts": summary.critical_alerts,
         "events_24h": summary.events_24h,
     })))
-}
-
-#[derive(Debug, Deserialize)]
-struct AuditQuery {
-    limit: Option<i64>,
-}
-
-async fn audit(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Query(query): Query<AuditQuery>,
-) -> ApiResult<Json<serde_json::Value>> {
-    user.require(Permission::ViewAudit)?;
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
-
-    let rows = store::list_audit(&state.db, limit)
-        .await
-        .map_err(ApiError::Internal)?;
-
-    let entries: Vec<serde_json::Value> = rows
-        .into_iter()
-        .map(|entry| {
-            json!({
-                "id": entry.id,
-                "actor_kind": entry.actor_kind,
-                "actor_email": entry.actor_email,
-                "action": entry.action,
-                "target_type": entry.target_type,
-                "target_id": entry.target_id,
-                "metadata": entry.metadata,
-                "created_at": entry.created_at,
-            })
-        })
-        .collect();
-
-    Ok(Json(json!({ "entries": entries })))
 }
 
 #[derive(Debug, Deserialize)]

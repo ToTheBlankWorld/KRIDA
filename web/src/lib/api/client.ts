@@ -9,6 +9,7 @@ import {
   auditSchema,
   eventsSchema,
   healthSchema,
+  healthSeriesSchema,
   overviewSchema,
   pcDetailSchema,
   pcsSchema,
@@ -21,6 +22,7 @@ import type {
   AlertState,
   AssetState,
   DeviceCategory,
+  HealthRange,
   Session,
   Severity,
 } from "./schemas";
@@ -31,10 +33,28 @@ const API_BASE = "/api/v1";
 export interface EventFilters {
   pcId?: string;
   kind?: string;
+  /** Free text matched against the PC name, the kind and the stored payload. */
+  q?: string;
   since?: string;
   until?: string;
   cursor?: string;
   limit?: number;
+}
+
+/** Filters accepted by the audit trail. */
+export interface AuditFilters {
+  /** Exact action code, for example `auth.login`. */
+  action?: string;
+  /** Substring matched against the acting operator's email. */
+  actor?: string;
+  /** Target identifier or target type. */
+  target?: string;
+  /** Free text matched against the action and the structured detail. */
+  q?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+  offset?: number;
 }
 
 /** Columns the fleet list can be ordered by. */
@@ -240,11 +260,50 @@ function eventQuery(filters: EventFilters): string {
   return queryString({
     pc_id: filters.pcId,
     kind: filters.kind,
+    q: filters.q,
     since: filters.since,
     until: filters.until,
     cursor: filters.cursor,
     limit: filters.limit,
   });
+}
+
+function auditQuery(filters: AuditFilters): string {
+  return queryString({
+    action: filters.action,
+    actor: filters.actor,
+    target: filters.target,
+    q: filters.q,
+    since: filters.since,
+    until: filters.until,
+    limit: filters.limit,
+    offset: filters.offset,
+  });
+}
+
+/**
+ * Where the browser downloads an export from.
+ *
+ * A plain same-origin link rather than a fetch: the response is a file, and
+ * letting the browser handle it means the session cookie rides along and the
+ * download survives the operator navigating away. The API base is included
+ * because the dashboard may be mounted under a path prefix.
+ */
+export function eventsExportPath(filters: EventFilters = {}): string {
+  return `${API_BASE}/events/export${eventQuery({
+    ...filters,
+    cursor: undefined,
+    limit: undefined,
+  })}`;
+}
+
+/** The audit export's address, for the same reason as [`eventsExportPath`]. */
+export function auditExportPath(filters: AuditFilters = {}): string {
+  return `${API_BASE}/audit/export${auditQuery({
+    ...filters,
+    limit: undefined,
+    offset: undefined,
+  })}`;
 }
 
 /** Drops an `all` sentinel so the parameter is simply absent. */
@@ -379,8 +438,20 @@ export const api = {
   events: (filters: EventFilters = {}): Promise<z.infer<typeof eventsSchema>> =>
     request(`/events${eventQuery(filters)}`, eventsSchema),
 
-  audit: (limit = 100): Promise<z.infer<typeof auditSchema>> =>
-    request(`/audit?limit=${String(limit)}`, auditSchema),
+  audit: (filters: AuditFilters = {}): Promise<z.infer<typeof auditSchema>> =>
+    request(`/audit${auditQuery(filters)}`, auditSchema),
+
+  /**
+   * One PC's sampled health history.
+   *
+   * The server buckets the series, so the browser asks for a range code and
+   * never for a bucket size of its own choosing.
+   */
+  hostHealth: (pcId: string, range: HealthRange): Promise<z.infer<typeof healthSeriesSchema>> =>
+    request(
+      `/pcs/${encodeURIComponent(pcId)}/health${queryString({ range })}`,
+      healthSeriesSchema,
+    ),
 };
 
 export type { LiveMessage } from "./schemas";

@@ -91,6 +91,16 @@ async fn heartbeat(
         .await
         .map_err(ApiError::Internal)?;
 
+    // A sample is optional because an older agent does not send one. When it is
+    // present it was validated with the rest of the heartbeat, so a stored row
+    // cannot contain a CPU percentage outside `0..=100` or memory above the
+    // installed total.
+    if let Some(sample) = &body.health {
+        store::insert_host_sample(&state.db, agent.pc_id, sample)
+            .await
+            .map_err(ApiError::Internal)?;
+    }
+
     Ok(Json(HeartbeatResponse {
         server_time: Utc::now(),
         next_heartbeat_secs: state.config.heartbeat_interval_secs,

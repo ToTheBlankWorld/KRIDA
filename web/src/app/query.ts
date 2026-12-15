@@ -27,6 +27,7 @@ export const queryKeys = {
   rules: ["alert-rules"] as const,
   pcs: (filters: FleetFilters = {}) => ["pcs", filterKey(filters)] as const,
   pc: (id: string) => ["pc", id] as const,
+  hostHealth: (id: string, range: string) => ["host-health", id, range] as const,
   inventory: (filters: InventoryFilters = {}) => ["inventory", filterKey(filters)] as const,
   events: (fingerprint: string) => ["events", fingerprint] as const,
   audit: ["audit"] as const,

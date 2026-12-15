@@ -9,6 +9,7 @@
 //!    their verification window, close repeated-removal alerts whose pattern
 //!    ended, and resolve offline alerts for PCs that are reporting again.
 //! 4. Prune the in-memory login throttle.
+//! 5. Delete event history and host samples older than their retention window.
 //!
 //! The rules themselves live in [`crate::alerts`]; this module owns the clock and
 //! the order of operations, not the policy.
@@ -16,6 +17,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{Duration as ChronoDuration, Utc};
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::{info, warn};
 
@@ -69,6 +71,29 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     alerts::reconcile(state).await?;
     state.live.prune_tickets();
     state.throttle.prune();
+
+    // Retention runs last: it is maintenance, not an alert input, and a slow
+    // delete must not delay noticing a PC that stopped reporting.
+    let now = Utc::now();
+    let event_cutoff = now - ChronoDuration::days(i64::from(state.config.event_retention_days));
+    let events = store::purge_events(&state.db, event_cutoff).await?;
+    if events > 0 {
+        info!(
+            count = events,
+            days = state.config.event_retention_days,
+            "event history older than retention removed"
+        );
+    }
+
+    let sample_cutoff = now - ChronoDuration::days(i64::from(state.config.health_retention_days));
+    let samples = store::purge_host_samples(&state.db, sample_cutoff).await?;
+    if samples > 0 {
+        info!(
+            count = samples,
+            days = state.config.health_retention_days,
+            "host samples older than retention removed"
+        );
+    }
 
     Ok(())
 }

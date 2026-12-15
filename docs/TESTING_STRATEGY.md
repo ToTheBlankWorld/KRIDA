@@ -261,6 +261,49 @@ reported elsewhere — is the product. The method follows from that.
   dialog lists every enrolled PC; the toast names the PC; the PC detail page shows the unit as
   `In place`; and `/inventory?pc_id=…` narrows to one row.
 
+### 3.11 Host health, event search and the audit trail (Stage 09)
+
+History is the first surface whose correctness depends on what is *absent*. Three claims need evidence,
+and only the first two can be made by an ordinary assertion.
+
+- **A repeated sample is one row.** The agent offers its last sample on every heartbeat (60 s sampling,
+  15 s heartbeat), so `a_repeated_heartbeat_stores_one_sample_per_timestamp` posts the same `sampled_at`
+  twice and asserts `count(*) = 1` directly in the database. The insert is
+  `ON CONFLICT (pc_id, sampled_at) DO NOTHING`; a duplicate must be inert, not an error.
+- **Percentages are computed, not echoed.** 4 GiB used of 8 GiB and 25 GiB free of 100 GiB must read
+  50 % and 25 %, asserted within `1e-6`, so a future unit change cannot pass by rendering plausible
+  numbers.
+- **An outage is a gap, not a zero.** The series test posts two samples five minutes apart and asserts the
+  intervening buckets carry `samples: 0` with null measurements while the populated buckets keep theirs; the
+  web suite then asserts `segments()` splits the path at those buckets (`health chart gaps`) rather than
+  drawing through them. This is the rule the stage exists to protect, so it is pinned on both sides of the
+  wire.
+- **The range is a server decision.** `every_range_is_a_bounded_series` walks the allow-list and asserts each
+  code divides into whole buckets and yields no more than 168 points, so an added range cannot quietly
+  become an unbounded response. An invented range is `invalid_range`, and an unknown PC is 404 rather than a
+  200 with an empty series.
+- **What is exported is what is filtered.** The event export test requests `q=test keyboard` and asserts
+  the CSV holds the header plus exactly the matching row, with `Content-Disposition: attachment`; a second
+  request with `limit=1` must return the same two lines, because a page limit is not a filter. The audit
+  export is compared against its own earlier download: `limit=1&offset=5` returns exactly one row more, and
+  that row is the previous export's `audit.export` entry — which proves both that paging is ignored and that
+  taking a copy is recorded.
+- **The credential decides whose history it is.** `a_health_sample_is_written_against_the_credential_not_the_body`
+  posts a heartbeat whose JSON names a second enrolled PC and asserts the sample lands on the reporting PC
+  with nothing on the named one. The handler reads `pc_id` from the agent credential and never from the body,
+  so the test pins that an extra field cannot redirect a write.
+- **Retention is enforced, not advertised.** `retention_removes_only_history_older_than_its_window` writes
+  one event and one sample on each side of the configured 365-day and 90-day boundaries, sweeps once, and
+  asserts the out-of-window rows are gone while the in-window rows survive; the response's
+  `oldest_sample_at` is then the evidence an operator needs to read an empty chart correctly.
+- **The browser run covers the parts JS could fake.** With 2.7 M synthetic samples (90 days for 101 PCs,
+  one of them at one-minute density) the health panel is opened for the dense PC at `24h`: 96 buckets,
+  three series, and after deleting a three-hour block the caption reads "85 of 96 buckets carry a reading"
+  with a visible break in each line. `/events?q=Synthetic` returns 50 rows and the drawer shows the
+  agent's payload verbatim; `Export CSV` returns 2 001 lines for the 2 000 seeded events; `/audit?q=auth`
+  shows the two sign-ins and the retention note. The same fixture is read as a technician: no Export
+  button, no Audit entry in the sidebar, and `/audit` renders the permission refusal.
+
 ---
 
 ## 4. Security testing
@@ -451,7 +494,7 @@ Two metrics, two methods, and neither is a claim about venue Wi-Fi.
 - **What it says and does not say.** It says the shell paints quickly from a local server with no network
   in between. It does not say a venue laptop on Wi-Fi sees 84 ms: the server does not compress static
   assets yet (D-040), so the same build would move ~583 KiB where the gzipped bundle is ~173 KiB. The
-  gzip limitation is recorded in `PROJECT_STATUS.md` §11 and is a serving optimisation, not a stage
+  gzip limitation is recorded in `PROJECT_STATUS.md` §12 and is a serving optimisation, not a stage
   requirement.
 
 ### 5.8 Inventory list latency (Stage 08)
@@ -489,6 +532,39 @@ are larger because they include session lookup, JSON and the round trip.
 
 **What it does not measure.** A release build, TLS, a cold cache, or a venue with 200 assets. The absolute
 numbers are a debug-build floor on one machine; the comparison between 93 ms and 42 ms is the finding.
+
+### 5.9 Host health series and exports (Stage 09)
+
+**Method.** A fresh database seeded with SQL that writes exactly the rows the agent's heartbeat would:
+one dense PC with **129 601 samples** (90 days at one per minute) and **100 PCs with 2 592 100 samples**
+between them (90 days at one per five minutes), 2 700 000 rows in total, plus 2 000 device events. Each
+request is issued five times with a real session cookie over loopback and the whole HTTP call is timed.
+The keeper is the dense PC at `15m`, because that is the worst case: the narrowest window over the
+densest history.
+
+**Context.** 2026-12-15, Windows 11 x64, **debug** build, Intel Xeon E-2146G (6C/12T), 31.8 GiB RAM,
+PostgreSQL 16-alpine in Docker on loopback, server and client on the same machine.
+
+| Request | Median | Max | Payload |
+| --- | --- | --- | --- |
+| `GET /pcs/{dense}/health?range=15m` | 29 ms | 31 ms | 2.1 KiB |
+| `GET /pcs/{dense}/health?range=1h` | 34 ms | 54 ms | 8.1 KiB |
+| `GET /pcs/{dense}/health?range=24h` | 39 ms | 52 ms | 13.1 KiB |
+| `GET /pcs/{dense}/health?range=7d` | 44 ms | 59 ms | 22.8 KiB |
+| `GET /pcs/{dense}/health?range=90d` | 95 ms | 124 ms | 12.5 KiB |
+| `GET /pcs/{sparse}/health?range=90d` | 42 ms | 61 ms | — |
+| `GET /events?limit=50` | 26 ms | 33 ms | — |
+| `GET /events/export?q=Synthetic` (2 000 rows) | 231 ms | — | 560 KB |
+
+**What it found.** The first `15m` request took 762 ms and the next four took 238–293 ms, then settled at
+29 ms on a warm connection and a warm page cache; that pattern is connection and cache warm-up, not the
+query. `90d` is the slowest because a bucket aggregates every sample inside it: the widest window scans
+the whole 129 601-row history even though it returns only 90 points. The payload never exceeded 23 KiB —
+the `7d` range has the most buckets (168) — because server-side bucketing holds the point count in the
+low hundreds whatever the window, which is the property the decision was made for.
+
+**What it does not measure.** A release build, a venue with ten times the samples, or concurrent readers.
+Only one client was issuing requests, so these are single-request latencies, not throughput.
 
 ---
 

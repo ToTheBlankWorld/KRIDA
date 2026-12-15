@@ -14,6 +14,7 @@ use krida_core::alert::AlertState;
 use krida_core::device::{DeviceSnapshot, IdentityTier};
 use krida_core::event::DeviceEvent;
 use krida_core::ids::{AlertId, AssetId, DeviceId, EventId, PcId, SessionId, UserId};
+use krida_core::protocol::HealthSample;
 use krida_core::rbac::Role;
 use sqlx::PgPool;
 use sqlx::Row;
@@ -1373,17 +1374,62 @@ pub async fn record_audit(
     Ok(())
 }
 
+/// Filters for the audit trail.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AuditFilter<'a> {
+    /// Exact action code (`asset.register`, `session.login`).
+    pub action: Option<&'a str>,
+    /// Substring matched against the acting operator's email.
+    pub actor: Option<&'a str>,
+    /// Target identifier or target type.
+    pub target: Option<&'a str>,
+    /// Free text matched against the action and the structured detail.
+    pub q: Option<&'a str>,
+    /// Inclusive lower bound on `created_at`.
+    pub since: Option<DateTime<Utc>>,
+    /// Exclusive upper bound on `created_at`.
+    pub until: Option<DateTime<Utc>>,
+    /// Maximum rows.
+    pub limit: i64,
+    /// Rows to skip.
+    pub offset: i64,
+}
+
+/// The `WHERE` clause shared by the audit page and its count.
+///
+/// One definition for both, for the reason D-044 records: a pager that counts
+/// with a different predicate lies about how many pages there are.
+const AUDIT_FILTER_PREDICATE: &str = "WHERE ($1::text IS NULL OR a.action = $1) \
+       AND ($2::text IS NULL OR u.email ILIKE $2 ESCAPE '\\') \
+       AND ($3::text IS NULL OR a.target_id = $3 OR a.target_type = $3) \
+       AND ($4::timestamptz IS NULL OR a.created_at >= $4) \
+       AND ($5::timestamptz IS NULL OR a.created_at < $5) \
+       AND ($6::text IS NULL OR a.action ILIKE $6 ESCAPE '\\' \
+            OR a.metadata::text ILIKE $6 ESCAPE '\\')";
+
 /// Lists audit records, newest first.
-pub async fn list_audit(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<AuditRecord>> {
-    let rows = sqlx::query(
+pub async fn list_audit(
+    pool: &PgPool,
+    filter: AuditFilter<'_>,
+) -> anyhow::Result<Vec<AuditRecord>> {
+    let sql = format!(
         "SELECT a.id, a.actor_kind, u.email AS actor_email, a.action, a.target_type, \
                 a.target_id, a.metadata, a.created_at \
          FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id \
-         ORDER BY a.created_at DESC, a.id DESC LIMIT $1",
-    )
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
+         {AUDIT_FILTER_PREDICATE} \
+         ORDER BY a.created_at DESC, a.id DESC LIMIT $7 OFFSET $8"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(filter.action)
+        .bind(search_pattern(filter.actor))
+        .bind(filter.target)
+        .bind(filter.since)
+        .bind(filter.until)
+        .bind(search_pattern(filter.q))
+        .bind(filter.limit)
+        .bind(filter.offset)
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|row| AuditRecord {
@@ -1397,6 +1443,35 @@ pub async fn list_audit(pool: &PgPool, limit: i64) -> anyhow::Result<Vec<AuditRe
             created_at: row.get("created_at"),
         })
         .collect())
+}
+
+/// Counts audit records matching a filter.
+pub async fn count_audit(pool: &PgPool, filter: AuditFilter<'_>) -> anyhow::Result<i64> {
+    let sql = format!(
+        "SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id \
+         {AUDIT_FILTER_PREDICATE}"
+    );
+    let count = sqlx::query_scalar(&sql)
+        .bind(filter.action)
+        .bind(search_pattern(filter.actor))
+        .bind(filter.target)
+        .bind(filter.since)
+        .bind(filter.until)
+        .bind(search_pattern(filter.q))
+        .fetch_one(pool)
+        .await?;
+    Ok(count)
+}
+
+/// Oldest and newest audit entry, for the retention indicator.
+pub async fn audit_range(
+    pool: &PgPool,
+) -> anyhow::Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+    let row =
+        sqlx::query("SELECT min(created_at) AS oldest, max(created_at) AS newest FROM audit_log")
+            .fetch_one(pool)
+            .await?;
+    Ok((row.get("oldest"), row.get("newest")))
 }
 
 /// Which column the fleet list is ordered by.
@@ -2343,6 +2418,8 @@ pub struct EventFilter<'a> {
     pub since: Option<DateTime<Utc>>,
     /// Inclusive upper bound on `occurred_at`.
     pub until: Option<DateTime<Utc>>,
+    /// Free text matched against the PC name, the event kind and the payload.
+    pub q: Option<&'a str>,
     /// Keyset cursor: return events strictly older than this pair.
     pub before: Option<(DateTime<Utc>, EventId)>,
     /// Maximum rows.
@@ -2395,9 +2472,11 @@ pub async fn list_events(
            AND ($2::text IS NULL OR e.kind = $2) \
            AND ($3::timestamptz IS NULL OR e.occurred_at >= $3) \
            AND ($4::timestamptz IS NULL OR e.occurred_at <= $4) \
+           AND ($7::text IS NULL OR p.name ILIKE $7 ESCAPE '\\' \
+                OR e.kind ILIKE $7 ESCAPE '\\' OR e.payload::text ILIKE $7 ESCAPE '\\') \
            AND ($5::timestamptz IS NULL OR (e.occurred_at, e.id) < ($5, $6)) \
          ORDER BY e.occurred_at DESC, e.id DESC \
-         LIMIT $7",
+         LIMIT $8",
     )
     .bind(filter.pc_id.map(PcId::as_uuid))
     .bind(filter.kind)
@@ -2405,10 +2484,23 @@ pub async fn list_events(
     .bind(filter.until)
     .bind(before_at)
     .bind(before_id)
+    .bind(search_pattern(filter.q))
     .bind(filter.limit)
     .fetch_all(pool)
     .await?;
     Ok(rows.iter().map(event_record_from_row).collect())
+}
+
+/// Oldest and newest event, for the retention indicator.
+pub async fn event_range(
+    pool: &PgPool,
+) -> anyhow::Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+    let row = sqlx::query(
+        "SELECT min(occurred_at) AS oldest, max(occurred_at) AS newest FROM device_events",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok((row.get("oldest"), row.get("newest")))
 }
 
 /// Reads one event by identifier, for the alert detail's evidence chain.
@@ -2439,4 +2531,159 @@ fn event_record_from_row(row: &PgRow) -> HistoryEvent {
         received_at: row.get("received_at"),
         payload: row.get("payload"),
     }
+}
+
+/// Stores one host sample, ignoring a duplicate of a sample already held.
+///
+/// The agent sends its most recent sample on every heartbeat, so the same
+/// `(pc, sampled_at)` arrives several times before the sampler takes the next
+/// one. Returning `false` rather than raising means the heartbeat is still a
+/// success; the point was simply already recorded.
+///
+/// # Errors
+///
+/// Propagates database failures.
+pub async fn insert_host_sample(
+    pool: &PgPool,
+    pc_id: PcId,
+    sample: &HealthSample,
+) -> anyhow::Result<bool> {
+    // Every value was validated against its physical domain by
+    // `HealthSample::validate` before this call; the fallback only keeps a
+    // hypothetical out-of-range value from wrapping into a negative bigint.
+    let bytes = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    let result = sqlx::query(
+        "INSERT INTO host_samples (pc_id, sampled_at, cpu_percent, memory_used_bytes, \
+                memory_total_bytes, disk_available_bytes, disk_total_bytes) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         ON CONFLICT (pc_id, sampled_at) DO NOTHING",
+    )
+    .bind(pc_id.as_uuid())
+    .bind(sample.sampled_at)
+    .bind(sample.cpu_percent)
+    .bind(bytes(sample.memory_used_bytes))
+    .bind(bytes(sample.memory_total_bytes))
+    .bind(bytes(sample.disk_available_bytes))
+    .bind(bytes(sample.disk_total_bytes))
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// One bucket of the health series.
+#[derive(Debug, Clone)]
+pub struct HealthPoint {
+    /// Start of the bucket.
+    pub at: DateTime<Utc>,
+    /// Samples in the bucket; zero means no agent reported and the chart must
+    /// draw a gap rather than a line through it.
+    pub samples: i64,
+    /// Mean CPU utilisation, or `None` when the bucket is empty.
+    pub cpu_percent: Option<f64>,
+    /// Mean memory in use as a percentage of installed memory.
+    pub memory_used_percent: Option<f64>,
+    /// Mean free disk space as a percentage of total capacity.
+    pub disk_free_percent: Option<f64>,
+}
+
+/// Reads a PC's health series, one row per bucket in `from..to`.
+///
+/// The server does the bucketing (`D-047`): the browser receives at most ~170
+/// points regardless of how many raw samples the range covers, and an empty
+/// bucket is returned as a row with `samples = 0` so the chart can leave a gap
+/// instead of interpolating across an outage.
+///
+/// # Errors
+///
+/// Propagates database failures.
+pub async fn host_series(
+    pool: &PgPool,
+    pc_id: PcId,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    step_secs: i64,
+) -> anyhow::Result<Vec<HealthPoint>> {
+    let rows = sqlx::query(
+        "WITH buckets AS ( \
+             SELECT generate_series($2::timestamptz, \
+                    $3::timestamptz - ($4::bigint * interval '1 second'), \
+                    $4::bigint * interval '1 second') AS bucket \
+         ) \
+         SELECT b.bucket AS at, count(s.pc_id)::bigint AS samples, \
+                avg(s.cpu_percent)::float8 AS cpu_percent, \
+                CASE WHEN coalesce(sum(s.memory_total_bytes), 0) > 0 \
+                     THEN sum(s.memory_used_bytes)::float8 \
+                          / sum(s.memory_total_bytes)::float8 * 100.0 END AS memory_used_percent, \
+                CASE WHEN coalesce(sum(s.disk_total_bytes), 0) > 0 \
+                     THEN sum(s.disk_available_bytes)::float8 \
+                          / sum(s.disk_total_bytes)::float8 * 100.0 END AS disk_free_percent \
+         FROM buckets b \
+         LEFT JOIN host_samples s \
+                ON s.pc_id = $1 \
+               AND s.sampled_at >= b.bucket \
+               AND s.sampled_at < b.bucket + ($4::bigint * interval '1 second') \
+         GROUP BY b.bucket \
+         ORDER BY b.bucket ASC",
+    )
+    .bind(pc_id.as_uuid())
+    .bind(from)
+    .bind(to)
+    .bind(step_secs)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| HealthPoint {
+            at: row.get("at"),
+            samples: row.get("samples"),
+            cpu_percent: row.get("cpu_percent"),
+            memory_used_percent: row.get("memory_used_percent"),
+            disk_free_percent: row.get("disk_free_percent"),
+        })
+        .collect())
+}
+
+/// Oldest and newest sample held for a PC, for the retention indicator.
+///
+/// # Errors
+///
+/// Propagates database failures.
+pub async fn host_sample_range(
+    pool: &PgPool,
+    pc_id: PcId,
+) -> anyhow::Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+    let row = sqlx::query(
+        "SELECT min(sampled_at) AS oldest, max(sampled_at) AS newest \
+         FROM host_samples WHERE pc_id = $1",
+    )
+    .bind(pc_id.as_uuid())
+    .fetch_one(pool)
+    .await?;
+    Ok((row.get("oldest"), row.get("newest")))
+}
+
+/// Deletes event history older than the retention window.
+///
+/// # Errors
+///
+/// Propagates database failures.
+pub async fn purge_events(pool: &PgPool, before: DateTime<Utc>) -> anyhow::Result<u64> {
+    let result = sqlx::query("DELETE FROM device_events WHERE occurred_at < $1")
+        .bind(before)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+/// Deletes host samples older than the retention window.
+///
+/// # Errors
+///
+/// Propagates database failures.
+pub async fn purge_host_samples(pool: &PgPool, before: DateTime<Utc>) -> anyhow::Result<u64> {
+    let result = sqlx::query("DELETE FROM host_samples WHERE sampled_at < $1")
+        .bind(before)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected())
 }

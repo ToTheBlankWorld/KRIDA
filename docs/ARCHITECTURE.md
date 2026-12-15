@@ -543,9 +543,12 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 | POST | `/api/v1/inventory/{id}/restore` | Retired → in stock |
 | GET | `/api/v1/alert-rules` | Every rule with its live value and the built-in default |
 | PATCH | `/api/v1/alert-rules/{kind}` | Owner only; validated against the same bounds as the `CHECK` constraints; audited |
-| GET | `/api/v1/events` | `pc_id`, `kind`, `since`, `until`, `cursor`, `limit`; keyset-paged |
+| GET | `/api/v1/events` | `pc_id`, `kind`, `q`, `since`, `until`, `cursor`, `limit`; keyset-paged, with the retention envelope |
+| GET | `/api/v1/events/export` | The same filters, with paging ignored; CSV, capped at 20 000 rows, `export_data` |
+| GET | `/api/v1/pcs/{id}/health` | `range` from a fixed allow-list; the series bucketed server-side, 404 for an unknown PC |
 | GET | `/api/v1/overview` | The counts the landing screen shows |
-| GET | `/api/v1/audit?limit=` | Append-only admin trail, newest first |
+| GET | `/api/v1/audit` | `action`, `actor`, `target`, `q`, `since`, `until`, `limit`, `offset`; newest first, `view_audit` |
+| GET | `/api/v1/audit/export` | The same filters; CSV, capped at 20 000 rows, `export_data`, audited |
 | POST | `/api/v1/auth/ws-ticket` | Issues a single-use socket ticket; needs a normal session |
 | GET | `/api/v1/ws?ticket=` | WebSocket upgrade; the ticket is consumed on redemption, used or not |
 
@@ -587,6 +590,7 @@ assets ──> pcs (pc_id: where the register says the unit belongs)
 assets ··· devices (matched on the serial number, not a foreign key)
 alert_rules (one row per alert kind: the policy the engine reads)
 audit_log (no foreign key required; actor_kind says who)
+pcs ───< host_samples (one row per sample the agent reported, Stage 09)
 ```
 
 Not every piece of state is a table. Live socket tickets exist only in memory, keyed by digest, for
@@ -605,7 +609,8 @@ design notes elsewhere in this repository still describe the intended shape.
 | `pcs` | Registered gaming PCs | `name`, `os_version`, `status`, `credential_hash` (unique), `last_seen_at`, `revoked_at`, `credential_rotated_at` | Permanent |
 | `enrollment_tokens` | One-time provisioning | `token_hash` (unique), `expires_at`, `used_at`, `used_by_pc` | 30 days |
 | `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present`, `absent_since` | Permanent |
-| `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d; no purge job yet |
+| `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d, purged by the sweep |
+| `host_samples` | Sampled CPU/memory/disk, one row per heartbeat that carried a sample (D-047) | `(pc_id, sampled_at)` primary key, `received_at`, `cpu_percent`, `memory_used_bytes`, `memory_total_bytes`, `disk_available_bytes`, `disk_total_bytes` | Default 90 d, purged by the sweep |
 | `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `event_id`, `acknowledged_by`, `resolved_by` | Permanent |
 | `assets` | What the venue owns (D-043) | `label`, `category`, `serial` (unique on `lower(serial)` while not retired), `state` (`in_stock`/`assigned`/`retired`), `pc_id`, `assigned_at`, `retired_at`, `notes` | Permanent; retire is a state, not a delete |
 | `alert_rules` | Alert policy as data (D-035) | `kind` (primary key), `severity`, `verification_secs`, `cooldown_secs`, `enabled`, `updated_at` | Permanent; seeded by migration `0004` |
@@ -669,9 +674,42 @@ As migrated, each with the query that justifies it:
 | `assets_state_label_idx (state, label)` | The inventory page filtered by state and ordered by label |
 | `devices_stable_key_lower_idx` (partial on `lower(stable_key)`, `present`) | The per-row serial lookup behind the inventory list. Measured on the 100-PC fixture: without it Postgres sequentially scanned `devices` once per registered asset, and the page cost grew as assets × devices |
 | `audit_created_idx`, `audit_actor_idx` | Audit feed and per-operator history |
+| `host_samples` primary key `(pc_id, sampled_at)` | One PC's series for a window — the only range predicate the health chart issues. It also gives the insert its `ON CONFLICT` target, so no second index is added on the same columns |
+| `host_samples_sampled_idx (sampled_at)` | The retention purge, which deletes by wall-clock time across every PC |
 
 Every index above exists because the application issues that query. Unreferenced indexes are removed
 during the Stage 13 review.
+
+### 8.3 History, health and retention (S09)
+
+**Samples ride the heartbeat.** A `HeartbeatRequest` may carry an optional `health` object: CPU percent,
+used/total memory and available/total disk. The field is additive and optional, so an agent built before
+Stage 09 keeps reporting, and the server stores nothing for a heartbeat that omitted it. The agent
+samples at 60 s while the heartbeat is 15 s (D-047), so the same sample is offered four times; the row is
+keyed `(pc_id, sampled_at)` and inserted with `ON CONFLICT DO NOTHING`, which makes a duplicate a
+no-op rather than an error or a second row.
+
+**A gap is a gap.** Nothing is written for a heartbeat that did not arrive. When a range is bucketed,
+buckets with no rows come back with `samples: 0` and null measurements, not zeroes, and the chart draws a
+line break there. Interpolating across an outage would invent a report the machine never made — the one
+claim a monitoring product cannot afford to fabricate.
+
+**Bucketing is server-side and by range code.** The browser asks for `15m`, `1h`, `6h`, `24h`, `7d`,
+`30d` or `90d`; the server maps that to a step (60 s for the first two, then 300, 900, 3600, 21 600 and
+86 400 s) so a response never exceeds 168 points. The caller cannot choose a bucket size, and the
+response echoes `bucket_secs` so the screen can label the axis honestly (D-047).
+
+**Retention is configurable and enforced by the sweep.** `KRIDA_HEALTH_RETENTION_DAYS` (default 90) and
+`KRIDA_EVENT_RETENTION_DAYS` (default 365) are validated to `1..=3650`; the maintenance sweep deletes
+rows older than the window. Every list and series response carries the window plus `oldest_*`, so an
+empty screen reads "this is older than the window" rather than "nothing happened" (D-048). The audit
+trail is deliberately outside this machinery: it is evidence, it has no window, and no job deletes it.
+
+**Exports are the filtered result, not the page.** `/events/export` and `/audit/export` take the same
+filters as their screens and ignore the cursor/offset, so what an operator downloads is what the filter
+describes. They require `export_data`; the audit trail additionally requires `view_audit` to read at all,
+and taking a copy is a separate decision from reading a screen (D-049). Rows are capped at 20 000 rather
+than streamed, and every field is RFC 4180 escaped with a leading-formula guard.
 
 ---
 

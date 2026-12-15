@@ -11,6 +11,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use chrono::Utc;
 use http_body_util::BodyExt;
 use krida_core::rbac::Role;
 use krida_server::auth::hash_password;
@@ -62,6 +63,8 @@ impl Harness {
             cookie_secure: false,
             tls: None,
             web_dir,
+            health_retention_days: 90,
+            event_retention_days: 365,
         };
 
         let state = AppState::new(pool.clone(), config);
@@ -2237,6 +2240,25 @@ async fn search_boxes_treat_wildcards_and_quotes_as_text() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["total"], 0);
 
+    // The same escaping protects the Stage 09 history screens: an unescaped `%`
+    // in the event search would return the whole log.
+    let (status, body, _) = send(&app, "GET", "/api/v1/events?q=%25", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["events"].as_array().expect("events").is_empty(),
+        "an escaped % must match nothing: {body}"
+    );
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/audit?actor=%25&q=%25",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 0, "an escaped % must match nothing: {body}");
+
     // A quote is data. If it reached the statement, this would be a 500.
     let (status, body, _) = send(
         &app,
@@ -2249,4 +2271,585 @@ async fn search_boxes_treat_wildcards_and_quotes_as_text() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["total"], 0);
     assert!(body["assets"].as_array().expect("assets").is_empty());
+}
+
+// --- Stage 09: host health series, history export and the audit trail ------
+
+/// Posts a heartbeat carrying a health sample taken at `sampled_at`.
+async fn heartbeat_with_health(
+    app: &axum::Router,
+    credential: &str,
+    sampled_at: &str,
+    cpu_percent: f32,
+) -> StatusCode {
+    let value = format!("Bearer {credential}");
+    let (status, _, _) = send_with(
+        app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((header::AUTHORIZATION.as_str(), value.as_str())),
+        Some(json!({
+            "protocol_version": 1,
+            "agent_version": "0.1.0",
+            "uptime_secs": 1,
+            "device_count": 0,
+            "outbox_depth": 0,
+            "health": {
+                "sampled_at": sampled_at,
+                "cpu_percent": cpu_percent,
+                "memory_used_bytes": 4_294_967_296u64,
+                "memory_total_bytes": 8_589_934_592u64,
+                "disk_total_bytes": 107_374_182_400u64,
+                "disk_available_bytes": 26_843_545_600u64
+            }
+        })),
+    )
+    .await;
+    status
+}
+
+/// Reads a body with a session cookie, keeping the headers the CSV tests need.
+async fn raw_get_cookie(
+    app: &axum::Router,
+    uri: &str,
+    cookie: &str,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header(header::COOKIE.as_str(), cookie)
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
+}
+
+#[tokio::test]
+async fn a_health_sample_is_written_against_the_credential_not_the_body() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (alpha, alpha_credential, _) = enrol(&app, &cookie, "Alpha-Health").await;
+    let (bravo, _, _) = enrol(&app, &cookie, "Bravo-Health").await;
+
+    // An agent that names another PC in its heartbeat body must not be believed.
+    // The PC is taken from the credential; the extra field is simply not read.
+    let value = format!("Bearer {alpha_credential}");
+    let (status, _, _) = send_with(
+        &app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((header::AUTHORIZATION.as_str(), value.as_str())),
+        Some(json!({
+            "protocol_version": 1,
+            "agent_version": "0.1.0",
+            "uptime_secs": 1,
+            "device_count": 0,
+            "outbox_depth": 0,
+            "pc_id": bravo,
+            "health": {
+                "sampled_at": Utc::now().to_rfc3339(),
+                "cpu_percent": 30.0,
+                "memory_used_bytes": 1_073_741_824u64,
+                "memory_total_bytes": 8_589_934_592u64,
+                "disk_total_bytes": 107_374_182_400u64,
+                "disk_available_bytes": 53_687_091_200u64
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{alpha}/health?range=1h"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let alpha_samples: i64 = body["points"]
+        .as_array()
+        .expect("points")
+        .iter()
+        .map(|point| point["samples"].as_i64().expect("samples"))
+        .sum();
+    assert_eq!(alpha_samples, 1, "the reporting PC owns the sample: {body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{bravo}/health?range=1h"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bravo_samples: i64 = body["points"]
+        .as_array()
+        .expect("points")
+        .iter()
+        .map(|point| point["samples"].as_i64().expect("samples"))
+        .sum();
+    assert_eq!(
+        bravo_samples, 0,
+        "the PC named in the body must gain no history: {body}"
+    );
+}
+
+#[tokio::test]
+async fn a_repeated_heartbeat_stores_one_sample_per_timestamp() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "Health-Desk").await;
+
+    let sampled_at = Utc::now().to_rfc3339();
+    for _ in 0..2 {
+        assert_eq!(
+            heartbeat_with_health(&app, &credential, &sampled_at, 25.0).await,
+            StatusCode::OK
+        );
+    }
+
+    // The agent resends its latest sample on every heartbeat; the second
+    // heartbeat must not create a second row.
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM host_samples WHERE pc_id = $1")
+        .bind(pc_id.parse::<uuid::Uuid>().expect("uuid"))
+        .fetch_one(&harness.pool)
+        .await
+        .expect("sample count");
+    assert_eq!(stored, 1, "the repeated heartbeat duplicated the sample");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}/health?range=15m"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["range"], "15m");
+    assert_eq!(body["bucket_secs"], 60);
+    assert_eq!(body["retention_days"], 90);
+
+    let points = body["points"].as_array().expect("points");
+    assert_eq!(points.len(), 15, "a 15-minute range is fifteen buckets");
+    let populated: Vec<&Value> = points
+        .iter()
+        .filter(|point| point["samples"].as_i64().unwrap_or(0) > 0)
+        .collect();
+    assert_eq!(populated.len(), 1, "{body}");
+    // 4 GiB used of 8 GiB installed is 50 %; 25 GiB free of 100 GiB is 25 %.
+    assert!(
+        (populated[0]["memory_used_percent"]
+            .as_f64()
+            .expect("memory")
+            - 50.0)
+            .abs()
+            < 1e-6
+    );
+    assert!((populated[0]["disk_free_percent"].as_f64().expect("disk") - 25.0).abs() < 1e-6);
+    assert!((populated[0]["cpu_percent"].as_f64().expect("cpu") - 25.0).abs() < 1e-6);
+}
+
+#[tokio::test]
+async fn the_health_series_leaves_a_gap_where_no_sample_was_taken() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "Gap-Desk").await;
+
+    let now = Utc::now();
+    let older = (now - chrono::Duration::seconds(300)).to_rfc3339();
+    assert_eq!(
+        heartbeat_with_health(&app, &credential, &older, 10.0).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        heartbeat_with_health(&app, &credential, &now.to_rfc3339(), 90.0).await,
+        StatusCode::OK
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}/health?range=15m"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let points = body["points"].as_array().expect("points");
+    let sampled: i64 = points
+        .iter()
+        .map(|point| point["samples"].as_i64().expect("samples"))
+        .sum();
+    assert_eq!(sampled, 2, "both samples must appear exactly once: {body}");
+
+    // Five minutes of silence between the two samples is four empty buckets.
+    let empty: Vec<&Value> = points
+        .iter()
+        .filter(|point| point["samples"].as_i64() == Some(0))
+        .collect();
+    assert!(
+        !empty.is_empty(),
+        "an outage must be a gap, not a line through it: {body}"
+    );
+    assert!(
+        empty.iter().all(|point| point["cpu_percent"].is_null()
+            && point["memory_used_percent"].is_null()
+            && point["disk_free_percent"].is_null()),
+        "an empty bucket must report no measurement rather than zero: {body}"
+    );
+}
+
+#[tokio::test]
+async fn a_health_read_validates_the_range_and_the_pc() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &cookie, "Bounds-Desk").await;
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}/health?range=5m"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_range");
+
+    let unknown = uuid::Uuid::now_v7();
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{unknown}/health?range=24h"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn event_history_filters_by_free_text_and_exports_the_same_rows() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "History-Desk").await;
+
+    let (status, _, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({
+            "protocol_version": 1,
+            "events": [device_event(&event_id(401), &pc_id, "device_connected")]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/events?q=test%20keyboard",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["events"].as_array().expect("events").len(),
+        1,
+        "{body}"
+    );
+    assert_eq!(body["events"][0]["kind"], "device_connected");
+    assert_eq!(body["retention"]["days"], 365, "{body}");
+    assert!(
+        body["retention"]["oldest_occurred_at"].is_string(),
+        "{body}"
+    );
+
+    // The search is free text over the payload, the event kind and the PC name
+    // together, because an operator who types "keyboard" does not know where the
+    // word lives.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/events?q=no-such-device",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["events"].as_array().expect("events").is_empty());
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/events?q=device_connected",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["events"].as_array().expect("events").len(),
+        1,
+        "the kind is searchable: {body}"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/events?q=History-Desk",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["events"].as_array().expect("events").len(),
+        1,
+        "the PC name is searchable: {body}"
+    );
+
+    let (status, headers, body) =
+        raw_get_cookie(&app, "/api/v1/events/export?q=test%20keyboard", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .expect("content type")
+            .starts_with("text/csv"),
+        "{headers:?}"
+    );
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .expect("disposition")
+            .starts_with("attachment; filename=\"krida-events-"),
+        "{headers:?}"
+    );
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "the export must hold the header and the one filtered row: {body}"
+    );
+    assert_eq!(
+        lines[0],
+        "occurred_at,received_at,pc,kind,device_id,payload"
+    );
+    assert!(lines[1].contains("device_connected"), "{body}");
+
+    // The export is the filtered result, not the page in view: a paging limit
+    // must not narrow the file.
+    let (status, _, body) = raw_get_cookie(
+        &app,
+        "/api/v1/events/export?q=test%20keyboard&limit=1",
+        &cookie,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body.lines().count(),
+        2,
+        "an export must ignore the page limit: {body}"
+    );
+}
+
+#[tokio::test]
+async fn exporting_history_needs_a_separate_permission_from_reading_it() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let technician = login_as(&harness, &app, "tech-history@krida.local", Role::Technician).await;
+    let manager = login_as(&harness, &app, "manager-history@krida.local", Role::Manager).await;
+    let viewer = login_as(&harness, &app, "viewer-history@krida.local", Role::Viewer).await;
+    let owner = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &owner, "History-Desk").await;
+    assert_eq!(
+        heartbeat_with_health(&app, &credential, &Utc::now().to_rfc3339(), 40.0).await,
+        StatusCode::OK
+    );
+
+    // Reading history is part of seeing the fleet.
+    let (status, body, _) = send(&app, "GET", "/api/v1/events", Some(&technician), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body, _) = send(&app, "GET", "/api/v1/events", Some(&viewer), None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a viewer may read the event log: {body}"
+    );
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/pcs/{pc_id}/health?range=1h"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a viewer may see health history: {body}"
+    );
+    let (status, body, _) = send(&app, "GET", "/api/v1/audit", Some(&technician), None).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a technician must not read the audit trail: {body}"
+    );
+
+    // Taking a copy of it is a separate permission.
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/events/export", &viewer).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a viewer must not export history: {body}"
+    );
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/events/export", &technician).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a technician must not export history: {body}"
+    );
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/audit/export", &technician).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/events/export", &manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/audit/export", &manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn the_audit_trail_filters_by_action_and_exports_csv() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let manager = login_as(&harness, &app, "manager-audit@krida.local", Role::Manager).await;
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/audit?limit=10", Some(&manager), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["total"].as_i64().expect("total") >= 1, "{body}");
+    assert_eq!(body["retention"]["days"], Value::Null, "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/audit?action=auth.login&limit=50",
+        Some(&manager),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entries = body["entries"].as_array().expect("entries");
+    assert!(!entries.is_empty(), "{body}");
+    assert!(
+        entries.iter().all(|entry| entry["action"] == "auth.login"),
+        "{body}"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/audit?q=no-such-action",
+        Some(&manager),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0);
+
+    // The actor filter is the operator's own address, and it must narrow to that
+    // operator rather than to everything they touched on a screen.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/audit?actor=manager-audit%40krida.local&limit=50",
+        Some(&manager),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entries = body["entries"].as_array().expect("entries");
+    assert!(!entries.is_empty(), "{body}");
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["actor_email"] == "manager-audit@krida.local"),
+        "{body}"
+    );
+
+    let (status, headers, body) = raw_get_cookie(&app, "/api/v1/audit/export", &manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .expect("disposition")
+            .starts_with("attachment; filename=\"krida-audit-"),
+        "{headers:?}"
+    );
+    assert!(
+        body.starts_with(
+            "created_at,actor_kind,actor_email,action,target_type,target_id,metadata\n"
+        ),
+        "{body}"
+    );
+    assert!(body.contains("auth.login"), "{body}");
+    let full = body.lines().count();
+
+    // Paging parameters belong to the screen, not the file: a limit of one and a
+    // non-zero offset must still produce the whole filtered result.
+    let (status, _, body) =
+        raw_get_cookie(&app, "/api/v1/audit/export?limit=1&offset=5", &manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // One row more than the first file: the first export's own `audit.export`
+    // entry is now in the trail, which is also proof that taking a copy is
+    // recorded.
+    assert_eq!(
+        body.lines().count(),
+        full + 1,
+        "an export must ignore paging and record itself: {body}"
+    );
 }

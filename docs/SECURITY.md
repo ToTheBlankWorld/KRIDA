@@ -325,7 +325,8 @@ No inbound port is opened by the agent. The server never binds `0.0.0.0` for the
 | Register PCs / manage agents | yes | yes | no | no |
 | Manage users | yes | no | no | no |
 | Change security policy and severity | yes | no | no | no |
-| View audit log | yes | no | no | no |
+| View audit log | yes | yes | no | no |
+| Export history as CSV | yes | yes | no | no |
 | Revoke agent credentials | yes | yes | no | no |
 
 Owner is unique-role-protected: the last owner account cannot be deleted or demoted, preventing an unrecoverable lockout.
@@ -348,8 +349,9 @@ a button in the UI would not be a control (§3.5 of `AGENTS.md`).
 - **Logged**: actor ID, action, target ID, outcome, source IP, user agent, duration.
 - **Audit actor kinds are typed**, not free text: `user`, `agent`, `system`, enforced by a `CHECK` constraint. An agent enrolment is recorded as an agent actor because no operator triggered it; attributing it to a human would be a false statement in the forensic record.
 - Event evidence (device instance IDs, hardware IDs) is operational metadata, not customer personal data.
-- Retention: heartbeat samples default 30 days, device events default 365 days, alerts and audit permanent. The retention worker enforces this; the UI states what is retained.
+- Retention: host health samples default 90 days (`KRIDA_HEALTH_RETENTION_DAYS`), device events default 365 days (`KRIDA_EVENT_RETENTION_DAYS`), alerts and audit permanent. Both windows are validated to `1..=3650` at startup and enforced by the maintenance sweep; every history response states the window and its oldest stored row, so a short screen is distinguishable from a quiet venue (D-048). The audit trail has no retention window and no job deletes it.
 - The agent's local outbox is capped and purged on a documented schedule so a gaming PC does not accumulate years of stale data.
+- Health samples are machine vitals, not user activity: nothing here records which application a customer ran. The absence of a sample is preserved as an absence rather than smoothed into a plausible curve.
 
 ---
 
@@ -459,6 +461,22 @@ Stage 08 added the asset register and its inventory surface (`PROJECT_STATUS.md`
 | The `attention` predicate and the badge agree | Automated: the list filtered by `attention=true` equals the rows whose `needs_attention` is true, and the row leaves the filter once it is assigned where it actually is | **Passed** |
 | Concurrency: two operators assign one unit at once | The assignment runs in a transaction with `SELECT … FOR UPDATE`; not exercised by a concurrent test | **Not tested** |
 | Register with a serial that the agent reports case-differently | Automated: `kb-001` matches `serial:KB-001` | **Passed** |
+
+Stage 09 added host health history, event search and the export surface (`PROJECT_STATUS.md` §11):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| A viewer can read history but not export it | Automated: `GET /events` and `GET /pcs/{id}/health` as Viewer → 200; `GET /events/export` → 403 `permission_denied` | **Passed** |
+| Taking a copy is separate from reading a screen | Automated: `GET /audit` and `GET /audit/export` as Technician → 403; as Manager both → 200. Browser probe: the technician's sidebar omits Audit, `/audit` renders the permission refusal, and no Export button appears on `/events` | **Passed** |
+| A health series cannot be read for another venue's PC | Single venue today, but enforced: an unknown PC id → 404 `not_found`, and the query is scoped by `pc_id` before any row is returned | **Passed** |
+| The range parameter is an allow-list | Automated: `range=5m` → 400 `invalid_range`; the bucket step is a constant table the caller cannot supply, and `every_range_is_a_bounded_series` keeps every code within 168 points | **Passed** |
+| Export cannot be widened by paging parameters | Automated: `/events/export?limit=1` still returns the whole filtered result and `/audit/export?limit=1&offset=5` returns one row more than the first file (the extra row is the previous export's own audit entry); the cursor is forced to none and the row cap is 20 000 | **Passed** |
+| An export cannot execute on the operator's machine | Unit tests: a field beginning `=`, `+`, `-`, `@`, tab or CR is prefixed with a quote before RFC 4180 escaping; a payload with commas, quotes and newlines stays in one column | **Passed** |
+| Event and audit search text is data, not syntax | Automated: `q` is escaped for `ILIKE … ESCAPE '\\'` and bound; the audit `actor`/`q` follow the same rule | **Passed** |
+| Exporting the audit trail is itself an audited action | Automated: `audit.export` row with the operator, the action and the filters used | **Passed** |
+| A health sample cannot forge another PC's history | Automated: `a_health_sample_is_written_against_the_credential_not_the_body` posts a heartbeat whose body names a second PC and asserts the sample appears on the reporting PC with nothing on the named one; the handler reads `pc_id` from the credential only | **Passed** |
+| Retention cannot be used to reach deleted history | Automated: rows older than the configured window are gone after a sweep; the API cannot ask for them | **Passed** |
+| Export at the row cap under load | Not driven: the cap is a constant, the query is bounded, but no 20 000-row export was measured under concurrent load | **Not tested** |
 
 ### 12.2 Planned for Stage 11
 

@@ -1087,3 +1087,98 @@ on `present`; absent rows are history and would only enlarge the index.
   system, so this is a real cost paid to make a read page scale.
 - *Not claimed:* 42 ms is a debug-build, loopback, single-machine number for 100 assets. A venue with 500
   assets and 1 000 devices will be slower, and the query has not been measured there.
+
+---
+
+## D-047: Health samples ride the heartbeat, and the server decides the bucket size
+
+**Status:** Accepted · **Stage:** 09
+
+**Context.** The dashboard needs CPU, memory and disk trends per PC. Three shapes were available: a
+separate agent endpoint and request, a second batch inside `EventBatch`, or an optional field on the
+heartbeat. The first adds a protocol round trip and a second failure mode to a path that already has to
+work; the second makes a sample wait for an event to occur, so a quiet machine would report nothing; the
+third costs four numbers on a message the agent already sends every fifteen seconds.
+
+The chart then has to answer a second question: how many points does the browser receive? A 90-day window
+at one sample per minute is 129 600 rows for *one* PC. Sending them, or asking the browser to reduce them,
+puts the cost on the LAN and on the venue laptop.
+
+**Decision.** `HeartbeatRequest.health` is an optional, additive `HealthSample`, validated with the same
+`field_out_of_range` rules as the rest of the protocol. Rows are stored in `host_samples` keyed
+`(pc_id, sampled_at)` and inserted with `ON CONFLICT DO NOTHING`, because the agent offers its latest
+sample on every heartbeat (60 s sampling, 15 s heartbeat) and a duplicate must be inert.
+
+The browser asks for one of seven range codes (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`) and never for
+a bucket size. The server maps the code to a step — 60, 60, 300, 900, 3600, 21 600, 86 400 seconds — and
+returns bucketed points with the step echoed in `bucket_secs`. The mapping is a constant table, not a
+formula, so a new range is a deliberate addition rather than an arithmetic accident.
+
+**Consequences.**
+
+- *Positive:* the measured payload stays between 2 KiB and 23 KiB at every range against a 129 601-sample
+  history, and the series median is 29–95 ms on the debug build (TESTING_STRATEGY §5.9).
+- *Positive:* an old agent keeps working: the field is optional, and a heartbeat without it writes nothing
+  rather than a row of zeroes.
+- *Negative:* the bucket step is coarse at the wide end. `90d` reports daily averages, so a six-hour spike
+  is invisible there — the operator is expected to widen the window *and then narrow it*; the chart is a
+  trend, and the event log is the evidence.
+- *Negative:* 2.7 million samples for a 100-PC venue over 90 days is 2.7 million rows, which is why the
+  retention window is a sweep with its own index rather than a future problem (D-048).
+- *Rejected:* letting the browser pass `bucket_secs`. It makes every caller a query planner and turns a
+  bounded response into an unbounded one.
+
+## D-048: Health and event history have configurable retention, enforced by the sweep, and disclosed in every response
+
+**Status:** Accepted · **Stage:** 09
+
+**Context.** History is useful and it grows without limit. A 100-PC venue at one sample per minute writes
+144 000 health rows per day. Deleting history silently is worse than keeping it: an operator who sees an
+empty chart cannot tell a quiet night from a deleted month.
+
+**Decision.** Two windows, both environment-configured and validated to `1..=3650` at startup:
+`KRIDA_HEALTH_RETENTION_DAYS` (default **90**) and `KRIDA_EVENT_RETENTION_DAYS` (default **365**). The
+maintenance sweep purges rows older than each window, reusing the same sweep that already closes alerts.
+Every response that is affected carries the window and the oldest row it still holds
+(`oldest_sample_at`, `oldest_occurred_at`, `oldest_created_at`), and the screens render that as a sentence.
+
+The audit trail is deliberately excluded: it has no window, no purge path, and its response says
+`retention.days = null` so the UI cannot imply a deletion that never happens.
+
+**Consequences.**
+
+- *Positive:* an empty screen is now explainable in the product's own words ("the oldest sample kept is
+  from …, history is retained for 90 days") instead of looking like a bug.
+- *Positive:* the window is a deployment decision an owner can raise without a migration.
+- *Negative:* a purge is a hard delete. The data is gone, and the sweep must therefore be tested on both
+  sides of the boundary — it is (`retention_removes_only_history_older_than_its_window`).
+- *Negative:* 90 days of samples is ~13 million rows for a 100-PC venue at the default interval. That is
+  the deliberate trade; a venue that wants less sets a smaller window.
+
+## D-049: Export is the filtered result, capped and permissioned separately from reading
+
+**Status:** Accepted · **Stage:** 09
+
+**Context.** Operators need the event log and the audit trail outside the dashboard, usually for a police
+report or an insurance claim. Two mistakes were available: export the page in view (so the file depends on
+where the operator had paged to), or export everything (so a permission that reads a screen becomes a
+permission that removes the whole history from the building).
+
+**Decision.** `/events/export` and `/audit/export` accept exactly the filters their screens accept and
+ignore the paging parameters — the file is the filtered result. Both require `export_data`, which
+technicians and viewers do not hold; the audit trail additionally requires `view_audit` to be read at all,
+and the export writes an `audit.export` / `events.export` entry naming the filters used. Rows are capped
+at 20 000, the response is `text/csv; charset=utf-8` with an `attachment` disposition, and every field is
+RFC 4180 escaped with a guard that prefixes a leading `=`, `+`, `-`, `@`, tab or carriage return with a
+quote.
+
+**Consequences.**
+
+- *Positive:* the file always matches what the screen said it would contain, and the download link is
+  built from the same filter object the query used, so the two cannot drift.
+- *Positive:* a PC named `=HYPERLINK(...)`, or a device name reported by an enrolled machine, cannot
+  execute in the spreadsheet of the operator who opens the export.
+- *Negative:* a filter matching more than 20 000 rows is silently truncated in the file. The cap is
+  documented, but the response does not currently carry a "truncated" marker — a Stage 10 candidate.
+- *Rejected:* streaming the export. It removes the cap and the memory bound, and turns a reporting feature
+  into an unbounded read against the busiest tables in the system.

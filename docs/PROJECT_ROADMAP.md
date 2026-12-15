@@ -596,6 +596,30 @@ Deliver the screens the venue owner actually operates: fleet overview, PC detail
 
 ## 12. Stage 09 — PC Health, Event History and Audit UI
 
+**Status: complete (2026-12-15) with stated limitations — see `PROJECT_STATUS.md` §11.** The screens existed
+as read paths without history: no vitals trend, no event search, no audit view outside `?limit=`, and no way
+to take a filtered result out of the product.
+
+### What landed
+
+- CPU, memory and disk samples ride the existing heartbeat as an optional additive field; they are stored in
+  `host_samples` keyed `(pc_id, sampled_at)` with `ON CONFLICT DO NOTHING`, so the agent's repeated offer of
+  its latest sample is inert (D-047).
+- The browser asks for one of seven range codes and never for a bucket size; the server picks the step and
+  echoes `bucket_secs`, keeping a response between 2 and 23 KiB against a 129 601-sample history.
+- A bucket with no samples carries `samples: 0` and null measurements, and the chart breaks the line there
+  instead of interpolating — the gap rule now lives in `lib/healthChart.ts` and is unit-tested on both sides
+  of the wire (D-047).
+- The event log searches the PC name, the kind and the JSON payload, keeps keyset paging, and opens the
+  agent's original payload in a drawer.
+- The audit trail has its own screen, filters and paging, and requires `view_audit`; a technician does not
+  see the nav entry and gets the permission refusal if they type the URL.
+- `/events/export` and `/audit/export` return the **filtered result**, ignore paging, cap at 20 000 rows,
+  require `export_data`, audit the action, and prefix formula-leading fields so the file cannot execute on
+  the operator's machine (D-049).
+- History retention is two validated environment windows (90 d samples, 365 d events) enforced by the
+  maintenance sweep, and every affected response states the window and its oldest stored row (D-048).
+
 ### Objectives
 Make history usable: telemetry trends, the full event log and the administrative audit trail.
 
@@ -625,8 +649,13 @@ Make history usable: telemetry trends, the full event log and the administrative
 - Query latency with 90 days of synthetic history.
 
 ### Completion criteria
-- [ ] Charts and history verified against real recorded data.
-- [ ] Retention purge verified.
+- [x] Charts and history verified against real recorded data — 2.7 M samples seeded in the shape the
+      heartbeat writes, 2 000 events; results in `PROJECT_STATUS.md` §11.3 and §11.5. Not verified against a
+      physical agent's own samples (listed in §11.7).
+- [x] Retention purge verified — `retention_removes_only_history_older_than_its_window` seeds rows on both sides
+      of the boundary and sweeps once. Not exercised over real elapsed time.
+- [ ] Every screen reachable within the JavaScript budget — it passes at **198.8 of 200 KiB**, and Stage 10
+      has to reclaim space before adding a screen. **Partially met.**
 
 ### Git commit strategy
 `feat(server): add historical telemetry queries`, `feat(web): add health trends`, `feat(web): add event history and audit views`.

@@ -1,14 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, FilterX } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
+import { Activity, ArrowRight, Download, FilterX } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router";
 
 import { PageHeader } from "../components/PageHeader";
+import { useAuth } from "../app/auth";
+import { queryKeys } from "../app/query";
+import { Button } from "../components/ui/button";
+import { Dialog } from "../components/ui/dialog";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
-import { Button } from "../components/ui/button";
-import { queryKeys } from "../app/query";
-import { api } from "../lib/api/client";
+import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
+import { api, eventsExportPath } from "../lib/api/client";
+import type { EventFilters } from "../lib/api/client";
+import type { EventRecord } from "../lib/api/schemas";
 import { formatDateTime, humanise, plural } from "../lib/format";
+import { useUrlFilters } from "../lib/useUrlFilters";
 
 const EVENT_KINDS = [
   "device_connected",
@@ -19,94 +26,98 @@ const EVENT_KINDS = [
   "agent_resync",
 ] as const;
 
-const SELECT_CLASS =
-  "h-9 rounded-md border border-border bg-surface px-2 text-xs text-text outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-focus/40";
+const KIND_OPTIONS = [
+  { value: "all", label: "Every kind" },
+  ...EVENT_KINDS.map((kind) => ({ value: kind, label: humanise(kind) })),
+] as const;
 
-/** The event history, filtered by kind and PC. */
+/** The event history, searched, filtered by kind and paged by cursor. */
 export function EventsPage() {
-  const [params, setParams] = useSearchParams();
-  const kind = params.get("kind") ?? "";
-  const pcId = params.get("pc_id") ?? "";
-  const cursor = params.get("cursor") ?? "";
+  const { get, set } = useUrlFilters();
+  const { can } = useAuth();
+  const [selected, setSelected] = useState<EventRecord | null>(null);
+
+  const kind = get("kind");
+  const pcId = get("pc_id");
+  const search = get("q");
+  const cursor = get("cursor");
 
   const pcs = useQuery({
     queryKey: queryKeys.pcs({ limit: 200 }),
     queryFn: () => api.pcs({ limit: 200 }),
   });
+
+  const filters: EventFilters = {
+    kind: kind === "" ? undefined : kind,
+    pcId: pcId === "" ? undefined : pcId,
+    q: search === "" ? undefined : search,
+    cursor: cursor === "" ? undefined : cursor,
+    limit: 50,
+  };
   const events = useQuery({
-    queryKey: queryKeys.events(`${kind}|${pcId}|${cursor}`),
-    queryFn: () =>
-      api.events({
-        kind: kind === "" ? undefined : kind,
-        pcId: pcId === "" ? undefined : pcId,
-        cursor: cursor === "" ? undefined : cursor,
-        limit: 50,
-      }),
+    queryKey: queryKeys.events(`${kind}|${pcId}|${search}|${cursor}`),
+    queryFn: () => api.events(filters),
   });
 
-  const update = (name: string, value: string) => {
-    const next = new URLSearchParams(params);
-    if (value === "") next.delete(name);
-    else next.set(name, value);
-    // A new filter invalidates the keyset cursor; keeping it would page through
-    // the previous result set and look like missing rows.
-    if (name !== "cursor") next.delete("cursor");
-    setParams(next, { replace: true });
+  /** A new filter invalidates the cursor, which belongs to the previous page. */
+  const update = (patch: Record<string, string | null>) => {
+    set({ ...patch, cursor: null });
   };
 
-  const filtered = kind !== "" || pcId !== "";
+  const filtered = kind !== "" || pcId !== "" || search !== "";
+  const canExport = can("export_data");
 
   return (
     <>
       <PageHeader
         title="Events"
         description="The raw reports agents sent, kept as evidence. Filters compose; the page is keyset-paginated so a busy minute cannot skip a row."
+        actions={
+          canExport ? (
+            <Button asChild variant="secondary" size="sm">
+              <a href={eventsExportPath(filters)} download>
+                <Download className="size-3.5" aria-hidden="true" />
+                Export CSV
+              </a>
+            </Button>
+          ) : undefined
+        }
       />
 
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
-          Kind
-          <select
-            className={SELECT_CLASS}
-            value={kind}
-            onChange={(event) => update("kind", event.target.value)}
-          >
-            <option value="">Every kind</option>
-            {EVENT_KINDS.map((value) => (
-              <option key={value} value={value}>
-                {humanise(value)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex flex-col gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
-          PC
-          <select
-            className={SELECT_CLASS}
-            value={pcId}
-            onChange={(event) => update("pc_id", event.target.value)}
-          >
-            <option value="">Every PC</option>
-            {(pcs.data?.pcs ?? []).map((pc) => (
-              <option key={pc.id} value={pc.id}>
-                {pc.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
+      <FilterBar label="Filter the event history">
+        <SearchInput
+          label="Search the event history"
+          placeholder="PC, kind or device"
+          value={search}
+          onChange={(value) => update({ q: value === "" ? null : value })}
+          className="w-64"
+        />
+        <Select
+          label="Kind"
+          value={kind === "" ? "all" : (kind as (typeof EVENT_KINDS)[number])}
+          options={KIND_OPTIONS}
+          onChange={(value) => update({ kind: value === "all" ? null : value })}
+        />
+        <Select
+          label="PC"
+          value={pcId === "" ? "all" : pcId}
+          options={[
+            { value: "all", label: "Every PC" },
+            ...(pcs.data?.pcs ?? []).map((pc) => ({ value: pc.id, label: pc.name })),
+          ]}
+          onChange={(value) => update({ pc_id: value === "all" ? null : value })}
+        />
         {filtered && (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setParams({}, { replace: true })}
+            onClick={() => set({ kind: null, pc_id: null, q: null, cursor: null })}
           >
             <FilterX className="size-3.5" aria-hidden="true" />
             Clear filters
           </Button>
         )}
-      </div>
+      </FilterBar>
 
       {events.isPending ? (
         <LoadingState label="Loading events" />
@@ -118,8 +129,8 @@ export function EventsPage() {
           title={filtered ? "Nothing matches these filters" : "No events recorded"}
           description={
             filtered
-              ? "Try a different kind or PC; the history only contains what the agents actually reported."
-              : "Once an agent reports, its events appear here and in the PC's history."
+              ? "Try a different kind, PC or search term; the history only contains what the agents actually reported."
+              : retentionNote(events.data.retention)
           }
         />
       ) : (
@@ -128,11 +139,13 @@ export function EventsPage() {
             <Table>
               <Thead>
                 <tr>
-                  <Th className="w-44">Occurred</Th>
-                  <Th className="w-40">Kind</Th>
-                  <Th>PC</Th>
-                  <Th className="w-48">Device</Th>
-                  <Th className="w-24">Received</Th>
+                  <Th className="w-40">Occurred</Th>
+                  <Th>Kind</Th>
+                  <Th className="min-w-32">PC</Th>
+                  <Th className="min-w-32">Device</Th>
+                  <Th className="w-24">
+                    <span className="sr-only">Inspect</span>
+                  </Th>
                 </tr>
               </Thead>
               <Tbody>
@@ -146,7 +159,7 @@ export function EventsPage() {
                     <Td className="whitespace-nowrap">
                       <span className="numeric text-xs text-text">{event.kind}</span>
                     </Td>
-                    <Td>
+                    <Td className="whitespace-nowrap">
                       <Link
                         to={`/pcs/${event.pc_id}`}
                         className="text-xs text-muted hover:text-text focus-visible:outline-none focus-visible:underline"
@@ -157,10 +170,10 @@ export function EventsPage() {
                     <Td>
                       <span className="text-xs text-muted">{deviceLabel(event.payload)}</span>
                     </Td>
-                    <Td className="whitespace-nowrap">
-                      <span className="text-[11px] text-muted">
-                        {formatDateTime(event.received_at)}
-                      </span>
+                    <Td>
+                      <Button variant="ghost" size="sm" onClick={() => setSelected(event)}>
+                        Inspect
+                      </Button>
                     </Td>
                   </Tr>
                 ))}
@@ -168,17 +181,13 @@ export function EventsPage() {
             </Table>
           </div>
 
-          <div className="mt-3 flex items-center justify-between">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">
-              Showing {plural(events.data.events.length, "event")}.
+              Showing {plural(events.data.events.length, "event")}. {retentionNote(events.data.retention)}
             </p>
             <div className="flex gap-2">
               {cursor !== "" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => update("cursor", "")}
-                >
+                <Button variant="ghost" size="sm" onClick={() => set({ cursor: null })}>
                   First page
                 </Button>
               )}
@@ -186,7 +195,7 @@ export function EventsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => update("cursor", events.data.next_cursor ?? "")}
+                  onClick={() => set({ cursor: events.data.next_cursor ?? null })}
                 >
                   Next page
                   <ArrowRight className="size-3.5" aria-hidden="true" />
@@ -196,8 +205,68 @@ export function EventsPage() {
           </div>
         </>
       )}
+
+      {selected !== null && <EventDialog event={selected} onClose={() => setSelected(null)} />}
     </>
   );
+}
+
+/** One event's full report, as the agent sent it. */
+function EventDialog({ event, onClose }: { event: EventRecord; onClose: () => void }) {
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title="Event report"
+      description={`${event.kind} on ${event.pc_name} at ${formatDateTime(event.occurred_at)}`}
+      size="lg"
+    >
+      <dl className="mb-4 grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
+        <div>
+          <dt className="text-muted">Event</dt>
+          <dd className="numeric mt-0.5 break-all text-text">{event.id}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Received</dt>
+          <dd className="mt-0.5 text-text">{formatDateTime(event.received_at)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Device</dt>
+          <dd className="numeric mt-0.5 break-all text-text">{event.device_id ?? "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">PC</dt>
+          <dd className="mt-0.5 text-text">
+            <Link
+              to={`/pcs/${event.pc_id}`}
+              className="text-muted hover:text-text focus-visible:underline"
+            >
+              {event.pc_name}
+            </Link>
+          </dd>
+        </div>
+      </dl>
+      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">Payload</p>
+      <pre className="max-h-80 overflow-auto rounded-md border border-border bg-surface-2 p-3 text-[11px] leading-relaxed text-text">
+        {JSON.stringify(event.payload, null, 2)}
+      </pre>
+    </Dialog>
+  );
+}
+
+/** States how much history still exists, so an empty page is not misread. */
+function retentionNote(retention: {
+  days: number;
+  oldest_occurred_at: string | null;
+}): string {
+  if (retention.oldest_occurred_at === null) {
+    return "This server has recorded no events yet.";
+  }
+  return `History is retained for ${String(retention.days)} days; the oldest stored event is from ${formatDateTime(
+    retention.oldest_occurred_at,
+  )}.`;
 }
 
 /**
