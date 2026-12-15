@@ -2,73 +2,219 @@
 
 # KRIDA
 
-**LAN-first gaming centre infrastructure monitoring, peripheral asset protection and management.**
+**LAN-first monitoring, peripheral asset protection and venue operations for gaming centres.**
 
 [![CI](https://github.com/ToTheBlankWorld/KRIDA/actions/workflows/ci.yml/badge.svg)](https://github.com/ToTheBlankWorld/KRIDA/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-v1.0.0-14b8a6.svg)](docs/releases/v1.0.0.md)
 [![License](https://img.shields.io/badge/license-proprietary-lightgrey.svg)](LICENSE)
+[![Dashboard](https://img.shields.io/badge/dashboard-React%2019%20%2B%20TypeScript-0ea5e9.svg)](web/)
+[![Accessibility](https://img.shields.io/badge/axe--core%20audit-0%20violations-22c55e.svg)](#dashboard-experience)
 
 </div>
 
 ---
 
+<p align="center">
+  <img src="docs/screenshots/overview-dark.webp" alt="KRIDA dashboard overview in dark theme showing venue status, equipment and alert counters, the open alert queue and the fleet list" width="100%">
+</p>
+
+> **KRIDA v1.0.0** is the first tagged release: a single-venue, on-premises product for
+> Windows gaming centres. It runs entirely on the venue LAN — no cloud account, no
+> subscription and no outbound telemetry are required for the core product.
+
+---
+
+## Screenshots
+
+All screenshots were captured from the release server (`krida-server.exe`) serving the
+production dashboard over loopback TLS with a scratch PostgreSQL database and a scratch
+venue CA. Demo data was seeded through the product's own HTTP API (enrollment tokens,
+agent heartbeats and events, inventory, sessions, alerts and policy) — never through raw
+SQL inserts.
+
+### Dashboard tour — dark theme
+
+| Overview | Alerts |
+| :---: | :---: |
+| <img src="docs/screenshots/overview-dark.webp" alt="Overview: venue status banner, six KPI cards, open alert queue and fleet summary" width="100%"> | <img src="docs/screenshots/alerts-dark.webp" alt="Alerts queue with severity, state, PC and filter controls" width="100%"> |
+| **Overview** — venue health, critical alert count, open queue and fleet at a glance. | **Alerts** — every rule-engine alert with filters, state badges and pagination. |
+
+| Alert detail | Sessions |
+| :---: | :---: |
+| <img src="docs/screenshots/alert-detail-dark.webp" alt="Alert detail with what happened, history and raw evidence JSON" width="100%"> | <img src="docs/screenshots/sessions-dark.webp" alt="Sessions board listing active and ended rentals with customer, PC, duration and state" width="100%"> |
+| **Alert detail** — what happened, history, raw evidence and acknowledge/resolve actions. | **Sessions** — who is on which PC, booked end, extensions and ended sessions. |
+
+| Fleet | PC detail |
+| :---: | :---: |
+| <img src="docs/screenshots/fleet-dark.webp" alt="Fleet table listing eight enrolled PCs with status, device count, open alerts and agent version" width="100%"> | <img src="docs/screenshots/pc-detail-dark.webp" alt="PC detail with vitals, active session, health history chart and peripheral table" width="100%"> |
+| **Fleet** — enrolled gaming PCs with heartbeat-driven status and sortable columns. | **PC detail** — vitals, active session, CPU/memory/disk history and connected peripherals. |
+
+| Inventory | Register dialog |
+| :---: | :---: |
+| <img src="docs/screenshots/inventory-dark.webp" alt="Inventory register of venue peripherals with state, observation, assigned PC and serial" width="100%"> | <img src="docs/screenshots/register-dialog-dark.webp" alt="Register a peripheral dialog with label, category, serial, notes and PC assignment" width="100%"> |
+| **Inventory** — owned equipment, in-place/missing observation and assignment to PCs. | **Register dialog** — accessible modal form with focus handling and validation. |
+
+| Events | Audit |
+| :---: | :---: |
+| <img src="docs/screenshots/events-dark.webp" alt="Event log with occurred timestamp, kind, PC, device and inspect action" width="100%"> | <img src="docs/screenshots/audit-dark.webp" alt="Audit trail showing actor, action and target for operator and system activity" width="100%"> |
+| **Events** — raw agent reports kept as evidence, filterable and keyset-paginated. | **Audit** — append-only record of who did what, with CSV export. |
+
+| Settings | Sign-in |
+| :---: | :---: |
+| <img src="docs/screenshots/settings-dark.webp" alt="Settings page with disconnection policy and editable alert rules table" width="100%"> | <img src="docs/screenshots/login-dark.webp" alt="KRIDA split sign-in screen with product highlights and operator sign-in form" width="100%"> |
+| **Settings** — disconnection policy and per-kind alert rules. | **Sign-in** — LAN-first operator sign-in with a secure HTTP-only session cookie. |
+
+### Light theme
+
+| Overview | Alerts | Sessions |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/overview-light.webp" alt="Overview in light theme" width="100%"> | <img src="docs/screenshots/alerts-light.webp" alt="Alerts in light theme" width="100%"> | <img src="docs/screenshots/sessions-light.webp" alt="Sessions in light theme" width="100%"> |
+
+| Fleet | Inventory | Settings |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/fleet-light.webp" alt="Fleet in light theme" width="100%"> | <img src="docs/screenshots/inventory-light.webp" alt="Inventory in light theme" width="100%"> | <img src="docs/screenshots/settings-light.webp" alt="Settings in light theme" width="100%"> |
+
+<p align="center">
+  <img src="docs/screenshots/login-light.webp" alt="KRIDA sign-in screen in light theme" width="72%">
+</p>
+
+### Responsive and mobile
+
+| Sign-in (mobile) | Overview (mobile) |
+| :---: | :---: |
+| <img src="docs/screenshots/login-mobile.webp" alt="KRIDA sign-in on a 390px mobile viewport" width="100%"> | <img src="docs/screenshots/overview-mobile.webp" alt="Overview on a 390px mobile viewport with stacked KPI cards" width="100%"> |
+
+| Navigation drawer (mobile) | Alerts (mobile) |
+| :---: | :---: |
+| <img src="docs/screenshots/navigation-mobile.webp" alt="Mobile navigation drawer opened over the dashboard" width="100%"> | <img src="docs/screenshots/alerts-mobile.webp" alt="Alerts list on a 390px mobile viewport" width="100%"> |
+
+---
+
 ## What KRIDA is
 
-KRIDA is an on-premises monitoring and asset-protection platform for gaming centres, internet cafés and e-sports venues that operate between roughly 30 and 100+ shared gaming PCs.
+KRIDA is an on-premises monitoring and asset-protection platform for gaming centres,
+internet cafés and e-sports venues operating shared gaming PCs. A Windows agent runs on
+every PC, an Axum server aggregates events into alerts, and a React dashboard shows the
+venue owner what is happening right now.
 
-Gaming centres rent equipment with every PC: gaming mice, keyboards, headsets, controllers and USB accessories. That equipment is frequently unplugged — sometimes to move it, sometimes by accident, and sometimes to steal it. KRIDA makes every one of those events visible in real time and turns the ones that matter into actionable, auditable security alerts.
-
-Everything runs on the venue's own local network. No internet connection, no cloud account and no outbound telemetry are required for the core product to function.
+Gaming centres rent equipment with every PC: gaming mice, keyboards, headsets,
+controllers and USB accessories. That equipment is frequently unplugged — to move it, by
+accident, or to steal it. KRIDA makes every one of those events visible in real time and
+turns the ones that matter into actionable, auditable alerts.
 
 ### The problem KRIDA solves
 
 | Risk | KRIDA response |
 | --- | --- |
-| A registered peripheral is unplugged and carried out of the venue | Event-driven device monitoring raises an attributed alert as soon as the removal outlives the venue's verification window, so a reseated cable stays quiet and a real removal does not |
-| A customer swaps the centre's mouse for an identical-looking one | Device identity is tracked by hardware identity (instance ID, VID/PID, serial where available), not by appearance |
-| An unknown USB device is plugged in | Unknown-device detection reports the arrival for owner review |
-| A PC goes down or the agent stops reporting | Liveness tracking flags silent PCs instead of silently ignoring them |
-| Peripherals vanish with no record of when | A full, filterable event history and audit trail survive restarts |
-| The server or network drops out | The agent keeps a bounded local queue and drains it after reconnection |
+| A registered peripheral is unplugged and carried out of the venue | Event-driven monitoring raises an attributed alert once a removal outlives the venue's verification window; a reseated cable stays quiet |
+| A customer swaps the centre's mouse for an identical-looking one | Device identity follows hardware identity (instance ID, VID/PID and serial where available), not appearance |
+| An unknown USB device is plugged in | Unknown-device detection reports the arrival for operator review |
+| A PC goes down or the agent stops reporting | Heartbeat-driven liveness flags silent PCs instead of ignoring them |
+| Peripherals vanish with no record of when | Filterable event history and an append-only audit trail survive restarts |
+| The server or network drops out | The agent keeps a bounded local outbox and drains it after reconnection |
 
 ### The design principle that keeps it honest
 
-A device disappearing is **not** proof of theft. Dongles get reseated, hubs lose power, drivers reset, machines reboot, and laptops suspend. KRIDA classifies each disconnection against context — parent hub, session state, removal debounce, correlated system events — and only escalates what is genuinely unexplained. The owner gets signal, not noise.
+A device disappearing is **not** proof of theft. Dongles get reseated, hubs lose power,
+drivers reset, machines reboot and laptops suspend. KRIDA classifies each disconnection
+against context — parent hub, session state, removal debounce and correlated system
+events — and only escalates what is genuinely unexplained. The owner gets signal, not
+noise.
+
+---
+
+## Dashboard experience
+
+The post-1.0.0 dashboard refresh gives the venue console a cohesive **“night desk”
+control-room** identity while preserving the business rules of every screen.
+
+- **Two complete themes** — a dark default and a full light palette, with no flash before
+  first paint (`public/theme-init.js`) and `theme-color` synced for browser chrome.
+- **Bundled typography** — Manrope Variable for interface text and JetBrains Mono
+  Variable for identifiers and numerics, served from the same origin through
+  `@fontsource-variable/*` (no external font request, compatible with the strict CSP).
+- **Shared design system** — semantic tokens for surfaces, borders, text and status
+  colours; consistent cards, tables, filters, badges, dialogs, menus, pagination,
+  tooltips, toasts and empty/loading/error states across every route.
+- **Responsive by construction** — persistent sidebar on desktop and a modal navigation
+  drawer on small screens (focus moves inside, Tab stays inside, Escape or the close
+  button dismisses it and returns focus to the menu button), stacking KPI grids and
+  horizontally contained tables at a 390 px viewport.
+- **Accessible** — labelled controls, visible focus rings, skip-to-content link, proper
+  landmarks, semantic headings, reduced-motion support and WCAG AA contrast tokens.
+  Controlled dialogs return focus to the control that opened them.
+
+### Accessibility and UI audit evidence
+
+| Check | Result | Method |
+| --- | --- | --- |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
+| Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
+| Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; 4 unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected |
+| Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
+| Keyboard, landmarks and focus behaviour | **Passed** — 18 of 18 checks | Headless Chrome CDP keyboard run: skip link, theme toggle, account menu, dialog focus return, focus rings, reduced motion, modal drawer focus trap/Escape, login landmark |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Screen-reader pass remains a documented open item |
+| Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
+
+Static UI test suite: **14 files, 124 tests passed** (`pnpm test`). Production build
+budgets measured by `pnpm bundle:check`: JavaScript **203.7 KiB** (budget 210 KiB), CSS
+**9.7 KiB** (budget 20 KiB), entry chunk **162.3 KiB** (budget 180 KiB).
+
+### Post-1.0.0 changes
+
+- Refreshed every dashboard screen and shared primitive without changing API contracts or
+  server-side authorisation.
+- Fixed accessibility findings surfaced by the browser audit: the login screen now
+  exposes a single `main` landmark, the account menu's accessible name matches its
+  visible text, controlled dialogs return focus to their opener, the mobile navigation
+  drawer is a labelled modal with a Tab trap, and small font subsets are emitted as
+  same-origin files instead of CSP-blocked `data:` URLs.
+- Added the responsive mobile navigation drawer and consistent table wrappers across
+  Alerts, Fleet, Inventory, Events, Audit and Sessions.
+- Added `docs/screenshots/` (23 optimised WebP screenshots, about 1.2 MiB total) and
+  refreshed this README with a complete screen gallery.
+- Added unit tests for dialog focus restoration and the mobile navigation drawer; the
+  suite is 14 files and 124 tests.
+- No new product capability, hidden monitoring or client-side authorisation was added;
+  every route, alert, session and setting remains server-authoritative.
 
 ---
 
 ## Architecture at a glance
 
 ```text
-┌────────────────────────────  GAMING CENTRE LAN  ─────────────────────────────┐
-│                                                                              │
-│   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐                     │
-│   │  Gaming PC   │   │  Gaming PC   │   │  Gaming PC   │   ... 30-100+       │
-│   │              │   │              │   │              │                     │
-│   │ KRIDA Agent  │   │ KRIDA Agent  │   │ KRIDA Agent  │                     │
-│   └──────┬───────┘   └──────┬───────┘   └──────┬───────┘                     │
-│          │ TLS + per-agent credentials (CA-pinned)     │                             │
-│          └──────────────────┼──────────────────┘                             │
-│                             ▼                                                │
-│                    ┌─────────────────┐          ┌──────────────────┐         │
-│                    │  KRIDA Server   │◄────────►│   PostgreSQL     │         │
-│                    │  (Axum + Tokio) │          │  (persistence)   │         │
-│                    └────────┬────────┘          └──────────────────┘         │
-│                             │ HTTPS + WebSocket                              │
-│                             ▼                                                │
-│                    ┌─────────────────┐                                       │
-│                    │  Owner Browser  │   KRIDA Dashboard (React + TS)        │
-│                    └─────────────────┘                                       │
-│                                                                              │
-└──────────────────────────────────────────────────────────────────────────────┘
++---------------------------- GAMING CENTRE LAN -----------------------------+
+|                                                                            |
+|   +--------------+   +--------------+   +--------------+                   |
+|   |  Gaming PC   |   |  Gaming PC   |   |  Gaming PC   |   ... 30-100+     |
+|   | KRIDA Agent  |   | KRIDA Agent  |   | KRIDA Agent  |                   |
+|   +------+-------+   +------+-------+   +------+-------+                   |
+|          |                  |                  |                           |
+|          +-------- TLS + per-agent credentials (CA-pinned) ----+          |
+|                                 |                              |          |
+|                                 v                              |          |
+|                      +-------------------+      +--------------+-------+  |
+|                      |   KRIDA Server    |<---->|      PostgreSQL       |  |
+|                      |   (Axum + Tokio)  |      |      (persistence)    |  |
+|                      +---------+---------+      +-----------------------+  |
+|                                | HTTPS + WebSocket                         |
+|                                v                                           |
+|                      +-------------------+                                 |
+|                      |  Owner Browser    |   KRIDA Dashboard (React + TS)  |
+|                      +-------------------+                                 |
+|                                                                            |
++----------------------------------------------------------------------------+
 ```
 
 | Component | Language | Responsibility |
 | --- | --- | --- |
 | **KRIDA Agent** | Rust (Windows service) | Native device notifications, peripheral inventory, PC health, bounded offline event queue |
 | **KRIDA Server** | Rust (Tokio + Axum) | Agent authentication, event ingestion, alert engine, sessions, RBAC, audit, REST + WebSocket API |
-| **KRIDA Dashboard** | React + TypeScript | Fleet overview, live monitoring, inventory, alerts, event history, administration |
+| **KRIDA Dashboard** | React 19 + TypeScript | Fleet overview, live monitoring, alerts, sessions, inventory, event history, audit and settings |
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and [`docs/DECISIONS.md`](docs/DECISIONS.md) for the reasoning behind each architectural choice.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and
+[`docs/DECISIONS.md`](docs/DECISIONS.md) for the reasoning behind each architectural
+choice.
 
 ---
 
@@ -80,27 +226,43 @@ KRIDA/
 ├── crates/
 │   ├── krida-core/         Domain model, protocol contracts, shared errors (no I/O)
 │   ├── krida-agent/        Device detection engine, service host, authenticated transport
-│   ├── krida-server/       Central server binary
-│   └── krida-server/       Central server binary (service host + bootstrap binary)
-├── web/                    React dashboard (Vite, React 19, TypeScript, Tailwind)
-├── docs/                   Architecture, security, roadmap, testing, guides and release notes
-├── deploy/                 Windows agent WiX MSI source (Stage 13) and dev compose
-└── scripts/                Developer, packaging, deployment, release and acceptance automation
+│   └── krida-server/       Central Axum server, bootstrap binary and service host
+├── web/                    React dashboard (Vite, React 19, TypeScript, Tailwind CSS)
+├── docs/                   Architecture, security, operations, testing and screenshots
+├── deploy/                 Windows agent packaging assets and local Docker Compose
+└── scripts/                Developer, packaging, release, smoke and acceptance automation
 ```
 
-There is no separate `krida-cli` crate; the server CLI, `krida-bootstrap.exe`, the HTTP API and the dashboard cover provisioning and administration.
+There is no separate `krida-cli` crate: the server CLI, `krida-bootstrap.exe`, the HTTP
+API and the dashboard cover provisioning and administration.
 
 ---
 
 ## Project status
 
-**KRIDA v1.0.0 is the first tagged release.** It is a single-venue Windows product, ready for supported deployment under the limitations recorded in [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) §18 and §19 and [`docs/SUPPORT.md`](docs/SUPPORT.md) - it is **not** a cloud service or a multi-venue platform, packages are **not code-signed**, and several hardware, LAN, browser and PostgreSQL paths remain explicitly **Not tested**. The authoritative, always-current record of what is built, tested and outstanding is [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+**KRIDA v1.0.0 is the first tagged release.** It is a single-venue Windows product ready
+for supported deployment under the limitations recorded in
+[`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) and
+[`docs/SUPPORT.md`](docs/SUPPORT.md) — it is **not** a cloud service or multi-venue
+platform, packages are **not code-signed**, and several hardware, LAN, browser and
+PostgreSQL paths remain explicitly **Not tested**.
 
-Stages 00-15 are complete: agents detect and report peripherals over pinned TLS, the server turns those events into governed alerts, and a venue owner can sign in to a dashboard that lists the fleet, works the alert queue, reads the event log and audit trail, sees a new alert arrive without reloading, keeps a register of the peripherals the venue owns - registering, assigning, retiring and reconciling them against what the PCs actually report - reads history (CPU, memory and disk trends per PC with an honest gap where a machine stopped reporting, a searchable event log with the agent's original payload, retention made explicit on every screen, and CSV export of exactly what a filter selects), and runs customer sessions: who rented which PC until when, what equipment the desk was short of at the start, every transition in the audit trail, and an opt-in disconnection policy that warns and then escalates when a rented machine stops reporting. The alert policy is editable from the settings screen. Stage 11 attacked the result: every route now declares the access it needs and is refused before its body is parsed, each request class has a per-address budget, an oversized body is answered rather than read, HSTS is sent only where TLS actually terminates, and query strings never reach a log line. Stage 12 put the real agent binary under load: 10, 30, 50 and 100 simulated PCs over pinned TLS, measured server and simulator CPU/memory, stopped and restarted the server and PostgreSQL without event loss, and documented the one-hour idle and real-LAN deviations rather than papering over them. Stage 13 added packaging and deployment: a WiX MSI for the Windows agent, a `KRIDAServer` LocalService host reading an ACL-protected `server.env`, install/uninstall scripts with a live port and firewall verifier, database backup/restore and LAN naming and certificate guidance - exercised elevated on Windows on one host, with unsigned packages and no multi-machine venue LAN run yet. Stage 14 added a reproducible thirteen-step acceptance harness under `scripts/e2e/` and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals and real Edge/Chrome browsers, publishing timestamped evidence, screenshots and every deviation in [`docs/END_TO_END_ACCEPTANCE.md`](docs/END_TO_END_ACCEPTANCE.md). Stage 15 completed commercial readiness: administrator, installation, troubleshooting, versioning, demo-environment, support and design-only mobile architecture documents; deterministic release bundles with `RELEASE-MANIFEST.json`, per-file `SHA256SUMS.txt` and zip SHA-256 sidecars verified by `scripts/release/verify-release.ps1`; and the tagged **v1.0.0** release with release notes and checksums in [`docs/releases/v1.0.0.md`](docs/releases/v1.0.0.md) and [`docs/RELEASES.md`](docs/RELEASES.md). Operational start points: [Installation](docs/INSTALLATION.md), [Administration](docs/ADMINISTRATION.md), [Troubleshooting](docs/TROUBLESHOOTING.md), [Versioning and upgrades](docs/VERSIONING.md) and [Support](docs/SUPPORT.md). Measurements and their caveats are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
+Stages 00–15 are complete: agents detect and report peripherals over pinned TLS; the
+server turns events into governed alerts with an editable rule set; the dashboard lists
+the fleet, works the alert queue, reads the raw event log and audit trail, and receives
+new alerts live without reloading. The venue can register, assign, retire and reconcile
+owned peripherals against what PCs actually report; read CPU, memory and disk history
+with honest gaps; export filtered CSV; and run customer sessions with equipment checks
+and an opt-in disconnection policy that warns and then escalates when a rented machine
+stops reporting. Each stage was verified with functional, security, recovery,
+performance and regression tests; the authoritative record is
+[`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
-The delivery plan is defined in [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md). Work proceeds one verified stage at a time; a stage is only marked complete when its functional, security and regression tests actually pass on real hardware.
-
-To run the dashboard locally: `cd web`, `cmd /c "pnpm install"`, `cmd /c "pnpm build"`, then start the server and open it — the server serves the build from the same origin as the API. [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) §4.5 has the full sequence.
+To run the dashboard locally: `cd web`, `cmd /c "pnpm install"`,
+`cmd /c "pnpm build"`, then start the server — it serves the build from the same origin
+as the API. [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) has the full sequence; the
+[`Installation`](docs/INSTALLATION.md) and [`Demo Environment`](docs/DEMO_ENVIRONMENT.md)
+guides cover release bundles, portable evaluation and API-only demo seeding.
 
 ---
 
@@ -112,18 +274,18 @@ To run the dashboard locally: `cd web`, `cmd /c "pnpm install"`, `cmd /c "pnpm b
 | [Architecture](docs/ARCHITECTURE.md) | System design, data model, protocol and deployment topology |
 | [Security](docs/SECURITY.md) | Threat model, controls, credential lifecycle, disclosure policy |
 | [Development](docs/DEVELOPMENT.md) | Toolchain, build, test and Git workflow |
-| [Installation](docs/INSTALLATION.md) | Task-oriented v1.0.0 install, release verification, agent enrolment and portable evaluation |
-| [Administration](docs/ADMINISTRATION.md) | Roles, accounts, enrolment tokens, daily operations, retention, backup/PKI custody, maintenance |
+| [Installation](docs/INSTALLATION.md) | Install, release verification, agent enrolment and portable evaluation |
+| [Administration](docs/ADMINISTRATION.md) | Roles, accounts, enrolment tokens, operations, retention, backup/PKI custody |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Symptom-driven diagnosis from server/TLS to agent, alerts, dashboard and backups |
-| [Deployment](docs/DEPLOYMENT.md) | Detailed installer, server service, ports/firewall, PKI and LAN naming, backup/restore/upgrade runbook |
-| [Versioning and Releases](docs/VERSIONING.md) | Semantic versioning, compatibility, upgrade/rollback, release process |
+| [Deployment](docs/DEPLOYMENT.md) | Installer, server service, ports/firewall, PKI, LAN naming, backup/restore/upgrade |
+| [Versioning and Releases](docs/VERSIONING.md) | Semantic versioning, compatibility, upgrade/rollback and release process |
 | [Releases](docs/RELEASES.md) | Released artefacts, checksums and release notes index |
-| [Demo Environment](docs/DEMO_ENVIRONMENT.md) | Definition and reproduction of the acceptance and portable evaluation environments |
+| [Demo Environment](docs/DEMO_ENVIRONMENT.md) | Acceptance and portable evaluation environment definition and reproduction |
 | [Support](docs/SUPPORT.md) | Support scope, channels, expectations and explicit v1.0.0 exclusions |
-| [Mobile Architecture](docs/MOBILE_ARCHITECTURE.md) | Future companion design only - no app is built or claimed |
-| [Testing Strategy](docs/TESTING_STRATEGY.md) | Test pyramid, security matrix, performance methodology, release verification |
+| [Mobile Architecture](docs/MOBILE_ARCHITECTURE.md) | Future companion design only — no mobile app is built or claimed |
+| [Testing Strategy](docs/TESTING_STRATEGY.md) | Test pyramid, security matrix, accessibility auditing and performance methodology |
 | [Performance](docs/PERFORMANCE.md) | Measured load, recovery and soak results with hardware and method |
-| [End-to-End Acceptance](docs/END_TO_END_ACCEPTANCE.md) | Stage 14 acceptance evidence: steps, timestamps, artefacts and deviations |
+| [End-to-End Acceptance](docs/END_TO_END_ACCEPTANCE.md) | Acceptance evidence: steps, timestamps, artefacts and deviations |
 | [Decisions](docs/DECISIONS.md) | Architecture decision records and trade-offs |
 | [Project Status](docs/PROJECT_STATUS.md) | Current state, test results, known limitations |
 | [AGENTS.md](AGENTS.md) | Engineering rules for contributors and AI agents |
@@ -132,20 +294,27 @@ To run the dashboard locally: `cd web`, `cmd /c "pnpm install"`, `cmd /c "pnpm b
 
 ## Security
 
-KRIDA handles authentication credentials, device fingerprints and a complete history of who did what in the venue. It is treated as security-sensitive infrastructure software:
+KRIDA handles authentication credentials, device fingerprints and a complete history of
+who did what in the venue. It is treated as security-sensitive infrastructure software:
 
 - every agent has a unique credential — no shared secret is ever embedded in a binary;
 - agent provisioning is token-based, single-use and expires;
 - communication is encrypted with TLS, including on the local network;
-- authorization is enforced server-side on every request;
+- authorization is enforced server-side on every request, with a strict Content Security
+  Policy on the dashboard;
 - administrative actions are written to an append-only audit trail.
 
-**KRIDA does not implement stealth installation, hidden surveillance, keystroke logging, screen capture, credential collection or unauthorised remote control.** The venue owner installs and authorises the agent explicitly. Any request to add such capability is out of scope for this project.
+**KRIDA does not implement stealth installation, hidden surveillance, keystroke logging,
+screen capture, credential collection or unauthorised remote control.** The venue owner
+installs and authorises the agent explicitly. Any request to add such capability is out
+of scope for this project.
 
-To report a vulnerability, follow [docs/SECURITY.md](docs/SECURITY.md#vulnerability-disclosure). Please do not open a public issue for a security defect.
+To report a vulnerability, follow
+[`docs/SECURITY.md`](docs/SECURITY.md#vulnerability-disclosure). Please do not open a
+public issue for a security defect.
 
 ---
 
 ## License
 
-Proprietary. Copyright (c) 2025 KRIDA. All rights reserved. See [LICENSE](LICENSE).
+Proprietary. Copyright (c) 2025–2026 KRIDA. All rights reserved. See [LICENSE](LICENSE).

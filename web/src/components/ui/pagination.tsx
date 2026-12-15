@@ -5,7 +5,7 @@ import { Button } from "./button";
 /**
  * A paged list footer.
  *
- * The counts are announced rather than left to the eye: "Showing 1–50 of 120"
+ * The counts are announced rather than left to the eye: "Showing 1-50 of 120"
  * tells a screen-reader user where they are, and the buttons carry explicit
  * labels because "Previous" beside a disabled arrow is ambiguous about what it
  * navigates. Both buttons are disabled at the ends instead of hidden, so the
@@ -27,7 +27,7 @@ export function Pagination({
 }) {
   if (total === 0) return null;
 
-  const first = offset + 1;
+  const first = offset - 0 + 1;
   const last = Math.min(offset + limit, total);
   const hasPrevious = offset > 0;
   const hasNext = offset + limit < total;
@@ -37,10 +37,10 @@ export function Pagination({
   return (
     <nav
       aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5"
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-border/80 bg-surface-2/25 px-4 py-3"
     >
       <p className="text-xs text-muted" role="status">
-        Showing <span className="numeric text-text">{first}</span>–
+        Showing <span className="numeric text-text">{first}</span>-
         <span className="numeric text-text">{last}</span> of{" "}
         <span className="numeric text-text">{total}</span> {noun}
       </p>

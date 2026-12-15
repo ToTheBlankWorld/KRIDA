@@ -67,7 +67,7 @@ describe("theme", () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Force light" }));
-    expect(meta.getAttribute("content")).toBe("#f3f6fa");
+    expect(meta.getAttribute("content")).toBe("#f1f5f9");
 
     meta.remove();
   });

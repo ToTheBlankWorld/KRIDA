@@ -1798,3 +1798,50 @@ status that **nothing is implemented or claimed**.
   dashboard for v1.0.0.
 - *Neutral:* choosing native vs PWA and any non-cookie auth flow requires a future roadmap stage and
   security review.
+
+---
+
+## D-066: The dashboard refresh uses a self-hosted design system, and accessibility fixes are verified in a browser
+
+**Status:** Accepted - **Stage:** post-1.0.0 dashboard refresh
+
+**Context.** The dashboard was functionally complete but used a generic dark palette and system fonts.
+A browser accessibility audit and visual review surfaced concrete defects: the mobile sidebar was an
+unlabelled `aside` with no modal semantics or focus containment, dialogs opened from controlled React
+state returned focus to `document.body`, the login screen lacked a single `<main>` landmark, and the
+account menu's accessible name did not match its visible text. Adding bundled variable fonts also
+risked a silent CSP regression: Vite inlined small font subsets as `data:font/woff2` URLs while the
+server policy allows `font-src 'self'` only. The request also asked for a professional README with
+screenshots and explicit test and audit evidence.
+
+**Decision.**
+
+- Adopt a "night desk" visual system: dark default plus a complete light theme, teal/mint accent,
+  shared tokens and primitives, and bundled self-hosted `Manrope Variable` + `JetBrains Mono Variable`
+  through `@fontsource-variable/*`. Set `build.assetsInlineLimit: 0` so every font subset is emitted
+  as a same-origin file and the CSP stays unchanged (no `data:` fonts, no `unsafe-inline`).
+- Keep all data, authorisation and business rules server-authoritative. The refresh changes
+  presentation and accessibility only; no API contract or route permission changed.
+- Fix accessibility findings at the primitive: the login screen wraps both panels in one `<main>`;
+  `Menu` takes an optional `label`, and the account trigger uses its visible text plus an `sr-only`
+  "Account menu" suffix; `Dialog` captures its opener when mounted from controlled state
+  (`useInsertionEffect`) and restores focus in `onCloseAutoFocus`; the mobile drawer is a labelled
+  `role="dialog" aria-modal="true"` element with initial focus on close, a Tab trap, Escape/overlay/close
+  dismissal and focus return to the menu button.
+- Add unit tests for controlled and triggered dialog focus return and for the modal mobile drawer.
+- Refresh `README.md` with a full screen gallery sourced from `docs/screenshots/` (23 optimised WebP
+  images, about 1.2 MiB) and record the browser audit method and limitations.
+
+**Consequences.**
+
+- *Positive:* 17 dashboard states have 0 axe-core violations (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and
+  best-practice rules) and 0 unexpected runtime console errors in headless Chrome against the release
+  server; 18 keyboard/focus/theme checks pass; the UI suite is 14 files / 124 tests; the bundle stays
+  within budget (203.7 KiB JS, 9.7 KiB CSS, 162.3 KiB entry); screenshots are captured from the release
+  server over loopback TLS with API-seeded demo data.
+- *Negative:* the browser audit and capture harnesses were scratch tooling run manually against a
+  seeded local release server, not part of `pnpm test`; the manual procedure is recorded in
+  `TESTING_STRATEGY.md`. Firefox/WebKit and NVDA/TalkBack were unavailable and remain **Not tested**.
+- *Neutral:* `axe-core` is a devDependency only; the two font packages add to the dependency graph and
+  shipped assets, not to runtime network calls. A future browser-test CI job would formalise the
+  current manual harness.

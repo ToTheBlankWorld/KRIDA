@@ -40,15 +40,35 @@ interface NavEntry {
   end?: boolean;
 }
 
-const NAV: NavEntry[] = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, permission: "view_fleet", end: true },
-  { to: "/alerts", label: "Alerts", icon: ShieldAlert, permission: "view_fleet" },
-  { to: "/sessions", label: "Sessions", icon: Timer, permission: "view_fleet" },
-  { to: "/pcs", label: "Fleet", icon: Monitor, permission: "view_fleet" },
-  { to: "/inventory", label: "Inventory", icon: Package, permission: "view_fleet" },
-  { to: "/events", label: "Events", icon: Activity, permission: "view_fleet" },
-  { to: "/audit", label: "Audit", icon: ScrollText, permission: "view_audit" },
-  { to: "/settings", label: "Settings", icon: SlidersHorizontal, permission: "view_fleet" },
+interface NavGroup {
+  label: string;
+  entries: NavEntry[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: "Monitor",
+    entries: [
+      { to: "/", label: "Overview", icon: LayoutDashboard, permission: "view_fleet", end: true },
+      { to: "/alerts", label: "Alerts", icon: ShieldAlert, permission: "view_fleet" },
+      { to: "/sessions", label: "Sessions", icon: Timer, permission: "view_fleet" },
+      { to: "/pcs", label: "Fleet", icon: Monitor, permission: "view_fleet" },
+    ],
+  },
+  {
+    label: "Records",
+    entries: [
+      { to: "/inventory", label: "Inventory", icon: Package, permission: "view_fleet" },
+      { to: "/events", label: "Events", icon: Activity, permission: "view_fleet" },
+      { to: "/audit", label: "Audit", icon: ScrollText, permission: "view_audit" },
+    ],
+  },
+  {
+    label: "Configure",
+    entries: [
+      { to: "/settings", label: "Settings", icon: SlidersHorizontal, permission: "view_fleet" },
+    ],
+  },
 ];
 
 const CRUMB_LABELS: Record<string, string> = {
@@ -82,6 +102,18 @@ const LIVE_COPY = {
   closed: { tone: "neutral", label: "Offline" },
 } as const;
 
+function BrandMark() {
+  return (
+    <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl border border-accent/35 bg-gradient-to-br from-accent-soft to-surface text-accent shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
+      <ShieldCheck className="size-5" aria-hidden="true" />
+      <span
+        className="pointer-events-none absolute -right-3 -top-3 size-8 rounded-full bg-accent/15 blur-md"
+        aria-hidden="true"
+      />
+    </span>
+  );
+}
+
 /** The application frame: sidebar, top bar and the routed screen. */
 export function AppShell({ children }: { children: ReactNode }) {
   const { session, can, logout } = useAuth();
@@ -91,6 +123,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLDivElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
 
   const health = useQuery({
     queryKey: queryKeys.health,
@@ -102,12 +136,40 @@ export function AppShell({ children }: { children: ReactNode }) {
   // A navigation on a phone should leave the drawer closed behind it.
   const closeOnNavigate = () => setMenuOpen(false);
 
+  const dismissDrawer = () => {
+    setMenuOpen(false);
+    menuButton.current?.focus();
+  };
+
   useEffect(() => {
     if (!menuOpen) return;
+    // Move focus into the modal drawer and keep Tab inside it; the page behind
+    // the overlay is inert to pointer input and should be inert to Tab too.
+    drawerClose.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         setMenuOpen(false);
         menuButton.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const container = drawer.current;
+      if (container === null) return;
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (first === undefined || last === undefined) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -116,68 +178,98 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const crumbs = breadcrumbs(location.pathname);
   const live = LIVE_COPY[liveState];
-  const nav = NAV.filter((entry) => can(entry.permission));
+  const groups = NAV_GROUPS.map((group) => ({
+    ...group,
+    entries: group.entries.filter((entry) => can(entry.permission)),
+  })).filter((group) => group.entries.length > 0);
+  const serverHealthy = health.data?.status === "ok";
 
   const sidebar = (
-    <div className="flex h-full flex-col gap-6 px-3 py-4">
-      <div className="flex items-center gap-2.5 px-2">
-        <span className="grid size-9 place-items-center rounded-lg border border-accent/40 bg-accent-soft text-accent">
-          <ShieldCheck className="size-5" aria-hidden="true" />
-        </span>
-        <span>
-          <span className="block text-sm font-bold tracking-[0.18em] text-text">KRIDA</span>
-          <span className="block text-[10px] uppercase tracking-widest text-muted">
+    <div className="flex h-full flex-col px-3 py-4">
+      <div className="flex items-center gap-3 px-2 pb-5">
+        <BrandMark />
+        <div className="min-w-0">
+          <span className="block text-[15px] font-bold leading-none tracking-[0.2em] text-text">
+            KRIDA
+          </span>
+          <span className="mt-1.5 block text-[9px] font-bold uppercase tracking-[0.22em] text-muted">
             Venue console
           </span>
-        </span>
+        </div>
       </div>
 
-      <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
-        {nav.map((entry) => {
-          const Icon = entry.icon;
-          return (
-            <NavLink
-              key={entry.to}
-              to={entry.to}
-              end={entry.end}
-              onClick={closeOnNavigate}
-              className={({ isActive }) =>
-                cn(
-                  "group flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-colors",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                  isActive
-                    ? "bg-surface-2 font-medium text-text shadow-[inset_2px_0_0_0_var(--krida-accent)]"
-                    : "text-muted hover:bg-surface-2/60 hover:text-text",
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <Icon
-                    className={cn("size-4", isActive ? "text-accent" : "text-muted group-hover:text-text")}
-                    aria-hidden="true"
-                  />
-                  {entry.label}
-                </>
-              )}
-            </NavLink>
-          );
-        })}
+      <nav aria-label="Main" className="flex flex-1 flex-col gap-5 overflow-y-auto">
+        {groups.map((group) => (
+          <div key={group.label}>
+            <p className="micro-label mb-1.5 px-3">{group.label}</p>
+            <div className="flex flex-col gap-0.5">
+              {group.entries.map((entry) => {
+                const Icon = entry.icon;
+                return (
+                  <NavLink
+                    key={entry.to}
+                    to={entry.to}
+                    end={entry.end}
+                    onClick={closeOnNavigate}
+                    className={({ isActive }) =>
+                      cn(
+                        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                        isActive
+                          ? "border border-border/80 bg-surface-2 text-text shadow-[inset_2px_0_0_0_var(--krida-accent)]"
+                          : "border border-transparent text-muted hover:bg-surface-2/50 hover:text-text",
+                      )
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <Icon
+                          className={cn(
+                            "size-4 shrink-0 transition-colors",
+                            isActive ? "text-accent" : "text-muted/80 group-hover:text-text",
+                          )}
+                          aria-hidden="true"
+                        />
+                        {entry.label}
+                      </>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
-      <div className="rounded-md border border-border bg-surface-2/40 px-2.5 py-2 text-[11px] text-muted">
+      <div className="mt-4 rounded-xl border border-border bg-surface-2/35 p-3">
         <p className="flex items-center justify-between gap-2">
-          <span>Server</span>
-          <span className="numeric text-text">
-            {health.data !== undefined ? `v${health.data.version}` : "—"}
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                serverHealthy ? "bg-success" : "bg-muted",
+              )}
+              aria-hidden="true"
+            />
+            Server
+          </span>
+          <span className="numeric text-[11px] text-text">
+            {health.data !== undefined ? `v${health.data.version}` : "offline"}
           </span>
         </p>
-        <p className="mt-1 flex items-center justify-between gap-2">
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted">
           <span>Protocol</span>
           <span className="numeric text-text">
-            {health.data !== undefined ? health.data.protocol_version : "—"}
+            {health.data !== undefined ? health.data.protocol_version : "-"}
           </span>
-        </p>
+        </div>
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[10px] text-muted">
+          <span>On-premises</span>
+          <span className="inline-flex items-center gap-1 text-success">
+            <span className="size-1 rounded-full bg-current" aria-hidden="true" />
+            LAN only
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -186,15 +278,22 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-bg text-text">
       <a
         href="#main"
-        className="sr-only rounded-md bg-accent px-3 py-2 text-sm font-semibold text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
+        className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
       >
         Skip to content
       </a>
 
-      <div className="grid-backdrop pointer-events-none fixed inset-x-0 top-0 h-56 opacity-60" aria-hidden="true" />
+      <div
+        className="aurora-backdrop pointer-events-none fixed inset-0"
+        aria-hidden="true"
+      />
+      <div
+        className="grid-backdrop pointer-events-none fixed inset-x-0 top-0 h-64 opacity-50"
+        aria-hidden="true"
+      />
 
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-border bg-surface/80 backdrop-blur md:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] border-r border-border bg-surface/75 backdrop-blur-xl md:block">
         {sidebar}
       </aside>
 
@@ -203,24 +302,38 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="fixed inset-0 z-40 md:hidden">
           <button
             type="button"
-            className="absolute inset-0 bg-black/70"
+            tabIndex={-1}
+            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
             aria-label="Close navigation"
-            onClick={() => setMenuOpen(false)}
+            onClick={dismissDrawer}
           />
-          <aside className="absolute inset-y-0 left-0 w-64 border-r border-border bg-surface shadow-2xl">
-            <div className="flex justify-end p-2">
-              <Button variant="ghost" size="sm" onClick={() => setMenuOpen(false)} aria-label="Close navigation">
+          <div
+            ref={drawer}
+            id="mobile-navigation"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation"
+            className="absolute inset-y-0 left-0 w-72 border-r border-border bg-surface shadow-2xl"
+          >
+            <div className="absolute right-2 top-3 z-10">
+              <Button
+                ref={drawerClose}
+                variant="ghost"
+                size="sm"
+                onClick={dismissDrawer}
+                aria-label="Close navigation"
+              >
                 <X className="size-4" aria-hidden="true" />
               </Button>
             </div>
             {sidebar}
-          </aside>
+          </div>
         </div>
       )}
 
-      <div className="md:pl-60">
-        <header className="sticky top-0 z-20 border-b border-border bg-bg/85 backdrop-blur">
-          <div className="flex h-14 items-center gap-3 px-4 lg:px-6">
+      <div className="relative md:pl-[264px]">
+        <header className="sticky top-0 z-20 border-b border-border/80 bg-bg/75 backdrop-blur-xl">
+          <div className="flex h-16 items-center gap-3 px-4 lg:px-8">
             <Button
               ref={menuButton}
               variant="ghost"
@@ -229,6 +342,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               onClick={() => setMenuOpen(true)}
               aria-label="Open navigation"
               aria-expanded={menuOpen}
+              aria-controls="mobile-navigation"
             >
               <MenuIcon className="size-4" aria-hidden="true" />
             </Button>
@@ -243,7 +357,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                       </span>
                     )}
                     <span
-                      className={cn(index === crumbs.length - 1 && "font-medium text-text")}
+                      className={cn(
+                        "truncate",
+                        index === crumbs.length - 1 && "font-semibold text-text",
+                      )}
                       aria-current={index === crumbs.length - 1 ? "page" : undefined}
                     >
                       {crumb}
@@ -253,7 +370,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </ol>
             </nav>
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
               <Tooltip
                 label={
                   lastMessageAt === null
@@ -287,19 +404,24 @@ export function AppShell({ children }: { children: ReactNode }) {
 
               {session !== null && (
                 <Menu
-                  label="Account menu"
                   trigger={
-                    <Button variant="secondary" size="sm" className="gap-2">
-                      <span className="grid size-5 place-items-center rounded-full bg-accent-soft text-[10px] font-bold uppercase text-accent">
+                    <Button variant="secondary" size="sm" className="gap-2 pl-1.5">
+                      <span className="grid size-6 place-items-center rounded-md bg-accent-soft text-[10px] font-bold uppercase text-accent">
                         {session.user.display_name.slice(0, 1)}
                       </span>
                       <span className="hidden max-w-32 truncate sm:inline">
                         {session.user.display_name}
                       </span>
+                      <span className="sr-only">Account menu</span>
                     </Button>
                   }
                 >
-                  <MenuLabel>{session.user.email}</MenuLabel>
+                  <div className="px-2.5 pb-1.5 pt-1">
+                    <p className="truncate text-xs font-semibold text-text">
+                      {session.user.display_name}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-muted">{session.user.email}</p>
+                  </div>
                   <MenuLabel>{session.user.role}</MenuLabel>
                   <MenuSeparator />
                   <MenuItem
@@ -317,7 +439,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main id="main" className="relative mx-auto w-full max-w-7xl px-4 py-6 lg:px-6">
+        <main
+          id="main"
+          className="relative mx-auto w-full max-w-[1480px] px-4 py-7 lg:px-8 lg:py-8"
+        >
           {children}
         </main>
       </div>

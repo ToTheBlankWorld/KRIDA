@@ -910,6 +910,18 @@ Stage 13 evidence. Full results, limitations and release notes are in `PROJECT_S
 ### Git commit strategy
 `docs(release): add administrator and installation guides`, `chore(release): tag v1.0.0`.
 
+### Post-1.0.0 dashboard UI refresh (not a new stage)
+
+*Executed 2026-12-16.* A presentation-only refresh of the web dashboard (dark default and complete
+light theme, self-hosted Manrope/JetBrains Mono variable fonts, refined shell/login/overview and shared
+primitives), plus accessibility fixes: single `<main>` on login, account-menu accessible name,
+controlled-dialog focus return, modal mobile drawer with focus trap and focus return, and
+CSP-compatible same-origin font assets (`assetsInlineLimit: 0`). Verified with the full Rust and web
+quality gates, 14 web test files / 124 tests, 17 axe-core browser runs with 0 violations and 18
+keyboard/focus checks; `README.md` now carries a 23-image WebP gallery under `docs/screenshots/`.
+Rationale, trade-offs and limitations are in D-066 and `PROJECT_STATUS.md` §22. No Stage 16 scope was
+started and no API, authorisation or data-model change was made.
+
 ---
 
 ## 19. Definition of Done

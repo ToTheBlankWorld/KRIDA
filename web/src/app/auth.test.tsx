@@ -132,6 +132,11 @@ describe("session handling", () => {
     expect(
       await screen.findByRole("heading", { name: "Operator sign-in" }),
     ).toBeInTheDocument();
+    // The split sign-in page is one main landmark, so axe's landmark-one-main
+    // and region rules pass without a wrapper element.
+    expect(screen.getByRole("main")).toContainElement(
+      screen.getByRole("heading", { name: "Operator sign-in" }),
+    );
   });
 
   it("logs in, replaces the session and reaches the requested screen", async () => {

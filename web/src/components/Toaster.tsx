@@ -49,8 +49,8 @@ export function Toaster() {
             onFocusCapture={() => pauseToast(item.id)}
             onBlurCapture={() => resumeToast(item.id)}
             className={cn(
-              "pointer-events-auto flex items-start gap-2.5 rounded-md border border-border bg-surface-2 px-3 py-2.5",
-              "text-sm text-text shadow-lg motion-safe:animate-toast-in",
+              "pointer-events-auto flex items-start gap-2.5 rounded-xl border border-border-strong/60 bg-surface-2 px-3.5 py-3",
+              "text-sm text-text shadow-[0_22px_50px_-18px_rgba(0,0,0,0.8)] motion-safe:animate-toast-in",
             )}
           >
             <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", TONES[item.kind])} />

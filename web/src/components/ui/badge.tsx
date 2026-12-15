@@ -36,13 +36,18 @@ export function Badge({ tone = "neutral", dot = false, className, children, ...p
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide",
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em]",
         TONES[tone],
         className,
       )}
       {...props}
     >
-      {dot && <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />}
+      {dot && (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-current shadow-[0_0_0_2px_color-mix(in_srgb,currentColor_18%,transparent)]"
+          aria-hidden="true"
+        />
+      )}
       {children}
     </span>
   );
@@ -70,16 +75,37 @@ export function Stat({
     info: "text-info",
     success: "text-success",
   };
+  const railTone: Record<BadgeTone, string> = {
+    neutral: "bg-border-strong",
+    accent: "bg-accent",
+    critical: "bg-critical",
+    warning: "bg-warning",
+    info: "bg-info",
+    success: "bg-success",
+  };
   return (
-    <div className="rounded-lg border border-border bg-surface px-4 py-3">
+    <div className="group relative overflow-hidden rounded-xl border border-border bg-surface/95 px-4 py-4 shadow-[inset_0_1px_0_0_color-mix(in_srgb,white_4%,transparent)] transition-colors hover:border-border-strong">
+      <span
+        className={cn(
+          "absolute inset-x-0 top-0 h-px opacity-70",
+          railTone[tone],
+        )}
+        aria-hidden="true"
+      />
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+        <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">
           {label}
         </span>
-        {icon}
+        {icon !== undefined && (
+          <span className="grid size-7 place-items-center rounded-lg border border-border/80 bg-surface-2/70">
+            {icon}
+          </span>
+        )}
       </div>
-      <p className={cn("numeric mt-1 text-2xl font-semibold", valueTone[tone])}>{value}</p>
-      {hint !== undefined && <p className="mt-0.5 text-xs text-muted">{hint}</p>}
+      <p className={cn("numeric mt-2 text-[26px] leading-none font-semibold", valueTone[tone])}>
+        {value}
+      </p>
+      {hint !== undefined && <p className="mt-2 text-[11px] text-muted">{hint}</p>}
     </div>
   );
 }

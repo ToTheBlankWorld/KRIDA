@@ -199,7 +199,11 @@ export function AssetDialog({
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Category">
+          <Field
+            label="Category"
+            description="What kind of peripheral this is."
+            descriptionClassName="sm:min-h-10"
+          >
             {({ id, describedBy }) => (
               <Select
                 id={id}
@@ -219,6 +223,7 @@ export function AssetDialog({
 
           <Field
             label="Serial number"
+            descriptionClassName="sm:min-h-10"
             description={
               prefill !== undefined
                 ? "Taken from the agent's report."

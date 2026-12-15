@@ -16,7 +16,8 @@ export function Menu({
   align = "end",
 }: {
   trigger: ReactNode;
-  label: string;
+  /** Overrides the trigger's accessible name; omit when the trigger has visible text. */
+  label?: string;
   children: ReactNode;
   align?: "start" | "end";
 }) {
@@ -29,7 +30,7 @@ export function Menu({
         <MenuPrimitive.Content
           align={align}
           sideOffset={8}
-          className="z-50 min-w-48 rounded-lg border border-border bg-surface p-1 shadow-xl"
+          className="z-50 min-w-52 rounded-xl border border-border-strong/60 bg-surface p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75)]"
         >
           {children}
         </MenuPrimitive.Content>
@@ -51,7 +52,7 @@ export function MenuItem({
     <MenuPrimitive.Item
       onSelect={onSelect}
       className={cn(
-        "flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-xs outline-none",
+        "flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium outline-none",
         "data-[highlighted]:bg-surface-2",
         danger ? "text-critical data-[highlighted]:bg-critical-soft" : "text-text",
       )}
@@ -62,12 +63,12 @@ export function MenuItem({
 }
 
 export function MenuSeparator() {
-  return <MenuPrimitive.Separator className="my-1 h-px bg-border" />;
+  return <MenuPrimitive.Separator className="my-1.5 h-px bg-border" />;
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {
   return (
-    <MenuPrimitive.Label className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+    <MenuPrimitive.Label className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
       {children}
     </MenuPrimitive.Label>
   );

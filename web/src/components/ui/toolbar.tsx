@@ -17,7 +17,7 @@ export function FilterBar({ label, children }: { label: string; children: ReactN
     <div
       role="search"
       aria-label={label}
-      className="mb-4 flex flex-wrap items-center gap-2"
+      className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface/80 px-3 py-2.5 shadow-[inset_0_1px_0_0_color-mix(in_srgb,white_3%,transparent)]"
     >
       {children}
     </div>
@@ -46,7 +46,7 @@ export function SearchInput({
 }) {
   const id = useId();
   return (
-    <div className={cn("relative", className)}>
+    <div className={cn("relative w-56", className)}>
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
@@ -60,7 +60,7 @@ export function SearchInput({
         value={value}
         placeholder={placeholder ?? label}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-56 pl-8 text-xs"
+        className="h-8 w-full pl-8 text-xs"
       />
     </div>
   );
@@ -93,7 +93,7 @@ export function DateInput({
   const id = useId();
   return (
     <div className={cn("flex items-center gap-1.5", className)}>
-      <label htmlFor={id} className="text-xs text-muted">
+      <label htmlFor={id} className="text-[10px] font-bold uppercase tracking-[0.1em] text-muted">
         {label}
       </label>
       <Input
@@ -157,9 +157,9 @@ export function Select<T extends string>({
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
         className={cn(
-          "rounded-md border border-border bg-surface pl-2.5 text-text",
+          "rounded-lg border border-border bg-surface pl-2.5 text-text",
           "outline-none transition-colors hover:border-border-strong",
-          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-focus/40",
+          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-focus/35",
           size === "sm" ? "h-8 pr-7 text-xs" : "h-10 pr-8 text-sm",
           className,
         )}

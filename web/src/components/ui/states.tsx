@@ -17,7 +17,7 @@ function Panel({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center",
+        "flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-surface/40 px-6 py-14 text-center",
         className,
       )}
     >
@@ -49,13 +49,18 @@ export function EmptyState({
 }) {
   return (
     <Panel>
-      <span className="text-muted" aria-hidden="true">
-        {icon ?? <Inbox className="size-6" />}
+      <span
+        className="grid size-11 place-items-center rounded-xl border border-border bg-surface-2/60 text-muted"
+        aria-hidden="true"
+      >
+        {icon ?? <Inbox className="size-5" />}
       </span>
       <div>
-        <p className="text-sm font-medium text-text">{title}</p>
+        <p className="text-sm font-semibold text-text">{title}</p>
         {description !== undefined && (
-          <p className="mt-1 max-w-prose text-xs text-muted">{description}</p>
+          <p className="mx-auto mt-1 max-w-prose text-xs leading-relaxed text-muted">
+            {description}
+          </p>
         )}
       </div>
       {action}
@@ -87,11 +92,13 @@ export function ErrorState({
         ? error.message
         : "An unexpected error occurred.";
   return (
-    <Panel className="border-critical/40">
-      <AlertTriangle className="size-6 text-critical" aria-hidden="true" />
+    <Panel className="border-critical/40 bg-critical-soft/20">
+      <span className="grid size-11 place-items-center rounded-xl border border-critical/30 bg-critical-soft text-critical">
+        <AlertTriangle className="size-5" aria-hidden="true" />
+      </span>
       <div>
-        <p className="text-sm font-medium text-text">{title}</p>
-        <p className="mt-1 max-w-prose text-xs text-muted">{message}</p>
+        <p className="text-sm font-semibold text-text">{title}</p>
+        <p className="mx-auto mt-1 max-w-prose text-xs leading-relaxed text-muted">{message}</p>
       </div>
       {onRetry !== undefined && (
         <Button variant="secondary" size="sm" onClick={onRetry}>
@@ -107,10 +114,12 @@ export function ErrorState({
 export function PermissionDenied({ permission }: { permission: string }) {
   return (
     <Panel>
-      <Lock className="size-6 text-warning" aria-hidden="true" />
+      <span className="grid size-11 place-items-center rounded-xl border border-warning/30 bg-warning-soft text-warning">
+        <Lock className="size-5" aria-hidden="true" />
+      </span>
       <div>
-        <p className="text-sm font-medium text-text">You do not have access</p>
-        <p className="mt-1 max-w-prose text-xs text-muted">
+        <p className="text-sm font-semibold text-text">You do not have access</p>
+        <p className="mx-auto mt-1 max-w-prose text-xs leading-relaxed text-muted">
           This screen needs the <span className="numeric">{permission}</span> permission.
           An owner or manager can grant it.
         </p>

@@ -1,5 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="KRIDA">
-  <rect width="64" height="64" rx="14" fill="#0f1620" />
-  <path d="M32 12 50 19v12c0 11-7.4 18.4-18 21-10.6-2.6-18-10-18-21V19l18-7Z" fill="none" stroke="#3fe0be" stroke-width="3.5" stroke-linejoin="round" />
-  <path d="M22 32h6l3-7 4 14 3-7h4" fill="none" stroke="#e9f1fa" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <defs>
+    <linearGradient id="krida-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101b29" />
+      <stop offset="1" stop-color="#070b10" />
+    </linearGradient>
+    <linearGradient id="krida-signal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7ff0d1" />
+      <stop offset="1" stop-color="#2bc9a3" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#krida-bg)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#31465e" stroke-opacity="0.55" stroke-width="1.5" />
+  <path d="M32 11.5 50.5 18.6v12.1c0 10.9-7.4 18.5-18.5 21.3-11.1-2.8-18.5-10.4-18.5-21.3V18.6L32 11.5Z" fill="none" stroke="url(#krida-signal)" stroke-width="3.2" stroke-linejoin="round" />
+  <path d="M20.5 32.4h6.1l3.2-7.6 4.4 15.2 3.2-7.6h6.1" fill="none" stroke="#eef5fc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

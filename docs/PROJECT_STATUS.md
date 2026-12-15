@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| As of | 2026-12-15 |
+| As of | 2026-12-16 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -2441,3 +2441,64 @@ next work is the highest-impact open items in §19, in this order:
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or
 downgraded rather than left standing.
+
+---
+
+## 22. Post-1.0.0 dashboard UI refresh and accessibility audit (2026-12-16)
+
+*Not a new stage: presentation-only refresh of the existing Stage 07-10 dashboard, plus the
+accessibility defects it surfaced and README evidence. No API contract, database migration, route
+permission, alert rule or client-side authorisation rule changed. Rationale and trade-offs are recorded
+in D-066.*
+
+### What changed
+
+- New "night desk" design system applied across all screens and shared primitives (`web/src/styles/index.css`,
+  shell, login, overview, tables, cards, buttons, dialogs, menus, pagination, tooltips, toasts, empty/loading/error
+  states, favicon). Dark default and complete light theme remain, with `theme-color` and pre-paint init.
+- Bundled self-hosted `Manrope Variable` and `JetBrains Mono Variable` fonts (`@fontsource-variable/*`).
+  `web/vite.config.ts` sets `build.assetsInlineLimit: 0` so font subsets ship as same-origin `.woff2` files;
+  the CSP keeps `font-src 'self'` with no `data:` fonts and no relaxation.
+- Accessibility fixes: login wraps both panels in one `<main>` landmark; account menu trigger exposes visible
+  text plus an `sr-only` "Account menu" suffix (optional `Menu.label`); controlled dialogs capture their opener
+  and restore focus on close; the mobile navigation drawer is a labelled modal (`role="dialog"`,
+  `aria-modal="true"`) with initial focus, Tab trap, Escape/overlay/close dismissal and focus return to the
+  menu button. Consistent horizontal table wrappers added on list screens.
+- New tests: `web/src/components/ui/dialog.test.tsx` (controlled and triggered focus return, labelled content)
+  and `web/src/components/layout/AppShell.test.tsx` (modal drawer, focus trap, Escape and close-button focus
+  restore); `web/src/app/auth.test.tsx` asserts a single login `main` landmark.
+- `README.md` rewritten with feature overview, architecture, status, audit evidence and a 23-image responsive
+  WebP gallery (dark, light and mobile; about 1.2 MiB under `docs/screenshots/`). Captures were made against
+  the release server over loopback TLS with a scratch database and API-seeded data; no credentials or cookies
+  appear in the images.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 393 passed, 0 failed, 3 ignored | Release gate run 2026-12-16; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | Exit 0 (policy unchanged; `cargo audit` remains triaged-failing per §5.4.1 of the testing strategy) |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script test suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 14 files, 124 tests; JS 203.7 KiB / 210, CSS 9.7 KiB / 20, entry 162.3 KiB / 180 | `pnpm` gate against final tree |
+| axe-core 4.14.1 browser audit (17 states) | **Passed** — 0 violations; 1-2 incomplete checks per state | Headless Chrome over CDP against release server over loopback TLS; WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice tags; method in `TESTING_STRATEGY.md` §6.1 |
+| Browser keyboard/focus/theme/login-landmark harness | **Passed** — 18 of 18 checks | Headless Chrome CDP; skip link, theme persistence and `theme-color`, account menu, dialog focus return, focus rings, reduced motion, drawer focus trap/Escape, single login `main` |
+| Runtime console errors during capture/audit | **Passed** — 0 unexpected | 4 expected unauthenticated `/api/v1/auth/me` 401 probes on the login screen |
+| Security headers / CSP compatibility on served dashboard | **Passed** | `https://127.0.0.1:8460/` response carries CSP with `font-src 'self'`, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, HSTS; 12 same-origin `.woff2` assets and no `data:font` URL in built CSS |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no mojibake in changed UTF-8 docs, no credentials/secrets in diff or screenshots |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Not installed on the reference host |
+| Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) only |
+| Browser audit as a repository CI job | **Not implemented** | Harnesses were scratch Node scripts run manually; procedure recorded in `TESTING_STRATEGY.md` §6.1 |
+
+### Known limitations
+
+- The browser audits/captures are manual scratch tooling, not a checked-in automated suite; a future CI browser
+  job would make regressions in accessibility or visual polish block merges.
+- axe-core covers only automated rule checks; focus order beyond the harnessed paths and screen-reader reading
+  order have not been manually verified with assistive technology.
+- The 1-2 "incomplete" results per state are axe items requiring human review (for example colour-contrast
+  checks on gradient/overlay surfaces) and are not counted as passes or failures.
+- No new capability, remote control, hidden monitoring or client-side authorisation was introduced by this
+  refresh.

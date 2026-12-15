@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Design tokens.
+ * Design tokens — KRIDA "night desk" system.
  *
  * Dark is the default because a venue console is looked at in a dim room next to
  * gaming PCs. A complete light theme is a first-class choice, not an afterthought
@@ -9,6 +9,8 @@
  *
  * Tailwind utilities are bound to these variables with `@theme inline`, so
  * `bg-surface` follows `data-theme` without a `dark:` variant at every call site.
+ * The palette is deliberately quiet: near-black ink, hairline borders and one
+ * electric-mint signal colour reserved for focus, live state and primary action.
  */
 @theme inline {
   --color-bg: var(--krida-bg);
@@ -37,16 +39,27 @@
 
   /* A notification arrives from the bottom-right; the global reduced-motion
      rule below turns this into an instant appearance for anyone who asked. */
-  --animate-toast-in: toast-in 140ms ease-out;
+  --animate-toast-in: toast-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
 
   @keyframes toast-in {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateY(8px) scale(0.98);
     }
     to {
       opacity: 1;
       transform: none;
+    }
+  }
+
+  @keyframes pulse-soft {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.45;
     }
   }
 }
@@ -54,55 +67,56 @@
 :root {
   color-scheme: dark;
 
-  --krida-font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
-    "Helvetica Neue", Arial, sans-serif;
-  --krida-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  --krida-font-sans: "Manrope Variable", "Manrope", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --krida-font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code",
+    "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
 
-  --krida-bg: #080c11;
-  --krida-surface: #0f1620;
-  --krida-surface-2: #151f2c;
-  --krida-border: #243244;
-  --krida-border-strong: #3a4c63;
-  --krida-text: #e9f1fa;
-  --krida-muted: #a6b6c9;
-  --krida-accent: #3fe0be;
-  --krida-accent-strong: #6befd2;
-  --krida-accent-text: #032019;
-  --krida-accent-soft: #0c2a26;
-  --krida-critical: #ff8a8a;
-  --krida-critical-soft: #351519;
-  --krida-warning: #ffc968;
-  --krida-warning-soft: #2e2310;
-  --krida-info: #8ab8ff;
-  --krida-info-soft: #14243b;
-  --krida-success: #6fe39b;
-  --krida-success-soft: #0f2a1b;
-  --krida-focus: #6befd2;
+  --krida-bg: #070b10;
+  --krida-surface: #0c131c;
+  --krida-surface-2: #121c29;
+  --krida-border: #1e2c3d;
+  --krida-border-strong: #31465e;
+  --krida-text: #eef5fc;
+  --krida-muted: #9db0c6;
+  --krida-accent: #46e3b8;
+  --krida-accent-strong: #7ff0d1;
+  --krida-accent-text: #031d17;
+  --krida-accent-soft: #0b2a25;
+  --krida-critical: #ff8f8f;
+  --krida-critical-soft: #33161a;
+  --krida-warning: #ffcf7a;
+  --krida-warning-soft: #2e2410;
+  --krida-info: #8fc0ff;
+  --krida-info-soft: #12243d;
+  --krida-success: #72e6a1;
+  --krida-success-soft: #0d2a1a;
+  --krida-focus: #7ff0d1;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --krida-bg: #f3f6fa;
+  --krida-bg: #f1f5f9;
   --krida-surface: #ffffff;
-  --krida-surface-2: #eaf0f7;
-  --krida-border: #c9d5e3;
-  --krida-border-strong: #93a6bc;
-  --krida-text: #0c1622;
-  --krida-muted: #45566b;
-  --krida-accent: #0c6f60;
-  --krida-accent-strong: #0a584c;
+  --krida-surface-2: #e8eef5;
+  --krida-border: #cfdae6;
+  --krida-border-strong: #94a7bd;
+  --krida-text: #0b1521;
+  --krida-muted: #4c5f75;
+  --krida-accent: #0a6a5b;
+  --krida-accent-strong: #075246;
   --krida-accent-text: #ffffff;
-  --krida-accent-soft: #d9f2ec;
-  --krida-critical: #a3130f;
-  --krida-critical-soft: #fbe3e1;
-  --krida-warning: #7a4a00;
-  --krida-warning-soft: #fdedce;
-  --krida-info: #134a9e;
-  --krida-info-soft: #e1ecfc;
-  --krida-success: #0b6437;
-  --krida-success-soft: #ddf3e5;
-  --krida-focus: #0c6f60;
+  --krida-accent-soft: #d7f3ec;
+  --krida-critical: #a01212;
+  --krida-critical-soft: #fce4e2;
+  --krida-warning: #7a4600;
+  --krida-warning-soft: #fcedcf;
+  --krida-info: #124a9a;
+  --krida-info-soft: #e2ecfb;
+  --krida-success: #0a6337;
+  --krida-success-soft: #dcf3e5;
+  --krida-focus: #0a6a5b;
 }
 
 html,
@@ -116,6 +130,7 @@ body {
   background: var(--krida-bg);
   color: var(--krida-text);
   font-family: var(--krida-font-sans);
+  font-feature-settings: "cv11", "ss01";
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -135,16 +150,43 @@ body {
 @layer components {
   .grid-backdrop {
     background-image:
-      linear-gradient(to right, color-mix(in srgb, var(--krida-border) 38%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in srgb, var(--krida-border) 38%, transparent) 1px, transparent 1px);
-    background-size: 32px 32px;
-    mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 20%, transparent 75%);
+      linear-gradient(to right, color-mix(in srgb, var(--krida-border) 42%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--krida-border) 42%, transparent) 1px, transparent 1px);
+    background-size: 36px 36px;
+    mask-image: radial-gradient(ellipse 85% 65% at 45% 0%, black 10%, transparent 78%);
+  }
+
+  .aurora-backdrop {
+    background:
+      radial-gradient(52rem 28rem at 12% -10%, color-mix(in srgb, var(--krida-accent) 13%, transparent), transparent 65%),
+      radial-gradient(40rem 24rem at 92% 4%, color-mix(in srgb, var(--krida-info) 9%, transparent), transparent 70%);
   }
 
   .numeric {
     font-family: var(--krida-font-mono);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
+  }
+
+  .micro-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--krida-muted);
+  }
+
+  .panel {
+    border: 1px solid var(--krida-border);
+    border-radius: 0.875rem;
+    background: color-mix(in srgb, var(--krida-surface) 94%, transparent);
+    box-shadow:
+      inset 0 1px 0 0 color-mix(in srgb, white 4%, transparent),
+      0 18px 40px -32px rgb(0 0 0 / 0.7);
+  }
+
+  .field-shell {
+    background: color-mix(in srgb, var(--krida-surface) 92%, transparent);
   }
 }
 

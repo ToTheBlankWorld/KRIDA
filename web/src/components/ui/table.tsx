@@ -24,18 +24,20 @@ export function Table({ className, ...props }: ComponentProps<"table">) {
 
 export function Thead({ children }: { children: ReactNode }) {
   return (
-    <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted">
+    <thead className="border-b border-border bg-surface-2/45 text-[10px] uppercase tracking-[0.12em] text-muted">
       {children}
     </thead>
   );
 }
 
 export function Tbody({ children }: { children: ReactNode }) {
-  return <tbody className="divide-y divide-border/70">{children}</tbody>;
+  return <tbody className="divide-y divide-border/60">{children}</tbody>;
 }
 
 export function Tr({ children, className }: { children: ReactNode; className?: string }) {
-  return <tr className={cn("transition-colors hover:bg-surface-2/60", className)}>{children}</tr>;
+  return (
+    <tr className={cn("transition-colors hover:bg-surface-2/55", className)}>{children}</tr>
+  );
 }
 
 /**
@@ -72,7 +74,7 @@ export function Th({
     <th
       scope="col"
       aria-sort={ariaSort}
-      className={cn("whitespace-nowrap px-4 py-2.5 font-semibold", className)}
+      className={cn("whitespace-nowrap px-4 py-3 font-bold", className)}
     >
       {onSort === undefined ? (
         children
@@ -81,7 +83,7 @@ export function Th({
           type="button"
           onClick={onSort}
           className={cn(
-            "-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 uppercase tracking-wider",
+            "-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 uppercase tracking-[0.12em]",
             "transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
             sort === undefined ? "text-muted" : "text-text",
           )}
@@ -101,5 +103,5 @@ export function Th({
 }
 
 export function Td({ children, className }: { children: ReactNode; className?: string }) {
-  return <td className={cn("px-4 py-2.5 align-middle", className)}>{children}</td>;
+  return <td className={cn("px-4 py-3 align-middle", className)}>{children}</td>;
 }

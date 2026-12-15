@@ -181,7 +181,7 @@ export function AlertsPage() {
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border bg-surface">
+        <div className="overflow-hidden rounded-xl border border-border bg-surface/95 shadow-[inset_0_1px_0_0_color-mix(in_srgb,white_4%,transparent),0_18px_40px_-32px_rgba(0,0,0,0.7)]">
           <Table>
             <Thead>
               <tr>

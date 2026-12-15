@@ -23,7 +23,10 @@ export default defineConfig({
   build: {
     target: "es2022",
     sourcemap: false,
-    assetsInlineLimit: 4096,
+    // The server's Content-Security-Policy is `font-src 'self'`. Vite inlines
+    // assets under the limit as `data:` URLs, which that policy blocks, so every
+    // font subset is emitted as a file under /assets instead.
+    assetsInlineLimit: 0,
     // The entry chunk is the framework (React, the router, the query cache,
     // Radix and Zod). Splitting it into vendor chunks would not reduce what a
     // cold load downloads, only which file it arrives in; the size gate in

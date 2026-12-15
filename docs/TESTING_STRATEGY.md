@@ -745,10 +745,36 @@ one-hour idle CPU window (the Stage 12 idle window was shorter and is stated wit
 | Frontend lint | `pnpm lint` | from S07 — **implemented** |
 | Frontend unit tests | `pnpm test` (Vitest + Testing Library) | from S07 — **implemented** |
 | Frontend build | `pnpm build` | from S07 — **implemented** |
-| Bundle budget | `pnpm bundle:check` | from S07 — **implemented**, fails above 200 KiB JS / 20 KiB CSS / 180 KiB entry, gzipped |
+| Bundle budget | `pnpm bundle:check` | from S07 — **implemented**, fails above 210 KiB JS / 20 KiB CSS / 180 KiB entry, gzipped (the JS ceiling was raised from 200 KiB at Stage 10, `web/scripts/check-bundle.mjs`) |
 | Integration DB | `KRIDA_TEST_DATABASE_URL` set, `integration` feature enabled, PostgreSQL service container | from S04 — **implemented**, and the suite silently skips without the variable |
 
 Windows and Linux runners both execute the portable crates. The full workspace runs on Windows, because that is the product target and a Linux-only signal is not evidence about Windows.
+
+### 6.1 Dashboard accessibility and keyboard audit (post-1.0.0)
+
+**Method.** Build the dashboard (`pnpm build`), point a release `krida-server.exe` at a scratch
+PostgreSQL database, scratch venue PKI and `KRIDA_WEB_DIR` on loopback TLS, and seed demo data through
+the product's HTTP API (`docs/DEMO_ENVIRONMENT.md`). Drive headless Chrome over CDP with a scratch
+Node script, injecting `web/node_modules/axe-core/axe.min.js` into each page state and running axe
+against the configured WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rule tags. Record violations,
+incomplete checks, runtime console errors and screenshots.
+
+**States covered.** 17 axe runs: login dark/light/390 px mobile, overview dark, alerts, alert detail,
+sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light,
+overview mobile and mobile navigation. Desktop viewport 1440 × 900 (PC detail 1440 × 1060); mobile
+390 × 844 at 2x. A separate CDP keyboard harness checks the skip link, theme toggle and persistence,
+account menu keyboard behaviour, controlled-dialog focus return, focus rings, reduced motion, the
+mobile drawer modal/focus trap/Escape, and the login landmark (18 checks).
+
+**Result (2026-12-16).** 0 axe violations across all 17 states, 1-2 incomplete checks per state
+(manual-review items, not failures), 0 unexpected console errors (4 unauthenticated `/api/v1/auth/me`
+401 probes on the login screen are expected), and 18/18 keyboard/focus checks passed. Evidence is
+summarised in `README.md` and `PROJECT_STATUS.md` §22; the scratch reports remain outside the
+repository.
+
+**Limitations.** The harness is manual and was not promoted to a CI job. Only Chromium (Chrome) was
+available; Firefox/WebKit and screen readers (NVDA/TalkBack) remain **Not tested**. axe-core catches
+only a subset of WCAG failures, so these results do not replace manual assistive-technology testing.
 
 ---
 

@@ -8,6 +8,8 @@ interface FieldProps {
   label: string;
   /** Rendered below the label, before the control. */
   description?: ReactNode;
+  /** Extra classes for the description, for example to reserve equal height in a two-column row. */
+  descriptionClassName?: string;
   /** Rendered below the control and announced as the control's error. */
   error?: string | null;
   className?: string;
@@ -23,7 +25,14 @@ interface FieldProps {
  * control takes focus instead of leaving the operator to guess which field the
  * red text belongs to.
  */
-export function Field({ label, description, error, className, children }: FieldProps) {
+export function Field({
+  label,
+  description,
+  descriptionClassName,
+  error,
+  className,
+  children,
+}: FieldProps) {
   const id = useId();
   const descriptionId = `${id}-description`;
   const errorId = `${id}-error`;
@@ -37,12 +46,12 @@ export function Field({ label, description, error, className, children }: FieldP
     <div className={cn("flex flex-col gap-1.5", className)}>
       <Label.Root
         htmlFor={id}
-        className="text-xs font-semibold uppercase tracking-wider text-muted"
+        className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted"
       >
         {label}
       </Label.Root>
       {description !== undefined && (
-        <p id={descriptionId} className="text-xs text-muted">
+        <p id={descriptionId} className={cn("text-xs leading-relaxed text-muted", descriptionClassName)}>
           {description}
         </p>
       )}

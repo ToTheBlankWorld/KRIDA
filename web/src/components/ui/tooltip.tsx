@@ -33,7 +33,7 @@ export function Tooltip({
         <TooltipPrimitive.Content
           side={side}
           sideOffset={6}
-          className="z-50 rounded-md border border-border bg-surface-2 px-2 py-1 text-xs text-text shadow-lg"
+          className="z-50 rounded-lg border border-border-strong/60 bg-surface-2 px-2 py-1 text-xs font-medium text-text shadow-xl"
         >
           {label}
           <TooltipPrimitive.Arrow className="fill-surface-2" />
