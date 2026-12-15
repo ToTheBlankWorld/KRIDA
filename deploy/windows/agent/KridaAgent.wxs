@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Windows Installer package for the KRIDA agent.
+
+  The package is built by scripts/package/build-agent-msi.ps1, which supplies
+  the version, the release executable and the seed configuration as
+  preprocessor variables. It installs:
+
+  - C:\Program Files\KRIDA Agent\krida-agent.exe
+  - the KRIDAAgent Windows service, running as NT AUTHORITY\LocalService with
+    automatic start and SCM restart-on-failure actions (three restarts, 5 s
+    delay, 24 h reset period)
+  - C:\ProgramData\KRIDA\agent.toml, created only when absent and kept on
+    uninstall so a repair or upgrade never discards venue settings, and the
+    data directory ACL (LocalService modify, Administrators full)
+
+  Uninstall stops and removes the service and the installed binary; the data
+  directory is deliberately preserved. See docs/DEPLOYMENT.md.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*"
+           Name="KRIDA Agent"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="KRIDA"
+           UpgradeCode="7f1d6a17-8e9d-4b5e-9f4c-2d6a1a0e6c11">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="KRIDA gaming-centre monitoring agent" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of KRIDA Agent is already installed."
+                  AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="KRIDA gaming-centre monitoring agent" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="KRIDA Agent">
+          <Component Id="AgentBinary" Guid="a4c9d1e2-3f35-4f6a-9a7e-6b1f5f0c2d01" Win64="yes">
+            <File Id="AgentExe"
+                  Source="$(var.AgentExe)"
+                  Name="krida-agent.exe"
+                  KeyPath="yes" />
+            <ServiceInstall Id="InstallKRIDAAgent"
+                            Name="KRIDAAgent"
+                            DisplayName="KRIDA Agent"
+                            Description="KRIDA gaming-centre monitoring agent: watches peripherals and reports events."
+                            Type="ownProcess"
+                            Start="auto"
+                            ErrorControl="normal"
+                            Account="NT AUTHORITY\LocalService"
+                            Interactive="no" />
+            <util:ServiceConfig ServiceName="KRIDAAgent"
+                                FirstFailureActionType="restart"
+                                SecondFailureActionType="restart"
+                                ThirdFailureActionType="restart"
+                                ResetPeriodInDays="1"
+                                RestartServiceDelayInSeconds="5" />
+            <ServiceControl Id="ControlKRIDAAgent"
+                            Name="KRIDAAgent"
+                            Start="install"
+                            Stop="both"
+                            Remove="uninstall"
+                            Wait="yes" />
+          </Component>
+          <Component Id="InstallFolderRegistration" Guid="b7d0e4f3-5a46-4c7b-8b9f-7c2a6a1d3e02" Win64="yes">
+            <RegistryValue Root="HKLM"
+                           Key="Software\KRIDA\Agent"
+                           Name="InstallDir"
+                           Type="string"
+                           Value="[INSTALLFOLDER]"
+                           KeyPath="yes" />
+            <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="DATAFOLDER" Name="KRIDA">
+          <Component Id="DataFolder" Guid="c8e1f5a4-6b57-4d8c-9ca1-8d3b7b2e4f03" Win64="yes">
+            <CreateFolder>
+              <util:PermissionEx User="LocalService"
+                                 GenericRead="yes"
+                                 GenericWrite="yes"
+                                 Delete="yes"
+                                 CreateFile="yes"
+                                 CreateChild="yes"
+                                 DeleteChild="yes"
+                                 Traverse="yes"
+                                 ReadAttributes="yes"
+                                 WriteAttributes="yes"
+                                 Synchronize="yes" />
+              <util:PermissionEx User="Administrators" GenericAll="yes" />
+            </CreateFolder>
+            <RegistryValue Root="HKLM"
+                           Key="Software\KRIDA\Agent"
+                           Name="DataDir"
+                           Type="string"
+                           Value="[DATAFOLDER]"
+                           KeyPath="yes" />
+          </Component>
+          <Component Id="SeedConfig"
+                     Guid="d9f2a6b5-7c68-4e9d-8db2-9e4c8c3f5a04"
+                     Win64="yes"
+                     NeverOverwrite="yes"
+                     Permanent="yes">
+            <File Id="AgentConfig"
+                  Source="$(var.ConfigFile)"
+                  Name="agent.toml"
+                  KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="MainFeature" Title="KRIDA Agent" Level="1">
+      <ComponentRef Id="AgentBinary" />
+      <ComponentRef Id="InstallFolderRegistration" />
+      <ComponentRef Id="DataFolder" />
+      <ComponentRef Id="SeedConfig" />
+    </Feature>
+  </Product>
+</Wix>
