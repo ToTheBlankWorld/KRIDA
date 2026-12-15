@@ -1577,9 +1577,10 @@ linear scan in the hundreds of nanoseconds does not need one.
 3. **A plain `GET /api/v1/ws` answered `400`, not `401`.** axum's upgrade extractor ran before the ticket check
    and complained about the missing upgrade headers, so the refusal named the wrong reason and the ticket was
    never consulted. The upgrade is now extracted manually after the ticket is redeemed.
-4. **The credential scan flagged this repository's own documentation.** The scanner fired on the sentence in
-   `SECURITY.md` that described the pattern it looks for. The sentence was reworded; the rule was not weakened
-   and no path was allow-listed.
+4. **The credential scan flagged its own sources.** The scanner fired on the sentence in `SECURITY.md` that described
+   the pattern it looks for, and then on its own test fixtures the moment that test file became tracked (the
+   scan reads `git ls-files`, so an untracked file is invisible to it). The sentence was reworded and the
+   needles are now assembled at run time; the rule was not weakened and no path was allow-listed.
 5. **The measurement tests broke the lint gate.** `-D warnings` plus the workspace's `print_stdout` denial
    rejected the two ignored measurement tests. They kept their output and gained a documented `#[allow]`, the
    same arrangement `tests/http.rs` already uses for a skipped test's message.
