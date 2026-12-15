@@ -1580,7 +1580,7 @@ remains unchanged — its three entries were already reachability-triaged in `SE
 - *Positive:* the packaging gate is green and reproducible; the decision and its rationale live in version
   control rather than in an operator's shell history.
 - *Negative:* the `chrono` advisory is suppressed, not fixed. Removing the ignore requires the planned
-  timestamp migration; the entry is tracked in `PROJECT_STATUS.md` §18.
+  timestamp migration; the entry is tracked in `PROJECT_STATUS.md` §19.
 - *Negative:* `CDLA-Permissive-2.0` is accepted for the root-certificate data crates; if a future crate
   introduces the licence for code, the allow-list comment must be revisited.
 
@@ -1639,3 +1639,162 @@ Three interpretations and tolerances are fixed for the demonstration:
   harness's `curl.exe --cacert` API calls verify the chain instead.
 - *Neutral:* the harness is a test script, not a product feature; it is not in the workspace members, not
   packaged into any installer and not reachable from the product binaries.
+
+---
+
+## D-061: Version 1.0.0 uses semantic versioning with a separate protocol version and forward-only migrations
+
+**Status:** Accepted - **Stage:** 15
+
+**Context.** The first commercial release needs a version number that operators can reason about during
+upgrades and rollback, and a clear boundary between the product version and the agent/server wire contract.
+The repository already carries a `PROTOCOL_VERSION` in `krida-core::meta`, an automatically applied sqlx
+migration chain with no down migrations, and several files that must agree on a version (`Cargo.toml`,
+`Cargo.lock`, `web/package.json`, the MSI build script default).
+
+**Decision.** The product version starts at **1.0.0** and follows Semantic Versioning. All version sources
+are updated together and `scripts/release/build-release.ps1` fails if they disagree. `PROTOCOL_VERSION`
+stays a separate integer constant; 1.x releases keep protocol 1 unless a MAJOR release deliberately changes
+it. Within 1.x, additive API/config/WebSocket changes are allowed; schema migrations are forward-only, so
+rollback requires restoring the matching pre-upgrade database backup rather than running old binaries
+against a newer schema. The upgrade order is server first, then agents (MSI), with PKI reuse and no agent
+re-enrolment; rollback and deprecation rules are documented in [VERSIONING.md](VERSIONING.md).
+
+**Consequences.**
+
+- *Positive:* one documented source of truth and an automated consistency check; operators have explicit
+  upgrade and rollback expectations; the agent protocol is not accidentally coupled to UI/docs releases.
+- *Negative:* a breaking protocol or schema change still requires a coordinated MAJOR release and new
+  release notes; migration rollback is backup/restore, not a down-migration script.
+- *Neutral:* pre-release/RC versions may be used for testing but are not supported releases.
+
+---
+
+## D-062: Release artefacts are deterministic unsigned bundles verified by SHA-256 checksums
+
+**Status:** Accepted - **Stage:** 15
+
+**Context.** Stage 15 asks for release artefacts and checksums. No code-signing certificate is available
+and the MSI is already documented as unsigned. Operators still need to detect corrupted or modified
+downloads and confirm that a bundle corresponds to a commit and version. A zip is not reproducible if it
+records build timestamps or arbitrary file ordering, so rebuilding from the same tree could not be
+compared.
+
+**Decision.** `scripts/release/build-release.ps1` packages the built release binaries, built dashboard,
+agent config template, deployment/packaging/verification scripts, WiX source and top-level docs into
+`dist/release/krida-v<version>-windows-x64/`, writes a `RELEASE-MANIFEST.json` (product, version, tag,
+protocol version, target, git commit, source date epoch, dirty flag), a sorted `SHA256SUMS.txt` covering
+every file except itself, and a deterministic zip with fixed entry timestamps and sorted paths plus a
+`.sha256` sidecar. The script refuses a dirty tree, version mismatches, missing inputs and forbidden
+key/certificate/database/env/log files. `scripts/release/verify-release.ps1` verifies the zip sidecar and
+entry paths, every checksum, unlisted/missing files, manifest fields, required files, forbidden file types
+and private-key markers. Release notes live under `docs/releases/` and are deliberately outside the bundle
+to avoid a circular hash dependency; they record the published zip SHA-256 after the bundle is built from a
+clean committed tree. Bundles and sidecars are attached to tags/releases and never committed (`/dist/`
+ignored). Authenticode/signing is **not implemented**; the documented integrity boundary is the SHA-256
+sidecar obtained through a trusted channel.
+
+**Consequences.**
+
+- *Positive:* two builds from the same committed tree produce the same zip SHA-256; tampering, missing or
+  extra files and forbidden artefacts are rejected by an executable verifier; the release is small and
+  reproducible without WiX installed.
+- *Negative:* unsigned binaries/MSI may trigger SmartScreen/Defender warnings; checksum verification relies
+  on the sidecar/zip being distributed together over a trusted channel and does not prove publisher
+  identity.
+- *Negative:* the manifest records the commit that was checked out at build time; the release commit that
+  adds `docs/releases/v<version>.md` is a child of that commit and changes only un-packaged release notes.
+  This is stated in the release notes and verification instructions rather than hidden.
+- *Neutral:* rebuilding the MSI is a separate WiX 3.14 step from the same release commit; it is unsigned
+  and has its own `.sha256` sidecar.
+
+---
+
+## D-063: Release documentation is split by task, and the Stage 15 review uses an unprivileged release-bundle deployment
+
+**Status:** Accepted - **Stage:** 15
+
+**Context.** Stage 15 requires administrator, installation and troubleshooting guides plus a demo
+environment definition, reviewed against a real deployment. `DEPLOYMENT.md` is already a detailed
+deployment runbook (topology, ports, PKI, scripts, verification). The reference host has no elevation in
+the Stage 15 session, no WiX installation and no native PostgreSQL server; only the existing Docker
+development container and loopback release binaries are available.
+
+**Decision.** Task-oriented guides are added: `INSTALLATION.md` (install path + portable evaluation path),
+`ADMINISTRATION.md` (roles, API workflows for accounts/tokens, daily operations, retention, backup/PKI,
+maintenance), `TROUBLESHOOTING.md` (symptom-driven diagnosis) and `RELEASES.md` / release notes; existing
+`DEPLOYMENT.md` stays the deep deployment runbook and is cross-linked. The demo environment is defined in
+`DEMO_ENVIRONMENT.md` as the Stage 14 scripted acceptance harness plus a portable release-bundle evaluation
+path. For the Stage 15 documentation review, the guides are exercised on Windows against a **fresh
+unprivileged release-bundle deployment** (extracted release bundle, scratch PostgreSQL database, fresh
+`krida-server init` PKI, foreground release server on loopback TLS, `krida-bootstrap.exe` owner, real
+`krida-agent.exe console` enrolment with a copied CA, health/login/dashboard/API checks, and backup via the
+Docker transport where applicable). The elevated service/MSI and native PostgreSQL procedures in the
+guides remain grounded in the Stage 13 elevated evidence and are reported as **Blocked** for re-review in
+Stage 15, not claimed as re-executed.
+
+**Consequences.**
+
+- *Positive:* an operator has a clear install-to-maintenance path without reading a single runbook; the
+  simple evaluation/demo flow is reproducible on any workstation without admin rights.
+- *Negative:* the Stage 15 review does not re-run elevated install/uninstall/MSI or native PostgreSQL
+  backup/restore; those limitations stay visible in [PROJECT_STATUS.md](PROJECT_STATUS.md) and
+  [SUPPORT.md](SUPPORT.md).
+- *Neutral:* `krida-cli` remains a planned layout name only; administration workflows use
+  `krida-bootstrap.exe`, the server CLI, the HTTP API and the dashboard.
+
+---
+
+## D-064: v1.0.0 support is best effort with explicit exclusions
+
+**Status:** Accepted - **Stage:** 15
+
+**Context.** The product is being released commercially for the first time while several capabilities are
+deliberately absent or unverified (notifications, user-management UI, password reset, mobile app, signing,
+multi-machine LAN evidence, physical USB evidence, native PostgreSQL path, AT/cross-browser coverage). A
+support statement that implied more would mislead venues and create expectations the small team cannot
+meet.
+
+**Decision.** `SUPPORT.md` states: current release and immediately preceding MINOR line supported best
+effort; no SLA or response commitment unless separately agreed in writing; non-security issues via GitHub
+issues and security reports privately via GitHub Security Advisories; v1.0.0 exclusions are listed
+explicitly and reference `PROJECT_STATUS.md` known limitations. `SECURITY.md` disclosure text is updated
+for v1.0.0 with a best-effort acknowledgement target (five business days) and no public issue path.
+Known limitations remain part of the supported baseline until release notes state otherwise.
+
+**Consequences.**
+
+- *Positive:* expectations match what was built and tested; operators know which workflows are API-only and
+  which deployment/verification paths were not exercised on the reference host.
+- *Negative:* some venue requests (SMS/e-mail alerts, mobile app, password reset, signing) will receive a
+  "not in v1.0.0" answer and may require a later stage or separate agreement.
+- *Neutral:* no contractual commitment is created by the documentation.
+
+---
+
+## D-065: Mobile companion is a design-only future consumer of the existing API
+
+**Status:** Accepted - **Stage:** 15
+
+**Context.** Stage 15 asks for a documented future mobile architecture with **no application built or
+claimed**. The server's auth, RBAC, TLS pinning model and LAN-first constraint directly shape what a phone
+client can and cannot do; in particular a private venue CA is not automatically trusted by mobile apps,
+mobile push requires internet/cloud services contrary to the product principle, and customers have no
+accounts.
+
+**Decision.** [MOBILE_ARCHITECTURE.md](MOBILE_ARCHITECTURE.md) documents the future companion as an
+owner/manager consumer of the existing `/api/v1` REST and WebSocket contracts with server-side RBAC
+unchanged. It records two unselected client options (thin native/cross-platform app vs responsive/PWA),
+venue-CA pinning and certificate-fingerprint confirmation, OS-keystore session storage, no embedded
+secrets, no customer app, no remote-control/hidden capability, no background push claim without internet,
+phased delivery (design, read-only, alert triage, sessions, hardening), open questions and the explicit
+status that **nothing is implemented or claimed**.
+
+**Consequences.**
+
+- *Positive:* future mobile work has a security and compatibility starting point without expanding v1.0.0
+  scope; no mobile-only server endpoints or cloud dependencies are introduced.
+- *Negative:* there is no mobile alerting while an app/browser is closed; venues must keep watching the
+  dashboard for v1.0.0.
+- *Neutral:* choosing native vs PWA and any non-cookie auth flow requires a future roadmap stage and
+  security review.

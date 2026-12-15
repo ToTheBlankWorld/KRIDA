@@ -21,7 +21,7 @@ name = "krida-bootstrap"
 path = "src/bin/krida-bootstrap.rs"
 
 [dependencies]
-krida-core = { version = "0.1.0", path = "../krida-core" }
+krida-core = { version = "1.0.0", path = "../krida-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }

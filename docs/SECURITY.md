@@ -593,7 +593,7 @@ existing runtime and outbound client and opens no listener — and was checked a
 | Simulator token handling | Unit tests: tokens are trimmed and truncated to the agent count; too few or duplicate tokens are refused; an unknown flag is rejected before files are touched | **Passed** |
 | Live TLS listener | Release server started with `krida-server init` venue PKI on `127.0.0.1:18443`; `/healthz` over TLS → `200` with `Strict-Transport-Security: max-age=31536000`; simulated agents authenticated with the single-use tokens and pinned `venue-ca.pem` | **Passed** |
 | Per-address budget still applies to simulated agents | Each simulated PC bound its own `127.0.0.1 + i`; 100-agent runs produced 100.7 req/s with zero `429` responses | **Passed** (by construction and observation) |
-| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** — triaged and carried in `PROJECT_STATUS.md` §18; closed in Stage 13 (§12.1 Stage 13 table) |
+| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** - triaged and carried in `PROJECT_STATUS.md` §19; closed in Stage 13 (§12.1 Stage 13 table) |
 
 Stage 13 added the installer and server service host. Its security surface was exercised elevated on
 Windows (`PROJECT_STATUS.md` §15.4):
@@ -610,7 +610,7 @@ Windows (`PROJECT_STATUS.md` §15.4):
 | Reinstall preserves identity | CA cert/key and server leaf/key hashes unchanged across reinstall; service health after reinstall | **Passed** |
 | Deployment scripts keep credentials out of transcripts | Installer takes URL from parameter/environment, never prints it; AST parse and non-elevated refusal checks passed | **Passed** |
 | Dependency policy | `cargo deny check`: `advisories ok, bans ok, licenses ok, sources ok`; `CDLA-Permissive-2.0` allow-listed, `RUSTSEC-2026-0543` reviewed ignore (D-059) | **Passed** |
-| Code signing of MSI | No Authenticode signature; integrity via SHA-256 sidecar only | **Not implemented** — accepted risk in `PROJECT_STATUS.md` §18 |
+| Code signing of MSI | No Authenticode signature; integrity via SHA-256 sidecar only | **Not implemented** - accepted risk in `PROJECT_STATUS.md` §19 |
 
 Stage 14's acceptance harness exercises the real server and agent security path end to end on one host
 (`PROJECT_STATUS.md` §16.4, `END_TO_END_ACCEPTANCE.md`):
@@ -624,7 +624,21 @@ Stage 14's acceptance harness exercises the real server and agent security path 
 | Dashboard session and live channel | The browser signs in through the login form, receives the session cookie and a single-use WebSocket ticket; `alert.created`/`alert.updated` frames arrive on the open socket without reload | **Passed** |
 | Browser certificate verification | The test driver launches Edge/Chrome with `--ignore-certificate-errors` because the ephemeral venue CA is not installed in the test account's trust store | **Not tested** in the browser; agent pinning and `curl --cacert` verification **Passed** (documented harness caveat, D-060) |
 
-### 12.2 Still planned, after Stage 14
+Stage 15 added the release packaging/verification scripts and the commercial-readiness guides. No runtime
+code changed, but the release scripts and documentation are part of the security boundary because a
+tampered bundle or leaked credential in shipped docs would undermine every control above
+(`PROJECT_STATUS.md` §17):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Release bundle is built only from the expected clean tree | `build-release.ps1` refuses a dirty working tree without `-AllowDirty`, missing/forbidden inputs and a version mismatch before staging; `test-release-scripts.ps1` drives wrong-version and dirty-tree refusal | **Passed** |
+| Release artefacts are deterministic | Two builds from the same tree to the same and to different output roots produce byte-identical zip SHA-256 values; fixed entry timestamps and sorted paths | **Passed** |
+| Tampered bundles are rejected | `verify-release.ps1` and negative tests reject a modified file, an unlisted file, a missing file, a corrupt manifest, a forbidden `.key` file and a corrupt `.sha256` sidecar | **Passed** |
+| No credentials or forbidden artefacts in release tooling, docs or bundles | AST parse of all release/deploy/package scripts; credential-shape scan over the Stage 15 docs and scripts; verifier rejects forbidden extensions/names, `.git`, private-key markers and cert/key/database/env/log files | **Passed** |
+| Release review uses least-privilege steps and validates server-side access | Fresh extracted bundle, scratch PostgreSQL database, fresh PKI, release server over loopback TLS, bootstrap owner, login via cookie jar, unauthorised user administration refused (`401` unauthenticated, `403` manager), single-use enrolment token marked `used` after one real agent enrolled, backup sidecar written and restore verified | **Passed** (34/34 checks) |
+| Elevated service/MSI and native PostgreSQL paths re-reviewed in Stage 15 | Session is unprivileged, WiX is not installed and no native PostgreSQL server exists on the review host; these paths remain grounded in the Stage 13 elevated evidence | **Blocked** - not re-executed in Stage 15 |
+
+### 12.2 Still planned, after Stage 15
 
 - Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
 - Agent impersonation sweep as a single test: missing, malformed, revoked and cross-PC credentials.
@@ -635,6 +649,7 @@ Stage 14's acceptance harness exercises the real server and agent security path 
 - Concurrency sweeps for the register assignment and the second-live-session race.
 - Real multi-machine LAN deployment and firewall/router testing; real-LAN transport measurement.
 - An automated, unattended deployment verification path (the Stage 13 scripts require UAC elevation).
+- Authenticode/code signing for release binaries and the MSI, and a signed update channel.
 - A CI workflow (blocked: the push token lacks the `workflow` scope), which is where
   `cargo-audit`, `cargo-deny` and the source scans belong. Until then the scans run as part of
   `cargo test`, which is strictly weaker: a developer who does not run the suite does not run them.
@@ -656,13 +671,19 @@ Every administrative security action is recorded in the audit log, which is the 
 
 ## 14. Vulnerability disclosure
 
-KRIDA does not yet have a production release, so no version is currently supported for production use.
+KRIDA v1.0.0 is the current supported release and the support window is stated in
+[SUPPORT.md](SUPPORT.md). Security reports are handled on a best-effort basis with a target of
+acknowledging within **five business days**; no contractual response or resolution time applies unless
+separately agreed in writing.
 
 **Do not open a public issue for a security defect.** Report privately via GitHub Security Advisories:
 
     https://github.com/ToTheBlankWorld/KRIDA/security/advisories/new
 
-Include the affected component and version, reproduction steps, and your impact assessment. Acknowledgement and triage targets will be published with the first supported release; until then, every report is acknowledged and investigated as capacity allows.
+Include the affected component and version, reproduction steps, and your impact assessment. Do not attach
+real venue credentials, database dumps, `server.env`, `agent.toml`, `credential.bin` or private keys to a
+report; redact them. Public disclosure is coordinated with the maintainers after a fix or mitigation is
+available. There is no bug-bounty payment programme.
 
 ---
 
@@ -673,9 +694,9 @@ These are known and explicitly accepted for the current stage.
 | Risk | Rationale | Revisit |
 | --- | --- | --- |
 | Administrative access to a gaming PC allows stopping the agent | Inherent to user-mode endpoint agents; tampering becomes an `agent_unresponsive` signal | S03, S12 |
-| Single-venue data model | Matches the product; multi-tenant isolation is not assumed | S15 |
-| Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery. Stage 13 delivers an unsigned MSI with a SHA-256 sidecar; signed update delivery is still outstanding | S15 |
-| Unsigned agent MSI and operator-verified checksum | SmartScreen/Defender may warn until code signing is available; operators must verify the SHA-256 sidecar before installing. Signing is a release-readiness item, not a missing control inside the package | S15 |
+| Single-venue data model | Matches the product; multi-tenant isolation is not assumed | v1.0.0 - documented as unsupported in `SUPPORT.md` |
+| Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery. Stage 13 delivers an unsigned MSI with a SHA-256 sidecar; signed update delivery is still outstanding | v1.0.0 - documented in `SUPPORT.md`/`VERSIONING.md` |
+| Unsigned agent MSI and operator-verified checksum | SmartScreen/Defender may warn until code signing is available; operators must verify the SHA-256 sidecar before installing. Signing is a release-readiness item, not a missing control inside the package. Stage 15 extends the same accepted risk to the release bundle zip/binaries (D-062) | v1.0.0 - documented in `SUPPORT.md`; revisit when signing is available |
 | No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S12 |
 | **Plain HTTP on loopback** | Allowed for development only. The listener refuses a non-loopback plaintext bind, so the plaintext case cannot reach the LAN by configuration | S05 — **closed** for LAN use |
 | **The request limiter is in-process and per address** | One server per venue is the deployment unit, so a shared counter would be infrastructure the product does not have. It stops a single address flooding any class; it cannot see a caller that rotates addresses, and it resets on restart. The per-email throttle (below) is the per-account control | S12 — re-examine if a multi-node deployment appears |

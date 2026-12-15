@@ -173,7 +173,7 @@ The script records these explicitly in the evidence JSON rather than omitting th
 | One-hour idle CPU run | **Not tested** | Separate long-running measurement, not part of this acceptance run (Stage 12 measured 0.52 % over 808.5 s) |
 
 Physical five-PC/USB hardware, physical unplug/replug and Android/TalkBack remain open items in
-`PROJECT_STATUS.md` §18.
+`PROJECT_STATUS.md` §19.
 
 ## 8. Defects found in the harness during the stage and fixed
 

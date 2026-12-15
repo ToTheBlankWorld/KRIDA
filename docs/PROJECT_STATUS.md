@@ -3,9 +3,9 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-15 |
-| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14** |
-| In progress | none — Stage 14 is complete except for the items listed in §16.7 |
-| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route now states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10–100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. The packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and Stage 15 (commercial readiness) remains. |
+| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7 |
+| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -30,7 +30,7 @@
 | 12 | Performance and Reliability | **Complete** with stated limitations | Multi-agent simulator inside the real agent binary (D-055), load levels at 10/30/50/100 simulated PCs over TLS, server-kill and PostgreSQL-restart drills with zero event loss, lost-acknowledgement replay test, 10-minute soak and a shorter idle-agent window. §14 |
 | 13 | Installer and Deployment | **Complete** with stated limitations | WiX MSI for the agent (install/uninstall preserved config verified elevated), `KRIDAServer` LocalService service host reading ACL-protected `server.env` with rolling logs, deployment/uninstall scripts and firewall/port verifier, backup/restore verified on fresh databases, LAN naming and certificate guidance. §15 |
 | 14 | End-to-End Demonstration | **Complete** with stated limitations | Reproducible 13-step acceptance harness under `scripts/e2e/`; executed against release server, five real agent runtimes with scripted peripherals, Edge and Chrome browsers, and a scratch database. Evidence, timestamps and deviations in `END_TO_END_ACCEPTANCE.md` and §16 |
-| 15 | Commercial Readiness | Not started | |
+| 15 | Commercial Readiness | **Complete** with stated limitations | Administrator/installation/troubleshooting guides, versioning/upgrade policy, demo environment, support expectations, design-only mobile architecture; deterministic release bundle with manifest and SHA-256 checksums; v1.0.0 tag. Documentation reviewed on a fresh unprivileged release-bundle deployment (34/34 checks); elevated/MSI/native-PostgreSQL re-review **Blocked**; v1.0.0 MSI not rebuilt. §17 |
 
 Stages are listed by the order in the roadmap, which places the server before the agent transport
 (DECISIONS, sequencing note). 04 was therefore built before 02, and 05/06 were pulled forward only as far
@@ -48,7 +48,8 @@ as the server half — the half that can be verified without an agent.
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 119 unit tests across 12 files; gated typecheck, lint, build and bundle budget |
 | Database | Eight migrations apply cleanly from empty to a working schema |
 | Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
-| Deployment | `docs/DEPLOYMENT.md`; `deploy/windows/agent/KridaAgent.wxs` + `scripts/package/build-agent-msi.ps1` (WiX 3.14 MSI, unsigned); `scripts/deploy/` install/uninstall server, deployment test, port/firewall verifier, database backup/restore. Development compose remains for local work |
+| Deployment | `docs/INSTALLATION.md`, `docs/ADMINISTRATION.md`, `docs/TROUBLESHOOTING.md`, `docs/DEPLOYMENT.md`; `deploy/windows/agent/KridaAgent.wxs` + `scripts/package/build-agent-msi.ps1` (WiX 3.14 MSI, unsigned); `scripts/deploy/` install/uninstall server, deployment test, port/firewall verifier, database backup/restore. Development compose remains for local work |
+| Release | `scripts/release/build-release.ps1` (deterministic bundle/zip/manifest/SHA256SUMS/`.sha256`), `verify-release.ps1` (bundle/zip verification), `test-release-scripts.ps1` (positive/determinism/negative suite); `docs/RELEASES.md`, `docs/releases/v1.0.0.md`, `docs/VERSIONING.md`, `docs/DEMO_ENVIRONMENT.md`, `docs/SUPPORT.md`, `docs/MOBILE_ARCHITECTURE.md` (design only); `/dist/` git-ignored, bundles attached to the `v1.0.0` tag/release |
 
 ---
 
@@ -1622,7 +1623,7 @@ linear scan in the hundreds of nanoseconds does not need one.
 | `cargo deny check` | **Failed** — two findings: three `CDLA-Permissive-2.0` crates (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12, pulled by `sqlx-core`) are not on the licence allow-list, and `chrono` triggers the unmaintained advisory. The wildcard path-dependency errors (`krida-agent`, `krida-server` depending on `krida-core` without a version) were fixed in this stage by adding `version = "0.1.0"`; `bans` and `sources` now pass, with duplicate-version warnings only |
 
 No licence allow-list or advisory ignore was added in this stage because each is a supply-chain policy decision, not a
-performance change; both findings are carried in §18.
+performance change; both findings are carried in §19.
 
 ### 14.2 What was implemented
 
@@ -1643,7 +1644,7 @@ performance change; both findings are carried in §18.
   `measure-idle.ps1` (idle agent sampler).
 - **Documentation.** New [PERFORMANCE.md](PERFORMANCE.md); updates to [ARCHITECTURE.md](ARCHITECTURE.md),
   [TESTING_STRATEGY.md](TESTING_STRATEGY.md), [DECISIONS.md](DECISIONS.md) (D-055),
-  [DEVELOPMENT.md](DEVELOPMENT.md), [SECURITY.md](SECURITY.md) and [README.md](README.md).
+  [DEVELOPMENT.md](DEVELOPMENT.md), [SECURITY.md](SECURITY.md) and [README.md](../README.md).
 
 ### 14.3 Functional tests
 
@@ -1657,7 +1658,7 @@ performance change; both findings are carried in §18.
 | Server process killed and restarted mid-run (20 agents, 8.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | PostgreSQL container stopped and restarted mid-run (20 agents, 10.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | 30-agent mixed soak, 600 s | **Passed** — 9 146 delivered + 30 outbox = 9 176 enqueued, 0 failures/duplicates/dropped, DB +9 146 rows, server memory flat |
-| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** — 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run (§17.17) |
+| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** - 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run (§18.17) |
 
 Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
 
@@ -1671,7 +1672,7 @@ Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
 | TLS listener live check: release server with venue PKI over `127.0.0.1:18443`; `/healthz` → `200`, `Strict-Transport-Security` present | **Passed** |
 | TLS wrong CA, expired certificate and hostname mismatch | **Not tested** — unchanged; the load runs used the correct venue CA |
 | Source-address binding cannot bypass the Stage 11 per-address limiter: each simulated PC used a distinct `127.0.0.1 + i`, and no load run received `429` | **Passed** (by construction and observation) |
-| `cargo audit` / `cargo deny check` | **Failed** — triaged and carried; see §14.1 and §18 (`cargo deny check` passed in Stage 13, §15.1) |
+| `cargo audit` / `cargo deny check` | **Failed** - triaged and carried; see §14.1 and §19 (`cargo deny check` passed in Stage 13, §15.1) |
 
 No hidden capability was added: the simulator only drives the existing runtime, mock device source and
 outbound client; it opens no listener.
@@ -1816,13 +1817,13 @@ never printed the database URL.
 | Agent config preserved against tampering/by uninstall | MSI `agent.toml` `NeverOverwrite`/`Permanent`; elevated uninstall left the file in place | **Passed** |
 | No secrets in the repository | `tests/security.rs` credential scan still passes; deployment scripts take the database URL from parameter/environment and keep it out of transcripts | **Passed** |
 | Dependency policy | `cargo deny check` → `advisories ok, bans ok, licenses ok, sources ok`; `cargo audit` triage unchanged | **Passed** (`cargo deny`), **Failed** triaged (`cargo audit`, §5.4.1) |
-| Unsigned package | MSI has no Authenticode signature; SHA-256 sidecar is the integrity check | **Accepted risk**, documented in `DEPLOYMENT.md` and §18 |
+| Unsigned package | MSI has no Authenticode signature; SHA-256 sidecar is the integrity check | **Accepted risk**, documented in `DEPLOYMENT.md` and §19 |
 
 ### 15.5 Performance
 
 **Not applicable** for this stage: the installer and service-host changes add no request-path work,
 and no performance measurement was repeated. Stage 12 figures remain the reference (`PERFORMANCE.md`);
-the deployed-installation real-LAN transport and one-hour idle CPU runs remain open (§18).
+the deployed-installation real-LAN transport and one-hour idle CPU runs remain open (§19).
 
 ### 15.6 Regression
 
@@ -1862,7 +1863,7 @@ are unchanged from Stage 12.
   unsuitable for unattended CI as written.
 - **`cargo audit` is still not green** (unchanged triage); `chrono` is suppressed via a reviewed
   `deny.toml` ignore, not migrated. The one-hour idle CPU run and all other Stage 12/13 carry-overs
-  remain as listed in §18.
+  remain as listed in §19.
 
 ---
 
@@ -1999,7 +2000,162 @@ passed 155/155. The failure and its fix are recorded rather than hidden.
 
 ---
 
-## 17. Known limitations
+## 17. Stage 15 verification results
+
+### 17.1 Quality gate
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | **Passed** |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** |
+| `cargo test --workspace --features krida-server/integration` | **Passed** - 393 passed, 3 ignored, 0 failed (krida-agent 113 passed / 1 ignored, krida-core 124, krida-server 88 / 2 ignored, engine 18, HTTP 44, security 5, doctest 1) |
+| `cargo build --workspace --release` | **Passed** |
+| Web gates (`typecheck`, `lint`, `test`, `build`, `bundle:check`) | **Passed** - 12 files / 119 tests, bundle 199.8 KiB JS (budget 210), 7.2 KiB CSS (budget 20), 160.2 KiB entry (budget 180) |
+| `cargo deny check` | **Passed** - `advisories`, `bans`, `licenses`, `sources` all ok |
+| `cargo audit` | **Failed** - unchanged triage from Stage 02: `libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071 absent from the built graph; `chrono` RUSTSEC-2026-0543 unmaintained with no fixed release (§5.4.1) |
+| Release script test suite (`scripts/release/test-release-scripts.ps1`) | **Passed** - 24/24 checks: AST parse of 11 scripts; credential-shape scan of 11 Stage 15 doc/script files; build/verify; same- and cross-output-root zip SHA-256 equality; tamper/unlisted/missing/corrupt-manifest/forbidden-`.key`/corrupt-sidecar rejections; wrong-version build fails before staging; wrong expected version rejected |
+| `git diff --check` and secret scan | **Passed** - no whitespace errors; `no_credential_shaped_string_is_committed` passes; release test scan finds no credential-shaped strings in the new docs/scripts |
+| Documentation review deployment (release scripts stage) | **Passed** - 34/34 checks on a fresh unprivileged release-bundle deployment (§17.3) |
+
+### 17.2 What was implemented
+
+- **Version 1.0.0 across all declared sources.** Root, agent and server `Cargo.toml` + `Cargo.lock`,
+  `web/package.json` and the `build-agent-msi.ps1` default were bumped from the development version to
+  `1.0.0`. `/healthz` reports `version: "1.0.0"` and `protocol_version: 1`.
+- **Release tooling under `scripts/release/` (D-062):**
+  - `build-release.ps1` packages the prebuilt release binaries (`bin/krida-server.exe`,
+    `bin/krida-bootstrap.exe`, `bin/krida-agent.exe`), built dashboard (`web/`), agent configuration
+    example, deployment/packaging/release scripts, WiX source, top-level docs and licence into
+    `dist/release/krida-v1.0.0-windows-x64/`; writes `RELEASE-MANIFEST.json`, sorted per-file
+    `SHA256SUMS.txt` and a deterministic zip plus `.sha256` sidecar. It refuses a dirty tree unless
+    `-AllowDirty`, a version mismatch, missing inputs and forbidden key/certificate/database/env/log
+    files. Release notes under `docs/releases/` are deliberately outside the bundle to avoid hash
+    circularity.
+  - `verify-release.ps1` verifies the zip sidecar and safe entry paths, extracts and checks every
+    checksum, unlisted/missing files, manifest fields, required files, forbidden extensions/names and
+    private-key markers.
+  - `test-release-scripts.ps1` drives the positive, determinism and negative cases (24 checks) and is
+    re-runnable without editing sources.
+- **Documentation (D-061 to D-065).** New `INSTALLATION.md`, `ADMINISTRATION.md`,
+  `TROUBLESHOOTING.md`, `VERSIONING.md`, `DEMO_ENVIRONMENT.md`, `SUPPORT.md`, `RELEASES.md` and the
+  design-only `MOBILE_ARCHITECTURE.md` (no application is built or claimed). `DEPLOYMENT.md` remains the
+  detailed runbook. Updated `README.md`, `ARCHITECTURE.md` §12, `SECURITY.md` §12.1/§14/§15,
+  `TESTING_STRATEGY.md` §3.14, `DEVELOPMENT.md`, `PROJECT_ROADMAP.md` §18, this document and new ADR
+  D-061 to D-065.
+- **Release notes:** `docs/releases/v1.0.0.md` (not inside the bundle) records the final artefact name,
+  SHA-256, size, verification procedure and known limitations. `RELEASE-MANIFEST.json` records the clean
+  parent commit (the release-notes commit changes only that un-packaged file; D-062).
+- **Git hygiene:** `/dist/` added to `.gitignore`; release build outputs are never committed.
+- **No product runtime code changed.** The work is packaging, versioning, documentation and verification
+  tooling; the accepted no-hidden-capability rule is unchanged.
+
+### 17.3 Functional verification
+
+**Release scripts (`test-release-scripts.ps1`, 2026-12-15, Windows 11 10.0.26300 x64, Windows
+PowerShell 5.1).** 24/24 checks passed: all 11 release/deploy/package scripts parsed by the PowerShell
+AST; the credential scan found no credential-shaped strings in the 11 Stage 15 documentation/script
+files; a valid build produced the bundle, zip and sidecar; `verify-release.ps1` accepted both the zip and
+the bundle directory; a rebuild into the same output root and into a separate output root produced
+identical zip SHA-256 values and identical `SHA256SUMS.txt`; tampered listed file, unlisted file, missing
+required file, corrupt manifest, forbidden `.key` file and corrupt zip sidecar were each rejected
+non-zero; a wrong requested version failed the build before staging anything; a wrong expected version
+was rejected by the verifier. The verifier reported 68 listed files, no unlisted files, no forbidden
+key/certificate/database/env/log files, no private-key markers.
+
+**Documentation review against a real deployment (fresh unprivileged release-bundle deployment).** Run
+on 2026-12-15 on Windows 11 10.0.26300 x64 as a non-elevated user (`ares\ares`), using the release
+bundle built from the working tree with `-AllowDirty` for review only, PostgreSQL 16.16 in the
+`krida-postgres-dev` Docker container on `127.0.0.1:5432`, and a scratch database `krida_s15_review`.
+The 34 checks all passed:
+
+| Area reviewed against the guides | Evidence | Status |
+| --- | --- | --- |
+| Release bundle and zip | `verify-release.ps1 -ZipPath ... -Version 1.0.0` accepted the review zip; extracted bundle contains the required guides; scratch DB created | **Passed** |
+| Venue PKI | `krida-server init <dir>` with `KRIDA_TLS_NAMES=localhost,127.0.0.1` created `venue-ca.pem`, `venue-ca.key`, `server.pem`, `server.key` and printed the CA fingerprint | **Passed** |
+| Release server over TLS | Foreground release server on `https://127.0.0.1:18443` with bundle `web/`; `/healthz` over the venue CA returned `{"product":"KRIDA","protocol_version":1,"status":"ok","version":"1.0.0"}` | **Passed** |
+| First owner bootstrap | `krida-bootstrap.exe` created the owner; a second run refused with "already exist" | **Passed** |
+| Login, session and RBAC | Owner login set the cookie; `/api/v1/auth/me` returned role `owner`; owner created a manager; user list returned both; manager login succeeded; manager `GET /api/v1/users` returned `403`; unauthenticated request returned `401` | **Passed** |
+| Enrolment token and real agent | Owner issued a single-use token; `krida-agent.exe console --data-dir <scratch>` with copied CA and extracted `agent.toml.example` enrolled as `PC-REVIEW` (`agent_version: 1.0.0`, status online); `credential.bin` written; token state reported `used`; `agent.toml` still contained the token line (no silent rewrite) | **Passed** |
+| Dashboard, policy, audit | `/` returned `200` HTML; the referenced hashed JS asset returned `200`; `/api/v1/settings/policy` readable; `/api/v1/audit` showed `user.bootstrap`, `user.create` and `enrollment_token.create` | **Passed** |
+| Agent probe | `krida-agent.exe probe --data-dir <scratch>` reported `enrolment: enrolled`, a PC id, outbox events and health snapshot | **Passed** |
+| Backup and restore | `backup-database.ps1 -DockerContainer krida-postgres-dev ...` produced the dump and `.sha256` sidecar; `restore-database.ps1 ... -RecreateDatabase` restored into a fresh database with 2 users / 1 PC / 1 token | **Passed** |
+| Logs and cleanup | `krida-server` daily log written under `KRIDA_LOG_DIR`; scratch databases and test processes cleaned up | **Passed** |
+
+The documentation review also confirmed the guide's corrected facts: the agent does not rewrite
+`agent.toml` after enrolment and keeps warning while `enrollment_token` remains; PC revocation is an API
+call; unauthenticated and insufficient-role API calls are refused server-side; `venue-ca.key` is not
+readable by `LocalService` in the fresh `krida-server init` output. The elevated service install/uninstall,
+MSI build/install and native PostgreSQL paths were **not** re-executed and remain **Blocked** (§17.7).
+
+### 17.4 Security verification
+
+The Stage 15 attack surface is the release supply chain, shipped documentation and the review
+deployment; the full matrix is in [SECURITY.md](SECURITY.md) §12.1 (Stage 15 block). Summary:
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Clean-tree and version guard | `build-release.ps1` refuses a dirty tree without `-AllowDirty`, missing/forbidden inputs and a mismatched `-Version` before staging; negative tests confirm nothing is staged on the wrong-version path | **Passed** |
+| Deterministic artefacts | Same tree built to the same and a separate output root produces byte-identical zip SHA-256 and `SHA256SUMS.txt` | **Passed** |
+| Tamper and forbidden-artefact rejection | Modified listed file, unlisted file, missing file, corrupt manifest, forbidden `.key` file and corrupt `.sha256` sidecar each rejected non-zero by `verify-release.ps1` / `test-release-scripts.ps1`; verifier rejects private-key markers and forbidden extensions/names | **Passed** |
+| Credential hygiene in new docs/scripts | 11 release/deploy/package scripts parsed; 11 Stage 15 documentation/script files scanned for credential shapes with no findings; tracked-file credential scanner in `cargo test` passes | **Passed** |
+| Server-side authorisation in the review deployment | Unauthenticated `/api/v1/users` → `401`; manager `/api/v1/users` → `403`; single-use token marked `used` after one enrolment; bootstrap refuses a second owner; `venue-ca.key` not readable by `LocalService` in fresh PKI output | **Passed** |
+| Secrets in storage/logs | Review used only scratch databases, temporary PKI/cookies/agent data under `%TEMP%`, no credentials in commands/evidence; backup sidecar written; scratch databases dropped | **Passed** |
+| Elevated service/MSI and native PostgreSQL re-review | Session unprivileged; no WiX 3.14 binaries installed; no native PostgreSQL server/pg_dump/pg_restore available; review ran the foreground release server and Docker-transport backup/restore only | **Blocked** - grounded in Stage 13 elevated evidence |
+| Release artefact signing | No Authenticode signing certificate; release zip/binaries and MSI remain unsigned; integrity is the SHA-256 sidecar + verifier | **Not implemented** - accepted risk (D-062, `SUPPORT.md`) |
+
+### 17.5 Performance
+
+Stage 15 changed no runtime code or runtime defaults. The full workspace and web suites were re-run and
+the test counts are unchanged. Release packaging/verification timings were not recorded because they are
+a one-off operator step and not a product performance path. The Stage 12/14 performance findings
+(one-hour idle CPU window, real-LAN transport, per-batch latency distribution, multi-hour soak,
+dashboard/live-channel load) remain open and unchanged; see [PERFORMANCE.md](PERFORMANCE.md) §9.
+
+### 17.6 Regression and defects
+
+The full workspace suite, release build, web gates, `cargo deny check` and release-script suite were
+re-run on the final tree; results are in §17.1. No existing test was weakened and no test was removed.
+
+- **Release tooling defect fixed during the stage:** the six deploy/package/release PowerShell scripts
+  initially resolved `$PSScriptRoot` in `param()` defaults, which is empty under Windows PowerShell 5.1;
+  `RepoRoot` is now resolved inside the script body. The AST parse and all script tests pass.
+- **Documentation accuracy fixes from the source/review pass:** corrected that the agent does **not**
+  rewrite `agent.toml` (it warns while `enrollment_token` remains); corrected that PC revocation is
+  API-only (no dashboard button); corrected `venue-ca.key` custody wording (Administrators/SYSTEM/owner
+  rights; not `LocalService`); corrected 401 handling (credential file removed, then re-enrol if token
+  remains or terminal `Rejected` until restart); corrected `RELEASES.md` to state v1.0.0 MSI was not
+  built because WiX was unavailable on the host.
+- **No runtime defects were found or introduced**; the version bump was checked through `/healthz` and
+  the release review deployment.
+
+### 17.7 What is not tested or blocked in this stage
+
+- **Blocked - elevated service/MSI re-review:** the Stage 15 session is not elevated; the guide steps
+  for `install-server.ps1`/`uninstall-server.ps1` service install/uninstall, `KRIDAServer` service
+  startup/ACLs/firewall and the MSI lifecycle were not re-run in Stage 15. They remain grounded in the
+  Stage 13 elevated evidence (§15.3-§15.5).
+- **Blocked - agent MSI build/install for v1.0.0:** WiX 3.14 (`candle.exe`, `light.exe`,
+  `WixUtilExtension.dll`) is not installed on the host and no MSI was produced. The v1.0.0 release
+  publishes the release bundle only; `KridaAgent-1.0.0-x64.msi` can be built from the bundle when WiX
+  is available. The Stage 13 MSI was built at the earlier development version (`KridaAgent-0.1.0-x64.msi`).
+- **Blocked - native PostgreSQL re-review:** no native PostgreSQL 16 server, `krida_app` role or native
+  `pg_dump`/`pg_restore` binaries are available to the unprivileged session; backup/restore was exercised
+  through the Docker transport only, on two small fresh scratch databases.
+- **Not tested - carried from earlier stages:** physical five-PC venue LAN, physical USB unplug/replug
+  and port change, real-LAN transport measurement, non-loopback TLS hostname/expiry test, Firefox/WebKit
+  rendering, NVDA/TalkBack assistive-technology pass, one-hour idle CPU measurement, multi-hour soak,
+  dedicated dashboard/live-channel under-load measurement, hub correlation/desk check on real hardware,
+  native PostgreSQL deployment/backup/restore and MSI signing/upgrade.
+- **Not tested - final artefact verification timing:** the final clean-tree release zip is built after
+  this status document is committed; its exact SHA-256, size and verification result are recorded in
+  `docs/releases/v1.0.0.md` (outside the bundle) and in the release report.
+- **Not implemented - code signing:** release binaries, zip and MSI are unsigned; SmartScreen/Defender
+  may warn. Integrity relies on distributing the `.sha256` sidecar together with the zip through a
+  trusted channel and running `verify-release.ps1`.
+
+---
+
+## 18. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
@@ -2154,85 +2310,133 @@ passed 155/155. The failure and its fix are recorded rather than hidden.
 55. **Raw Stage 14 evidence is kept outside version control.** It contains ephemeral session cookies,
     WebSocket ticket URLs and machine paths; only the evidence summary, hashes and screenshot list are
     published in `END_TO_END_ACCEPTANCE.md`.
+56. **Release artefacts are unsigned.** The v1.0.0 release zip, extracted binaries and any MSI built from
+    the bundle have no Authenticode signature; SmartScreen/Defender may warn. Integrity rests on the
+    SHA-256 sidecar + `verify-release.ps1` obtained through a trusted channel, not publisher identity
+    (D-062, `SUPPORT.md`).
+57. **The Stage 15 documentation review is unprivileged and partial.** It exercised the fresh
+    release-bundle deployment in foreground emulation over loopback TLS with Docker-transport
+    PostgreSQL; elevated service installation/removal, firewall/ACL checks and the native PostgreSQL
+    paths were **Blocked** and remain evidenced only by Stage 13. A venue deploying the service path is
+    the first to exercise those guide sections on a clean elevated machine.
+58. **No v1.0.0 agent MSI artefact was produced.** WiX 3.14.1 is not installed on the release host, so
+    the release publishes only `krida-v1.0.0-windows-x64.zip`; the MSI build script's default version is
+    `1.0.0`, but the last built MSI artefact is the Stage 13 `0.1.0` package. Operators who want an MSI
+    must build it from the release bundle with WiX 3.14.1.
+59. **The release manifest records the parent commit.** `RELEASE-MANIFEST.json` records the clean
+    commit that was checked out when the bundle was built; the release-notes commit that follows changes
+    only `docs/releases/v1.0.0.md`, which is excluded from the bundle (D-062, `VERSIONING.md`).
+60. **`build-release.ps1` packages, it does not compile.** Operators rebuilding a bundle must first run
+    `cargo build --workspace --release` and the web build; the script validates the expected binaries
+    and `web/dist/index.html` and fails if any input is missing.
+61. **There is no automated documentation build or published HTML site.** Guides are Markdown in the
+    repository/bundle; `docs/releases/v1.0.0.md` is not inside the zip to avoid checksum circularity,
+    and the release zip must be attached to the tag/release separately (not committed to git).
+62. **Support is best effort with no SLA.** No contractual response/resolution time or payment channel
+    applies unless separately agreed; several venue-requested capabilities (external notifications,
+    dashboard user/password administration, mobile app, signing) are explicitly not in v1.0.0 (D-064,
+    `SUPPORT.md`).
 
 ---
 
-## 18. Open items carried forward
+## 19. Open items carried forward
 
-No open item in this table was closed outright by Stage 14; items targeted at 14 are carried into Stage 15
-and their target is updated to 15.
+No product-defect item in this table was closed outright by Stage 15; items targeted at 15 were not
+re-run by the unprivileged documentation review and are carried as **post-1.0.0** with their targets
+updated below. The Stage 15 deliverables (guides, release tooling, checksums and tag) are complete, but
+the v1.0.0 release inherits every unresolved limitation listed in §18.
 
 | Item | Severity | Target |
 | --- | --- | --- |
 | Automated venue CA rollover (custody, `rotate-server` and agent re-enrolment documented in `DEPLOYMENT.md` §6) | Medium — replacing the CA still requires fleet re-enrolment | later |
 | `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — neither crate is in the built graph (§7.7) | 04 follow-up |
 | `chrono` migration to clear RUSTSEC-2026-0543 | Low — currently a reviewed `deny.toml` ignore (D-059); no fixed release | later |
-| Heartbeat latency investigation | Low (capacity is sufficient) | 15 |
-| Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | 15 |
-| Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 15 |
-| Real-LAN transport measurement | Medium — loopback only so far (100 simulated PCs at Stage 12) | 15 |
+| Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
+| Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
+| Server-driven credential expiry | Low - agent-driven rotation covers the compliant case | post-1.0.0 |
+| Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
-| Static asset compression (`Content-Encoding`) | Medium — 583 KiB cold vs 173 KiB gzipped | 15 |
-| Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 15 |
-| `fleet.changed` delivery on a subscribed socket | Low — publish and parse are covered, the round trip is not | 15 |
-| Concurrent assignment of one asset (row lock not raced) | Low — `FOR UPDATE` is the mechanism, not a proven race | 15 |
-| Concurrent session start on one PC | Low — a partial unique index settles it; two simultaneous inserts were never driven | 15 |
+| Static asset compression (`Content-Encoding`) | Medium - 583 KiB cold vs 173 KiB gzipped | post-1.0.0 |
+| Live channel caps under load (64 sockets, 1 024 tickets) | Low - bounds exist, not driven | post-1.0.0 |
+| `fleet.changed` delivery on a subscribed socket | Low - publish and parse are covered, the round trip is not | post-1.0.0 |
+| Concurrent assignment of one asset (row lock not raced) | Low - `FOR UPDATE` is the mechanism, not a proven race | post-1.0.0 |
+| Concurrent session start on one PC | Low - a partial unique index settles it; two simultaneous inserts were never driven | post-1.0.0 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
-| Assistive-technology pass (NVDA/TalkBack) | Medium — semantics built, not AT-verified | 15 |
-| Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 15 |
-| `tamper_suspected` has a rule and no producer | Low — the row is inert until inventory rules exist | later |
-| Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 15 |
+| Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
+| Cross-browser verification (Firefox, WebKit) | Low - Chromium only so far | post-1.0.0 |
+| `tamper_suspected` has a rule and no producer | Low - the row is inert until inventory rules exist | later |
+| Alert engine measured on a debug build only | Low - 26 ms median is a floor, not a capacity claim | post-1.0.0 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
 | A desk check has never run against a physical PC | Medium — the fixture fleet supplied the devices; no real rental with a real unplug | 02/03 follow-up |
 | The heartbeat session notice has no consumer | Low — the wire contract is tested; no agent UI displays it | agent UI stage |
 | Sessions record no price, so there is no billing | Low — duration and end reason are recorded; invoices are not a feature | later |
 | Bluetooth identity resolution | Low | 03 follow-up |
-| One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low — budget open, tick/enumeration review if confirmed | 15 |
-| Outbox compaction (high-water budget documented: ~38 MiB at the 50 000-event cap) | Low — space is never returned | 15 |
+| One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low - budget open, tick/enumeration review if confirmed | post-1.0.0 |
+| Outbox compaction (high-water budget documented: ~38 MiB at the 50 000-event cap) | Low - space is never returned | post-1.0.0 |
 | CI on GitHub | Medium | as soon as credentials allow |
-| Export truncation beyond the disclosed cap | Low — the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | 15 |
-| Health history has no release-build or multi-reader measurement | Low — 124 ms worst sample on debug | 15 |
-| No agent on real hardware has sent a health sample | Medium — wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
-| Per-batch latency distribution under load | Medium — Stage 12 proved completion/loss only | 15 |
-| Dropped TCP while the server stays healthy; socket reconnect during ticket redemption | Medium — recovery drills covered process/DB restarts only | 15 |
-| Database failure during a maintenance sweep | Low — only active-ingestion restart was drilled | 15 |
-| Multi-hour soak (mixed and idle) | Low — 10 min mixed / 13.5 min idle in Stage 12 | 15 |
-| Dashboard list and live-channel latency under fleet load | Medium — Stage 12 load had no dashboard client | 15 |
-| Native PostgreSQL deployment, dedicated `krida_app` role, native `pg_dump`/`pg_restore` path and scheduled backup task | Medium — Stage 13 verified the Docker-transport path on fresh databases | 15 |
-| Agent MSI code signing and in-place major-upgrade run | Medium — package is unsigned; `-UpgradeMsiPath` was not run | 15 |
-| Real multi-machine venue LAN deployment and non-loopback TLS name/hostname/expiry test | Medium — Stage 13 verified single-host loopback only | 15 |
+| Export truncation beyond the disclosed cap | Low - the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | post-1.0.0 |
+| Health history has no release-build or multi-reader measurement | Low - 124 ms worst sample on debug | post-1.0.0 |
+| No agent on real hardware has sent a health sample | Medium - wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
+| Per-batch latency distribution under load | Medium - Stage 12 proved completion/loss only | post-1.0.0 |
+| Dropped TCP while the server stays healthy; socket reconnect during ticket redemption | Medium - recovery drills covered process/DB restarts only | post-1.0.0 |
+| Database failure during a maintenance sweep | Low - only active-ingestion restart was drilled | post-1.0.0 |
+| Multi-hour soak (mixed and idle) | Low - 10 min mixed / 13.5 min idle in Stage 12 | post-1.0.0 |
+| Dashboard list and live-channel latency under fleet load | Medium - Stage 12 load had no dashboard client | post-1.0.0 |
+| Native PostgreSQL deployment, dedicated `krida_app` role, native `pg_dump`/`pg_restore` path and scheduled backup task | Medium - Stage 13 verified the Docker-transport path on fresh databases; Stage 15 review used Docker transport only | post-1.0.0 |
+| Agent MSI code signing and in-place major-upgrade run | Medium - package is unsigned; `-UpgradeMsiPath` was not run; v1.0.0 MSI was not built (WiX unavailable) | post-1.0.0 |
+| Real multi-machine venue LAN deployment and non-loopback TLS name/hostname/expiry test | Medium - Stage 13 verified single-host loopback only | post-1.0.0 |
 | Unattended deployment verification in CI | Low — scripts require UAC elevation and a clean machine | as soon as credentials allow |
 
 Closed by Stage 11: rate limiting on agent and operator routes (the token-bucket limiter) and request size
 limits on ingestion (the 512 KiB cap). Both were High/Medium in this table and are now enforced rather than
-planned; the residual limits of the in-process limiter are §17.8 and §17.9.
+planned; the residual limits of the in-process limiter are §18.8 and §18.9.
 
 Closed by Stage 13: the dependency-policy decision (`CDLA-Permissive-2.0` allow-listed, `RUSTSEC-2026-0543`
 reviewed ignore, `cargo deny check` passes — D-059) and venue CA custody/leaf-rotation guidance with the
 `rotate-server` command (`DEPLOYMENT.md` §6); automated CA rollover remains open. The remaining items
 originally listed for Stage 13 were outside the installer scope and are carried to Stage 14/15.
 
-Closed by Stage 14: the reproducible acceptance harness now exists (`scripts/e2e/`) and executed steps 1–13
+Closed by Stage 14: the reproducible acceptance harness now exists (`scripts/e2e/`) and executed steps 1-13
 with timestamped evidence on the release server, five separate agent runtimes and Edge/Chrome browsers
 (`END_TO_END_ACCEPTANCE.md`, §16). No open item in the table is closed outright: Chromium browser passes
 ran for Edge 159 and Chrome 158, while Firefox/WebKit, NVDA/TalkBack, the one-hour idle CPU run,
 real-LAN transport measurement and physical USB hardware remain **Not tested** and are carried into
 Stage 15.
 
----
-
-## 19. Next recommended task
-
-**Stage 15 — Commercial Readiness (roadmap §18).** Stage 14 produced the reproducible end-to-end
-acceptance evidence. Stage 15 turns the product into a supportable release: administrator, installation
-and troubleshooting guides; a versioning and upgrade strategy; release artefacts with checksums; a
-defined demo environment; explicit known limitations and support expectations; a documented future mobile
-architecture (design only, no app claimed); documentation reviewed against a real deployment; and a
-tagged release with artefacts and checksums.
+Closed by Stage 15: the commercial-readiness deliverables - administrator/installation/troubleshooting
+guides, versioning and upgrade policy, demo environment, support expectations, design-only mobile
+architecture, deterministic release bundle with manifest/checksums and the v1.0.0 tag - are complete
+(§17, `docs/releases/v1.0.0.md`). No unresolved product item in the table above was closed by Stage 15:
+the unprivileged documentation review did not re-run elevated service/MSI, native PostgreSQL, real-LAN,
+physical hardware, AT/cross-browser or long-duration performance checks, and those remain listed for
+post-1.0.0.
 
 ---
-## 20. How this document is maintained
+
+## 20. Next recommended task
+
+**Post-1.0.0 hardening and open-item programme.** The roadmap has no Stage 16 defined; the recommended
+next work is the highest-impact open items in §19, in this order:
+
+1. **Release signing and MSI delivery:** code-sign the release binaries/MSI, rebuild
+   `KridaAgent-1.0.0-x64.msi` with WiX 3.14.1 on a host that has it, and exercise the in-place
+   major-upgrade path.
+2. **Elevated and native-PostgreSQL verification:** run `install-server.ps1` / service lifecycle on a
+   clean elevated Windows host, validate the native PostgreSQL 16 deployment, `krida_app` role and
+   `pg_dump`/`pg_restore` backup path, and add an unattended deployment check where elevation allows.
+3. **Real venue validation:** deploy on a multi-machine LAN with DNS/TLS name checks, exercise a
+   physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, one-hour idle
+   CPU, multi-hour soak and dashboard/live-channel under load.
+4. **Product gaps that affect daily operation:** configure `Content-Encoding` compression, add
+   dashboard user/token/password administration (replacing API-only workflows), add server-driven
+   credential expiry and outbox compaction, and close the concurrency/measurement gaps listed in §19.
+5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
+   available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
+
+---
+
+## 21. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

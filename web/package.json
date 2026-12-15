@@ -1,7 +1,7 @@
 {
   "name": "krida-dashboard",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "KRIDA owner dashboard: fleet, alerts and audit from the venue server.",
   "engines": {

@@ -259,3 +259,20 @@ Stage 12 figures above remain the load reference.
 
 Not verified by Stage 14: the one-hour idle CPU window (Stage 12's 808.5 s result at 0.52 % of one core
 remains the only idle measurement) and real-LAN transport (all runs loopback). Both remain in §6.1 and §7.
+
+## 9. Stage 15 release packaging and documentation review
+
+Stage 15 changes no Rust or web runtime code; it bumps the version to 1.0.0, adds release packaging and
+verification scripts and adds documentation. There is therefore no product performance path to re-measure
+and no capacity claim is made from this stage.
+
+| Item | Method | Result |
+| --- | --- | --- |
+| Runtime regression | Full workspace tests, release build and web gates re-run on the final tree (`PROJECT_STATUS.md` §17.1) | **Passed** - no runtime code changed; test counts unchanged at 393 passed / 3 ignored |
+| Release packaging throughput | `build-release.ps1` and `verify-release.ps1` were exercised for correctness and determinism; wall-clock timings were not recorded and are not a product performance budget | **Not measured** - not performance-relevant (one-off operator step; no runtime path) |
+| Documentation review deployment | Fresh release bundle over loopback TLS with scratch PostgreSQL; functional checks only, no latency or load measurement | **Not applicable** - no runtime code or configuration default changed; Stage 12/14 figures remain the reference |
+
+The known performance gaps from Stages 12 and 14 (one-hour idle CPU window, real-LAN transport, per-batch
+latency distribution, multi-hour soak, dashboard/live-channel load) remain open after Stage 15 and are
+carried as post-1.0.0 items in `PROJECT_STATUS.md` §19. They are limitations of the v1.0.0 release, not
+resolved or reclassified by packaging work.

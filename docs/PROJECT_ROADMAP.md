@@ -896,8 +896,16 @@ Package, document and version the product so it can be deployed and supported.
 - Documented future mobile architecture (design only — **no application is built or claimed**).
 
 ### Completion criteria
-- [ ] Documentation reviewed against a real deployment.
-- [ ] Tagged release with artefacts and checksums.
+- [x] Documentation reviewed against a real deployment.
+- [x] Tagged release with artefacts and checksums.
+
+*Executed 2026-12-15 with release-bundle artefacts and checksums built from a clean committed tree
+(`v1.0.0` tag). The documentation review ran against a fresh unprivileged release-bundle deployment on
+Windows 11 x64 (extracted verified bundle, scratch PostgreSQL database, fresh venue PKI, release server over
+loopback TLS, bootstrap owner, real agent enrolment, dashboard/API checks and Docker-transport
+backup/restore); elevated service/MSI and native PostgreSQL re-review were **Blocked** and remain grounded in
+Stage 13 evidence. Full results, limitations and release notes are in `PROJECT_STATUS.md` §17,
+`docs/releases/v1.0.0.md` and `RELEASES.md` (D-061 to D-065).*
 
 ### Git commit strategy
 `docs(release): add administrator and installation guides`, `chore(release): tag v1.0.0`.

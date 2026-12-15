@@ -53,6 +53,11 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
+# --- Release staging -------------------------------------------------------
+# Release bundles are built into dist/release by scripts/release/build-release.ps1
+# and attached to Git tags / GitHub Releases; they are never committed.
+/dist/
+
 # --- Coverage and profiling ------------------------------------------------
 /coverage/
 lcov.info

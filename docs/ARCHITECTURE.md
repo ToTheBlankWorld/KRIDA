@@ -907,7 +907,7 @@ Rejected and deferred options are recorded with rationale in [DECISIONS.md](DECI
 Designed-for, not built:
 
 - **Notifications**: a `notifiers` trait with Telegram/e-mail adapters, driven from the alert engine through an outbox so that a broken notifier cannot block ingestion. Requires the venue to opt in and supply egress.
-- **Mobile companion**: the REST/WS API is already the sole contract, so a mobile client is an additional consumer. Not started; not claimed.
+- **Mobile companion**: the REST/WS API is already the sole contract, so a mobile client is an additional consumer. [MOBILE_ARCHITECTURE.md](MOBILE_ARCHITECTURE.md) records the design only (D-065); nothing is built, packaged or claimed in v1.0.0.
 - **Multi-venue**: `venues` exists in the schema with a single row. Multi-tenant isolation would require row-level security and a review of every query — deliberately not assumed.
 - **Higher fleet density**: the server is stateless apart from the database, so horizontal scaling is possible if a venue ever needs it. Not built.
 

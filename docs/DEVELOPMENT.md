@@ -128,6 +128,7 @@ generator or deployment helpers into a release build:
 | `scripts/package/` | Stage 13 agent MSI build (`build-agent-msi.ps1`, WiX 3.14 external) and elevated lifecycle verification (`test-agent-msi.ps1`). |
 | `scripts/deploy/` | Stage 13 server deployment, service verification, port/firewall enumeration and database backup/restore scripts. See [DEPLOYMENT.md](DEPLOYMENT.md). |
 | `scripts/e2e/` | Stage 14 end-to-end acceptance harness: standalone `krida-e2e-agent` crate (real runtime with mock peripherals and a loopback control channel), the zero-dependency CDP browser driver and the 13-step orchestrator. See [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md). |
+| `scripts/release/` | Stage 15 release bundle tooling: `build-release.ps1` (deterministic zip + manifest + SHA-256), `verify-release.ps1` (checksums/manifest/forbidden-file/tamper checks) and `test-release-scripts.ps1` (positive, determinism and negative cases). Output goes to ignored `dist/release/`. See [VERSIONING.md](VERSIONING.md) §5-§6. |
 
 ```powershell
 cargo build --release --manifest-path scripts/perf-load/Cargo.toml --target-dir target/perf-load
@@ -171,10 +172,27 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\e2e\run-acceptan
 ```
 
 The script recreates its scratch database (`krida_s14_e2e` by default), generates a fresh venue PKI,
-bootstraps an owner, runs steps 1–13 and teardown, and leaves `acceptance-evidence.json`,
+bootstraps an owner, runs steps 1-13 and teardown, and leaves `acceptance-evidence.json`,
 `acceptance-summary.json`, `report.txt`, browser evidence, agent/server logs and screenshots in the work
 directory (default `%TEMP%\opencode\krida-stage14`). It is a harness, not a shipped feature; see
 [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md) for the interpretation rules and results.
+
+The Stage 15 release bundle is built from a clean committed tree after the release gates pass. The version
+is read from `Cargo.toml` and must agree with `Cargo.lock`, `web/package.json` and the MSI script default.
+Build the inputs and run the release tooling tests:
+
+```powershell
+cargo build --workspace --release
+cmd /c "cd web && pnpm build"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\release\test-release-scripts.ps1
+# release build from a clean tree:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\release\build-release.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\release\verify-release.ps1 -Version 1.0.0
+```
+
+Output is `dist/release/krida-v<version>-windows-x64/`, `...zip` and `...zip.sha256`; `dist/` is ignored and
+never committed. Release notes and the published zip hash live in `docs/releases/`. The bundle is unsigned;
+see [VERSIONING.md](VERSIONING.md) and D-062 for the integrity boundary.
 
 ---
 

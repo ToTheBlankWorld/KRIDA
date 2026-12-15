@@ -40,7 +40,7 @@ param(
     [string]$WixBin = $env:WIX_BIN,
     [string]$AgentExe,
     [string]$ConfigFile,
-    [string]$Version = '0.1.0',
+    [string]$Version = '1.0.0',
     [string]$OutputDir
 )
 

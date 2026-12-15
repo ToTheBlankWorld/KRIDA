@@ -345,6 +345,22 @@ venue, not SetupAPI notification delivery or a physical USB unplug, and not a re
 measurement; Firefox, WebKit, NVDA and TalkBack remain untested on this host (D-060). Run results are
 published in [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md).
 
+### 3.14 Release tooling and documentation review (Stage 15)
+
+Release artifacts are tested by PowerShell scripts and a manual unprivileged deployment review, not by
+`cargo test`:
+
+| Script / method | Protocol |
+| --- | --- |
+| `scripts/release/build-release.ps1` | Refuses a dirty tree, version disagreement between `Cargo.toml`/`Cargo.lock`/`web/package.json`/MSI default, missing binaries/dashboard/docs and forbidden key/cert/database/env/log files before staging. Stages the bundle, writes `RELEASE-MANIFEST.json`, sorted `SHA256SUMS.txt`, deterministic sorted zip with fixed timestamps and the `.sha256` sidecar. |
+| `scripts/release/verify-release.ps1` | Verifies zip sidecar and root/path safety; checks every listed file hash; rejects unlisted/missing files; validates manifest fields and expected version; checks required files; rejects forbidden extensions/names and private-key markers in text files. Prints `PASS`/`FAIL` and exits non-zero on any failure. |
+| `scripts/release/test-release-scripts.ps1` | AST-parses all release/deploy/package scripts; scans Stage 15 docs/scripts for credential shapes; builds and verifies a bundle; rebuilds into the same and a separate output root and asserts identical zip SHA-256; plants tampered listed file, unlisted file, missing required file, corrupt manifest, forbidden `.key` file and corrupt zip sidecar and asserts each is rejected; asserts a wrong `-Version` fails before staging and a wrong expected version fails verification. Requires release binaries, built dashboard and PowerShell 5.1. |
+| Stage 15 documentation review | Fresh unprivileged release-bundle deployment on Windows 11 x64: extracted verified bundle, scratch PostgreSQL database in the development container, fresh venue PKI (`krida-server init`), foreground release server over loopback TLS, bootstrap owner, API login with `--cacert`, enrolment token, real `krida-agent.exe console` with a scratch data directory, health/overview/fleet/alerts/inventory/sessions/events/audit/settings checks, dashboard assets, and backup sidecar verification. Tested against the guides' exact commands. Elevated service/MSI and native PostgreSQL paths remain **Blocked**; results in `PROJECT_STATUS.md` §17. |
+
+**What this does not prove.** The release bundle is unsigned; its integrity rests on SHA-256 sidecars and
+the verifier, not publisher identity. The review deployment is loopback and unprivileged, not a production
+service install or venue LAN; it does not re-run the elevated Stage 13 evidence.
+
 ---
 
 ## 4. Security testing
