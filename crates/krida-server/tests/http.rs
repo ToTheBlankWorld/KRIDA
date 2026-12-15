@@ -67,6 +67,7 @@ impl Harness {
             web_dir,
             health_retention_days: 90,
             event_retention_days: 365,
+            log_dir: None,
         };
 
         let state = AppState::new(pool.clone(), config);

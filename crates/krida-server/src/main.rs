@@ -1,7 +1,23 @@
 //! KRIDA server entrypoint.
+//!
+//! Commands:
+//!
+//! - no arguments — run in the foreground (console/development)
+//! - `init [directory]` — generate the venue CA and server certificate
+//! - `rotate-server [directory]` — issue a new server certificate under the existing venue CA
+//! - `service install|uninstall|start|stop|status` — Windows service control
+//! - `service run` — service entry point invoked by the Service Control Manager
+//!
+//! In service mode the configuration is read from
+//! `%ProgramData%\KRIDA-Server\server.env` by
+//! [`service_host`](service_host) so a password never has to sit in the
+//! machine-wide environment shared with interactive users.
+
+mod service_host;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -9,26 +25,112 @@ use tracing_subscriber::EnvFilter;
 
 use krida_server::{AppState, Config, build_router, db, engine};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // `init` runs before logging, the database and the listener, because it is
-    // the first command an operator runs on a new server and must work when
-    // none of the other pieces are configured yet.
-    if std::env::args().nth(1).as_deref() == Some("init") {
-        return init_venue();
+/// Directory the Windows service reads `server.env` from.
+pub const SERVICE_DATA_DIR_NAME: &str = "KRIDA-Server";
+
+#[allow(clippy::print_stderr)]
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let outcome = match arguments.first().map(String::as_str) {
+        None => run_console(),
+        Some("init") => init_venue(arguments.get(1)),
+        Some("rotate-server") => rotate_venue_server(arguments.get(1)),
+        Some("service") => handle_service(&arguments[1..]),
+        Some(other) => Err(anyhow::anyhow!("unknown command: {other}")),
+    };
+
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // A service has no console; when logging is installed this line is
+            // also recorded, and when configuration failed before logging the
+            // service wrapper records it in startup-error.log.
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
     }
+}
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,krida_server=info")),
-        )
-        .with_target(false)
-        .init();
-
+/// Runs the server in the foreground with configuration from the environment.
+fn run_console() -> anyhow::Result<()> {
     let config = Config::from_env()?;
-    tracing::info!(addr = %config.bind_addr, tls = config.tls.is_some(), "starting KRIDA server");
+    let _log_guard = init_logging(&config)?;
+    tracing::info!(
+        addr = %config.bind_addr,
+        tls = config.tls.is_some(),
+        "starting KRIDA server"
+    );
 
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the async runtime")?;
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+    runtime.block_on(async move {
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            let _ = shutdown_tx.send(true);
+        });
+        run_server(config, shutdown_rx).await
+    })
+}
+
+/// Handles the `service` subcommand family.
+///
+/// This is a CLI entry point; printing the reported state is its output.
+#[allow(clippy::print_stdout)]
+fn handle_service(arguments: &[String]) -> anyhow::Result<()> {
+    match arguments.first().map(String::as_str) {
+        Some("install") => service_host::install(),
+        Some("uninstall") => service_host::uninstall(),
+        Some("start") => service_host::start(),
+        Some("stop") => service_host::stop(),
+        Some("status") => {
+            let state = service_host::state()?;
+            println!("{}: {state}", service_host::SERVICE_NAME);
+            Ok(())
+        }
+        Some("run") => service_host::run_service(),
+        _ => bail!("usage: krida-server service install|uninstall|start|stop|status|run"),
+    }
+}
+
+/// Initializes logging, optionally to daily files when `KRIDA_LOG_DIR` is set.
+///
+/// The returned guard must stay alive for the process lifetime; dropping it
+/// stops the background appender thread.
+fn init_logging(
+    config: &Config,
+) -> anyhow::Result<Option<tracing_appender::non_blocking::WorkerGuard>> {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,krida_server=info"));
+    if let Some(directory) = &config.log_dir {
+        std::fs::create_dir_all(directory)
+            .with_context(|| format!("cannot create log directory {}", directory.display()))?;
+        let appender = tracing_appender::rolling::daily(directory, "krida-server.log");
+        let (writer, guard) = tracing_appender::non_blocking(appender);
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_target(false)
+            .with_ansi(false)
+            .with_writer(writer)
+            .init();
+        Ok(Some(guard))
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_target(false)
+            .init();
+        Ok(None)
+    }
+}
+
+/// Runs the HTTP/TLS listener until `shutdown` flips to true.
+async fn run_server(
+    config: Config,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> anyhow::Result<()> {
     let pool = db::connect(&config.database_url).await?;
     db::ping(&pool).await?;
     tracing::info!("database ready");
@@ -61,8 +163,9 @@ async fn main() -> anyhow::Result<()> {
 
             let handle = axum_server::Handle::new();
             let graceful = handle.clone();
+            let shutdown_for_task = async move { wait_for_shutdown(shutdown).await };
             tokio::spawn(async move {
-                shutdown_signal().await;
+                shutdown_for_task.await;
                 // Give in-flight requests time to finish; a heartbeat that is
                 // cut off mid-write is a dropped heartbeat for no reason.
                 graceful.graceful_shutdown(Some(Duration::from_secs(10)));
@@ -89,7 +192,7 @@ async fn main() -> anyhow::Result<()> {
 
             tracing::info!(addr = %bind_addr, "listening on loopback without TLS");
             axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
+                .with_graceful_shutdown(wait_for_shutdown(shutdown))
                 .await
                 .context("server error")?;
         }
@@ -98,14 +201,27 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Completes when the shutdown watch flips to true.
+async fn wait_for_shutdown(shutdown: tokio::sync::watch::Receiver<bool>) {
+    let mut shutdown = shutdown;
+    if *shutdown.borrow() {
+        return;
+    }
+    while shutdown.changed().await.is_ok() {
+        if *shutdown.borrow() {
+            tracing::info!("shutdown signal received");
+            return;
+        }
+    }
+}
+
 /// Generates the venue CA and server certificate, prints the fingerprint, stops.
 ///
 /// A CLI has to report its result somewhere the operator can see, so this
 /// function is the one place in the server allowed to write to standard output.
 #[allow(clippy::print_stdout)]
-fn init_venue() -> anyhow::Result<()> {
-    let directory = std::env::args()
-        .nth(2)
+fn init_venue(directory_argument: Option<&String>) -> anyhow::Result<()> {
+    let directory = directory_argument
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("KRIDA_PKI_DIR").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("pki"));
@@ -135,28 +251,61 @@ fn init_venue() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("install Ctrl+C handler");
+/// Issues a new server certificate signed by the existing venue CA.
+///
+/// The CA is never rewritten, so enrolled agents keep trusting the server while
+/// an expiring leaf is renewed or new SAN names are added.
+#[allow(clippy::print_stdout)]
+fn rotate_venue_server(directory_argument: Option<&String>) -> anyhow::Result<()> {
+    let directory = directory_argument
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("KRIDA_PKI_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("pki"));
+
+    let names: Vec<String> = match std::env::var("KRIDA_TLS_NAMES") {
+        Ok(raw) => raw
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .collect(),
+        Err(_) => vec!["localhost".to_owned()],
     };
 
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("install SIGTERM handler")
-            .recv()
-            .await;
-    };
+    let material = krida_server::pki::rotate_server(&directory, &names)?;
 
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
+    println!("venue CA kept at {}", material.ca_path.display());
+    println!("  server cert    : {}", material.server_cert_path.display());
+    println!("  server key     : {}", material.server_key_path.display());
+    println!("  CA fingerprint : {}", material.ca_fingerprint);
+    println!("Names in the certificate: {}", names.join(", "));
+    println!("Restart the KRIDA server so it loads the new certificate.");
+    Ok(())
+}
 
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
+/// Writes a startup failure where a service operator can find it.
+///
+/// The service configuration may fail before logging is installed; this is the
+/// fallback record in the service data directory.
+#[cfg(windows)]
+pub(crate) fn record_service_failure(message: &str) {
+    use std::io::Write as _;
+
+    // Inside `logs`, not the data root: LocalService has modify access to the
+    // log directory and read-only traversal of the data directory, so a
+    // failure before logging starts can still be recorded.
+    let directory = service_host::data_dir().join("logs");
+    let path = directory.join("startup-error.log");
+    let line = format!(
+        "{} krida-server failed: {message}\n",
+        chrono::Utc::now().to_rfc3339()
+    );
+    let _ = std::fs::create_dir_all(&directory);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = file.write_all(line.as_bytes());
     }
-
-    tracing::info!("shutdown signal received");
 }

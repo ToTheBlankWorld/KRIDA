@@ -94,7 +94,7 @@ scripts/               Developer and release automation.
 ### Rust
 
 - Edition 2024, stable toolchain pinned in `rust-toolchain.toml`.
-- `unsafe` is denied at workspace level. Only `krida-agent`'s Windows platform module may opt in, and every block carries a `// SAFETY:` justification explaining the invariant being upheld.
+- `unsafe` is denied at workspace level. Only `krida-agent`'s Windows platform module and `crates/krida-server/src/service_host.rs` (the `windows-service` macro entry point, D-058) may opt in, and every block carries a `// SAFETY:` justification explaining the invariant being upheld (the macro's generated entry point is documented in its module header).
 - `thiserror` for typed errors in libraries; `anyhow` only in binaries and tests.
 - No `unwrap`/`expect`/`panic!` on paths reachable by external input. Return a typed error.
 - `tracing` with structured fields — never string-interpolated values in log messages.

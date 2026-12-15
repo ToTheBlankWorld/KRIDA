@@ -56,6 +56,7 @@ impl Db {
             web_dir: std::path::PathBuf::from("web/dist"),
             health_retention_days: 90,
             event_retention_days: 365,
+            log_dir: None,
         };
         let state = AppState::new(pool.clone(), config);
         Self {

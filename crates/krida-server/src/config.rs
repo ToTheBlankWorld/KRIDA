@@ -3,10 +3,19 @@
 //! Configuration comes from the environment, is validated once at startup, and
 //! is then immutable. A setting the process cannot honour is a startup failure,
 //! never a warning buried in a log line.
+//!
+//! The Windows service host reads its settings from a protected environment
+//! file (`%ProgramData%\KRIDA-Server\server.env`) through [`Config::from_file`]
+//! instead of relying on process environment inheritance across the Service
+//! Control Manager. The console entry point keeps the environment-variable
+//! contract used by development and tests. Both paths share one parser
+//! ([`Config::from_lookup`]), so validation cannot drift between them.
 
+use std::collections::HashMap;
 use std::env;
+use std::fs;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -88,6 +97,11 @@ pub struct Config {
     pub health_retention_days: u32,
     /// Days of event history the server keeps.
     pub event_retention_days: u32,
+    /// Optional directory for daily rolling server logs.
+    ///
+    /// Used by the Windows service, whose stdout is discarded by the SCM.
+    /// When absent, logs go to stdout as in development.
+    pub log_dir: Option<PathBuf>,
 }
 
 impl Config {
@@ -98,7 +112,34 @@ impl Config {
     /// Returns an error when a required variable is missing or a value cannot be
     /// parsed. The message names the variable so the operator can fix it.
     pub fn from_env() -> Result<Self> {
-        let database_url = env::var("KRIDA_DATABASE_URL").context(
+        Self::from_lookup(|key| env::var(key).ok())
+    }
+
+    /// Builds configuration from a `KEY=VALUE` environment file.
+    ///
+    /// Blank lines and lines starting with `#` are ignored. The value is
+    /// everything after the first `=` with surrounding whitespace trimmed;
+    /// quotes are not interpreted, so a database URL containing special
+    /// characters does not need escaping.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be read, a line is malformed, or
+    /// the resulting settings fail validation.
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let values = load_env_file(path)?;
+        Self::from_lookup(|key| values.get(key).cloned())
+    }
+
+    /// Builds configuration from an arbitrary key/value source.
+    ///
+    /// Split out so [`Config::from_env`] and [`Config::from_file`] run the same
+    /// validation without mutating the process environment in tests.
+    fn from_lookup<F>(lookup: F) -> Result<Self>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let database_url = lookup("KRIDA_DATABASE_URL").context(
             "KRIDA_DATABASE_URL must be set (for example postgres://krida:krida@127.0.0.1/krida)",
         )?;
 
@@ -106,7 +147,7 @@ impl Config {
             bail!("KRIDA_DATABASE_URL must be a postgres:// URL");
         }
 
-        let bind_raw = env::var("KRIDA_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_owned());
+        let bind_raw = lookup("KRIDA_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned());
         let bind_addr: SocketAddr = bind_raw
             .parse()
             .with_context(|| format!("KRIDA_BIND is not a socket address: {bind_raw}"))?;
@@ -114,7 +155,7 @@ impl Config {
         // Both TLS variables or neither: a half-configured listener is a
         // mistake that should stop the process, not a server that quietly
         // serves plaintext.
-        let tls = match (env::var_os("KRIDA_TLS_CERT"), env::var_os("KRIDA_TLS_KEY")) {
+        let tls = match (lookup("KRIDA_TLS_CERT"), lookup("KRIDA_TLS_KEY")) {
             (Some(cert), Some(key)) => Some(TlsPaths {
                 cert_path: PathBuf::from(cert),
                 key_path: PathBuf::from(key),
@@ -127,39 +168,56 @@ impl Config {
         // exempt because a developer's own machine is not a network.
         ensure_listener_is_safe(bind_addr, tls.is_some())?;
 
-        let session_ttl_hours = parse_u64("KRIDA_SESSION_TTL_HOURS", DEFAULT_SESSION_TTL_HOURS)?;
+        let session_ttl_hours = parse_u64(
+            &lookup,
+            "KRIDA_SESSION_TTL_HOURS",
+            DEFAULT_SESSION_TTL_HOURS,
+        )?;
         if session_ttl_hours == 0 || session_ttl_hours > 24 * 30 {
             bail!("KRIDA_SESSION_TTL_HOURS must be between 1 and 720");
         }
 
-        let heartbeat_interval_secs =
-            parse_u64("KRIDA_HEARTBEAT_SECS", u64::from(DEFAULT_HEARTBEAT_SECS))?;
+        let heartbeat_interval_secs = parse_u64(
+            &lookup,
+            "KRIDA_HEARTBEAT_SECS",
+            u64::from(DEFAULT_HEARTBEAT_SECS),
+        )?;
         if !(5..=3600).contains(&heartbeat_interval_secs) {
             bail!("KRIDA_HEARTBEAT_SECS must be between 5 and 3600");
         }
 
-        let offline_after_secs = parse_u64("KRIDA_OFFLINE_AFTER_SECS", DEFAULT_OFFLINE_AFTER_SECS)?;
+        let offline_after_secs = parse_u64(
+            &lookup,
+            "KRIDA_OFFLINE_AFTER_SECS",
+            DEFAULT_OFFLINE_AFTER_SECS,
+        )?;
         if offline_after_secs < heartbeat_interval_secs {
             bail!("KRIDA_OFFLINE_AFTER_SECS must not be shorter than the heartbeat interval");
         }
 
-        let cookie_secure = match env::var("KRIDA_COOKIE_SECURE") {
-            Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+        let cookie_secure = match lookup("KRIDA_COOKIE_SECURE") {
+            Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "yes" => true,
                 "0" | "false" | "no" => false,
                 other => bail!("KRIDA_COOKIE_SECURE must be true or false, got {other:?}"),
             },
-            Err(_) => true,
+            None => true,
         };
 
-        let web_dir = env::var_os("KRIDA_WEB_DIR")
+        let web_dir = lookup("KRIDA_WEB_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_WEB_DIR));
 
-        let health_retention_days =
-            parse_u64("KRIDA_HEALTH_RETENTION_DAYS", DEFAULT_HEALTH_RETENTION_DAYS)?;
-        let event_retention_days =
-            parse_u64("KRIDA_EVENT_RETENTION_DAYS", DEFAULT_EVENT_RETENTION_DAYS)?;
+        let health_retention_days = parse_u64(
+            &lookup,
+            "KRIDA_HEALTH_RETENTION_DAYS",
+            DEFAULT_HEALTH_RETENTION_DAYS,
+        )?;
+        let event_retention_days = parse_u64(
+            &lookup,
+            "KRIDA_EVENT_RETENTION_DAYS",
+            DEFAULT_EVENT_RETENTION_DAYS,
+        )?;
         // Ten years is not a policy, it is a typo. Both are refused at startup
         // so an operator cannot silently configure "keep everything" by
         // writing an extra digit.
@@ -169,6 +227,11 @@ impl Config {
         if !(1..=3_650).contains(&event_retention_days) {
             bail!("KRIDA_EVENT_RETENTION_DAYS must be between 1 and 3650");
         }
+
+        let log_dir = lookup("KRIDA_LOG_DIR")
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty())
+            .map(PathBuf::from);
 
         Ok(Self {
             database_url,
@@ -184,23 +247,71 @@ impl Config {
                 .context("health retention out of range")?,
             event_retention_days: u32::try_from(event_retention_days)
                 .context("event retention out of range")?,
+            log_dir,
         })
     }
 }
 
-fn parse_u64(key: &str, default: u64) -> Result<u64> {
-    match env::var(key) {
-        Ok(raw) => raw
+/// Reads a `KEY=VALUE` environment file into a map.
+///
+/// Keys are restricted to ASCII uppercase letters, digits and underscores so a
+/// malformed file fails at the line that caused it rather than silently
+/// ignoring a typo. Values are not quoted or escaped.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read or a non-comment line has no
+/// `=` or an invalid key.
+pub fn load_env_file(path: &Path) -> Result<HashMap<String, String>> {
+    let contents = fs::read_to_string(path)
+        .with_context(|| format!("cannot read environment file {}", path.display()))?;
+    let mut values = HashMap::new();
+    for (index, raw_line) in contents.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line.split_once('=').with_context(|| {
+            format!(
+                "{}:{}: expected KEY=VALUE",
+                path.display(),
+                index.saturating_add(1)
+            )
+        })?;
+        let key = key.trim();
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        {
+            bail!(
+                "{}:{}: invalid environment key {:?}",
+                path.display(),
+                index.saturating_add(1),
+                key
+            );
+        }
+        values.insert(key.to_owned(), value.trim().to_owned());
+    }
+    Ok(values)
+}
+
+fn parse_u64<F>(lookup: &F, key: &str, default: u64) -> Result<u64>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match lookup(key) {
+        Some(raw) => raw
             .trim()
             .parse::<u64>()
             .with_context(|| format!("{key} must be a positive integer, got {raw:?}")),
-        Err(_) => Ok(default),
+        None => Ok(default),
     }
 }
 
 /// Refuses a listener that would publish the fleet in clear text.
 ///
-/// Split out from [`Config::from_env`] so the rule can be tested without
+/// Split out from [`Config::from_lookup`] so the rule can be tested without
 /// mutating the process environment, which tests share.
 fn ensure_listener_is_safe(bind_addr: SocketAddr, tls: bool) -> Result<()> {
     if !tls && !bind_addr.ip().is_loopback() {
@@ -242,5 +353,89 @@ mod tests {
     fn loopback_may_run_without_tls() {
         let loopback: SocketAddr = "127.0.0.1:8080".parse().expect("addr");
         assert!(ensure_listener_is_safe(loopback, false).is_ok());
+    }
+
+    #[test]
+    fn an_environment_file_is_parsed_without_quoting() {
+        let dir = env::temp_dir().join(format!("krida-env-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("server.env");
+        // Built at run time so this test file does not itself contain a
+        // credential-shaped URL (see crates/krida-server/tests/security.rs).
+        let expected_url = format!("postgres{}krida:p%40ss@127.0.0.1/krida", "://");
+        fs::write(
+            &path,
+            format!(
+                "# venue server\nKRIDA_DATABASE_URL={expected_url}\nKRIDA_BIND=127.0.0.1:18443\nKRIDA_COOKIE_SECURE=false\nKRIDA_LOG_DIR=C:/ProgramData/KRIDA-Server/logs\n"
+            ),
+        )
+        .expect("write env file");
+
+        let values = load_env_file(&path).expect("parse env file");
+        assert_eq!(
+            values.get("KRIDA_DATABASE_URL").map(String::as_str),
+            Some(expected_url.as_str())
+        );
+        assert_eq!(
+            values.get("KRIDA_COOKIE_SECURE").map(String::as_str),
+            Some("false")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_environment_file_rejects_malformed_lines() {
+        let dir = env::temp_dir().join(format!("krida-env-bad-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("server.env");
+        fs::write(&path, "not a setting\n").expect("write env file");
+        let error = load_env_file(&path).expect_err("must reject");
+        assert!(error.to_string().contains("expected KEY=VALUE"), "{error}");
+        fs::write(&path, "lower=value\n").expect("write env file");
+        let error = load_env_file(&path).expect_err("must reject lowercase key");
+        assert!(
+            error.to_string().contains("invalid environment key"),
+            "{error}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_environment_file_goes_through_the_same_validation() {
+        let dir = env::temp_dir().join(format!("krida-env-valid-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("server.env");
+
+        fs::write(
+            &path,
+            "KRIDA_DATABASE_URL=postgres://krida@127.0.0.1/krida\nKRIDA_BIND=192.168.1.10:8443\n",
+        )
+        .expect("write env file");
+        let error = Config::from_file(&path).expect_err("LAN bind without TLS must fail");
+        assert!(error.to_string().contains("without TLS"), "{error}");
+
+        fs::write(
+            &path,
+            "KRIDA_DATABASE_URL=postgres://krida@127.0.0.1/krida\nKRIDA_TLS_CERT=server.pem\n",
+        )
+        .expect("write env file");
+        let error = Config::from_file(&path).expect_err("half TLS must fail");
+        assert!(
+            error.to_string().contains("must be set together"),
+            "{error}"
+        );
+
+        fs::write(
+            &path,
+            "KRIDA_DATABASE_URL=postgres://krida@127.0.0.1/krida\nKRIDA_BIND=127.0.0.1:18443\nKRIDA_LOG_DIR=C:/ProgramData/KRIDA-Server/logs\n",
+        )
+        .expect("write env file");
+        let config = Config::from_file(&path).expect("valid environment file");
+        assert_eq!(
+            config.log_dir.as_deref(),
+            Some(Path::new("C:/ProgramData/KRIDA-Server/logs"))
+        );
+        assert!(config.cookie_secure);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

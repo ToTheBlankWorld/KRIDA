@@ -12,7 +12,7 @@
 //! | File | Contents | Who may read it |
 //! | --- | --- | --- |
 //! | `venue-ca.key` | CA private key | Administrators and SYSTEM only |
-//! | `server.key` | Server private key | Administrators and SYSTEM only |
+//! | `server.key` | Server private key | Administrators and SYSTEM only at generation; the deployment script grants the service account read |
 //! | `venue-ca.pem` | CA certificate | Copied to every agent |
 //! | `server.pem` | Server certificate | Anyone on the LAN |
 //!
@@ -25,6 +25,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use chrono::{Datelike as _, Duration as ChronoDuration, Utc};
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, date_time_ymd,
@@ -83,9 +84,7 @@ pub struct VenueMaterial {
 /// Returns an error when the directory cannot be created, a file cannot be
 /// written, or the key material cannot be protected on Windows.
 pub fn generate(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
-    if names.is_empty() {
-        bail!("at least one name or IP address is required for the server certificate");
-    }
+    let server_params = server_params(names)?;
 
     fs::create_dir_all(directory)
         .with_context(|| format!("cannot create the PKI directory {}", directory.display()))?;
@@ -112,6 +111,8 @@ pub fn generate(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
         }
     }
 
+    let now = Utc::now();
+    let ca_expiry = now + ChronoDuration::days(days_for_years(CA_VALIDITY_YEARS));
     let ca_key = KeyPair::generate().context("cannot generate the CA key")?;
     let mut ca_params = CertificateParams::default();
     ca_params
@@ -126,8 +127,12 @@ pub fn generate(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
         KeyUsagePurpose::CrlSign,
         KeyUsagePurpose::DigitalSignature,
     ];
-    ca_params.not_before = date_time_ymd(2026, 1, 1);
-    ca_params.not_after = date_time_ymd(2026 + CA_VALIDITY_YEARS, 1, 1);
+    ca_params.not_before = date_time_ymd(now.year(), to_month(now.month())?, to_day(now.day())?);
+    ca_params.not_after = date_time_ymd(
+        ca_expiry.year(),
+        to_month(ca_expiry.month())?,
+        to_day(ca_expiry.day())?,
+    );
 
     let ca_cert = ca_params
         .self_signed(&ca_key)
@@ -136,25 +141,14 @@ pub fn generate(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
     let issuer = Issuer::new(ca_params, ca_key);
 
     let server_key = KeyPair::generate().context("cannot generate the server key")?;
-    let mut server_params = CertificateParams::new(names.to_vec())
-        .with_context(|| format!("invalid certificate name in {names:?}"))?;
-    server_params
-        .distinguished_name
-        .push(DnType::CommonName, names[0].clone());
-    server_params.use_authority_key_identifier_extension = true;
-    server_params.key_usages = vec![
-        KeyUsagePurpose::DigitalSignature,
-        KeyUsagePurpose::KeyEncipherment,
-    ];
-    server_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    server_params.not_before = date_time_ymd(2026, 1, 1);
-    server_params.not_after = date_time_ymd(2026 + SERVER_VALIDITY_YEARS, 1, 1);
-
     let server_cert = server_params
         .signed_by(&server_key, &issuer)
         .context("cannot sign the server certificate")?;
 
-    let fingerprint = fingerprint(server_cert.der());
+    // The CLI calls this the CA fingerprint and an operator compares it with
+    // the certificate delivered to agents, so it must hash the CA itself, not
+    // the server leaf signed by it.
+    let fingerprint = fingerprint(ca_cert.der());
 
     write_private(&ca_key_path, ca_key_pem.as_bytes())?;
     write_private(&server_key_path, server_key.serialize_pem().as_bytes())?;
@@ -168,6 +162,114 @@ pub fn generate(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
         server_key_path,
         ca_fingerprint: fingerprint,
     })
+}
+
+/// Issues a new server certificate and key signed by the existing venue CA.
+///
+/// The CA files are read and left untouched, so agents pinned to the existing
+/// `venue-ca.pem` continue to trust the server. Use this to renew the leaf
+/// before it expires or to add SAN names (a new LAN name or server address)
+/// without re-enrolling the fleet. Restart the server after it succeeds.
+///
+/// # Errors
+///
+/// Returns an error when the CA does not exist or cannot be parsed, when the
+/// name list is empty or invalid, or when the new files cannot be written.
+pub fn rotate_server(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
+    let server_params = server_params(names)?;
+
+    let ca_key_path = directory.join(CA_KEY_FILE);
+    let ca_cert_path = directory.join(CA_CERT_FILE);
+    let server_key_path = directory.join(SERVER_KEY_FILE);
+    let server_cert_path = directory.join(SERVER_CERT_FILE);
+
+    for path in [&ca_key_path, &ca_cert_path] {
+        if !path.exists() {
+            bail!(
+                "{} does not exist; run `krida-server init` first",
+                path.display()
+            );
+        }
+    }
+
+    let ca_cert_pem = fs::read_to_string(&ca_cert_path)
+        .with_context(|| format!("cannot read {}", ca_cert_path.display()))?;
+    let ca_key_pem = fs::read_to_string(&ca_key_path)
+        .with_context(|| format!("cannot read {}", ca_key_path.display()))?;
+    let ca_key = KeyPair::from_pem(&ca_key_pem).context("cannot parse the venue CA key")?;
+    let issuer = Issuer::from_ca_cert_pem(&ca_cert_pem, ca_key)
+        .context("cannot parse the venue CA certificate")?;
+    let ca_der = pem::parse(&ca_cert_pem).context("cannot decode the venue CA certificate PEM")?;
+    let ca_fingerprint = fingerprint(ca_der.contents());
+
+    let server_key = KeyPair::generate().context("cannot generate the server key")?;
+    let server_cert = server_params
+        .signed_by(&server_key, &issuer)
+        .context("cannot sign the new server certificate")?;
+    let server_key_pem = server_key.serialize_pem();
+    let server_cert_pem = server_cert.pem();
+
+    // Replace both leaf files; the CA is never written. A failure between the
+    // two writes leaves an old certificate with a new key, which the next
+    // rotation fixes — the CA key is untouched and no agent trusts the leaf.
+    for path in [&server_key_path, &server_cert_path] {
+        if path.exists() {
+            fs::remove_file(path).with_context(|| format!("cannot replace {}", path.display()))?;
+        }
+    }
+    write_private(&server_key_path, server_key_pem.as_bytes())?;
+    write_public(&server_cert_path, server_cert_pem.as_bytes())?;
+
+    Ok(VenueMaterial {
+        directory: directory.to_path_buf(),
+        ca_path: ca_cert_path,
+        server_cert_path,
+        server_key_path,
+        ca_fingerprint,
+    })
+}
+
+/// Builds the server certificate parameters shared by `generate` and
+/// `rotate_server`.
+fn server_params(names: &[String]) -> Result<CertificateParams> {
+    if names.is_empty() {
+        bail!("at least one name or IP address is required for the server certificate");
+    }
+    let mut params = CertificateParams::new(names.to_vec())
+        .with_context(|| format!("invalid certificate name in {names:?}"))?;
+    params
+        .distinguished_name
+        .push(DnType::CommonName, names[0].clone());
+    params.use_authority_key_identifier_extension = true;
+    params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyEncipherment,
+    ];
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+
+    let now = Utc::now();
+    let expiry = now + ChronoDuration::days(days_for_years(SERVER_VALIDITY_YEARS));
+    params.not_before = date_time_ymd(now.year(), to_month(now.month())?, to_day(now.day())?);
+    params.not_after = date_time_ymd(
+        expiry.year(),
+        to_month(expiry.month())?,
+        to_day(expiry.day())?,
+    );
+    Ok(params)
+}
+
+/// Days covering the requested number of years, including leap days with a
+/// small margin.
+fn days_for_years(years: i32) -> i64 {
+    i64::from(years) * 365 + i64::from(years) / 4 + 1
+}
+
+fn to_month(value: u32) -> Result<u8> {
+    u8::try_from(value).context("month out of range")
+}
+
+fn to_day(value: u32) -> Result<u8> {
+    u8::try_from(value).context("day out of range")
 }
 
 /// SHA-256 of a DER-encoded certificate, as lowercase hex.
@@ -326,5 +428,96 @@ mod tests {
         assert_eq!(first, fingerprint(b"krida"));
         assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(first, fingerprint(b"krida!"));
+    }
+
+    /// Minimal base64 decoder for certificate PEM bodies; the test deliberately
+    /// does not depend on a code path it is trying to check.
+    fn pem_der(pem: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut buffer: u32 = 0;
+        let mut bits: u32 = 0;
+        for character in pem
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .flat_map(str::chars)
+        {
+            let value = match character {
+                'A'..='Z' => character as u32 - 'A' as u32,
+                'a'..='z' => character as u32 - 'a' as u32 + 26,
+                '0'..='9' => character as u32 - '0' as u32 + 52,
+                '+' => 62,
+                '/' => 63,
+                '=' => break,
+                _ => continue,
+            };
+            buffer = (buffer << 6) | value;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(((buffer >> bits) & 0xFF) as u8);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_reported_fingerprint_is_the_ca_not_the_server_certificate() {
+        let dir = scratch("fingerprint");
+        let material = generate(&dir, &["localhost".to_owned()]).expect("generate");
+        let ca = fs::read_to_string(&material.ca_path).expect("ca pem");
+        let server = fs::read_to_string(&material.server_cert_path).expect("server pem");
+        assert_eq!(material.ca_fingerprint, fingerprint(&pem_der(&ca)));
+        assert_ne!(material.ca_fingerprint, fingerprint(&pem_der(&server)));
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn rotates_the_server_leaf_without_touching_the_ca() {
+        let dir = scratch("rotate");
+        let first =
+            generate(&dir, &["localhost".to_owned(), "127.0.0.1".to_owned()]).expect("generate");
+        let ca_before = fs::read(&first.ca_path).expect("ca pem");
+        let ca_key_before = fs::read(dir.join(CA_KEY_FILE)).expect("ca key");
+        let leaf_before = fs::read(&first.server_cert_path).expect("server pem");
+        let key_before = fs::read(&first.server_key_path).expect("server key");
+
+        let rotated = rotate_server(
+            &dir,
+            &[
+                "localhost".to_owned(),
+                "127.0.0.1".to_owned(),
+                "krida.lan".to_owned(),
+            ],
+        )
+        .expect("rotate");
+
+        assert_eq!(rotated.ca_fingerprint, first.ca_fingerprint);
+        assert_eq!(
+            fs::read(&rotated.ca_path).expect("ca pem"),
+            ca_before,
+            "the CA certificate must not change"
+        );
+        assert_eq!(
+            fs::read(dir.join(CA_KEY_FILE)).expect("ca key"),
+            ca_key_before,
+            "the CA key must not change"
+        );
+        assert_ne!(
+            fs::read(&rotated.server_cert_path).expect("server pem"),
+            leaf_before
+        );
+        assert_ne!(
+            fs::read(&rotated.server_key_path).expect("server key"),
+            key_before
+        );
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn rotation_refuses_a_directory_without_a_ca() {
+        let dir = scratch("rotate-missing");
+        let error = rotate_server(&dir, &["localhost".to_owned()]).expect_err("must refuse");
+        assert!(error.to_string().contains("does not exist"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1303,6 +1303,7 @@ dependencies = [
  "getrandom 0.3.4",
  "http-body-util",
  "krida-core",
+ "pem",
  "rcgen",
  "serde",
  "serde_json",
@@ -1314,8 +1315,10 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "tracing-appender",
  "tracing-subscriber",
  "uuid",
+ "windows-service",
 ]
 
 [[package]]
