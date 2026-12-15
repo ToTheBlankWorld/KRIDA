@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { segments } from "../healthChart";
-import { auditSchema, eventsSchema, healthSeriesSchema } from "./schemas";
+import {
+  auditSchema,
+  customerSessionSchema,
+  eventsSchema,
+  healthSeriesSchema,
+  policySchema,
+  sessionDetailSchema,
+  sessionsSchema,
+} from "./schemas";
 
 /**
  * The stage-09 contracts.
@@ -74,10 +82,22 @@ describe("events contract", () => {
       events: [],
       next_cursor: null,
       retention: { days: 365, oldest_occurred_at: null, newest_occurred_at: null },
+      export_limit: 20000,
     });
 
     expect(parsed.events).toHaveLength(0);
     expect(parsed.retention.days).toBe(365);
+  });
+
+  it("carries the export cap, so the screen can warn about a partial file", () => {
+    const parsed = eventsSchema.parse({
+      events: [],
+      next_cursor: null,
+      retention: { days: 365, oldest_occurred_at: null, newest_occurred_at: null },
+      export_limit: 20000,
+    });
+
+    expect(parsed.export_limit).toBe(20000);
   });
 });
 
@@ -89,6 +109,7 @@ describe("audit contract", () => {
       limit: 50,
       offset: 0,
       retention: { days: null, oldest_created_at: null, newest_created_at: null },
+      export_limit: 20000,
     });
 
     expect(parsed.retention.days).toBeNull();
@@ -150,5 +171,101 @@ describe("health chart gaps", () => {
         "cpu_percent",
       ),
     ).toEqual(["M 50.00 27.20"]);
+  });
+});
+
+/**
+ * The stage-10 contracts.
+ *
+ * A session's shape carries two claims the UI acts on: whether it is still
+ * running, and what the desk check concluded about each unit. Both are pinned
+ * here so a field renamed on the server fails at the boundary rather than
+ * silently reading as "not active" or "nothing was checked".
+ */
+
+const SESSION = {
+  id: "0192f0c1-0000-7000-8000-000000000001",
+  pc_id: "0192f0c1-0000-7000-8000-000000000002",
+  pc_name: "PC-01",
+  customer: "Table 7 — Alex",
+  started_at: "2026-12-15T10:00:00Z",
+  planned_end_at: "2026-12-15T11:00:00Z",
+  ended_at: null,
+  end_reason: null,
+  end_reason_label: null,
+  end_note: null,
+  warned_at: null,
+  escalated_at: null,
+  active: true,
+  overdue: false,
+  duration_secs: 600,
+};
+
+describe("session contract", () => {
+  it("parses a running session and its summary counts", () => {
+    const parsed = sessionsSchema.parse({
+      sessions: [SESSION],
+      total: 1,
+      active: 1,
+      average_secs: 600,
+      limit: 25,
+      offset: 0,
+    });
+
+    expect(parsed.sessions[0]?.active).toBe(true);
+    expect(parsed.sessions[0]?.planned_end_at).toBe("2026-12-15T11:00:00Z");
+    expect(parsed.active).toBe(1);
+  });
+
+  it("keeps an open-ended session open-ended rather than inventing an end", () => {
+    const parsed = customerSessionSchema.parse({ ...SESSION, planned_end_at: null });
+    expect(parsed.planned_end_at).toBeNull();
+  });
+
+  it("refuses a session whose state is unreadable", () => {
+    expect(() => customerSessionSchema.parse({ ...SESSION, active: "yes" })).toThrow();
+  });
+
+  it("parses a desk check with a third result that is neither verified nor missing", () => {
+    const parsed = sessionDetailSchema.parse({
+      ...SESSION,
+      equipment: [
+        { asset_id: SESSION.pc_id, label: "KB-01", state: "verified", state_label: "Verified", checked_at: SESSION.started_at },
+        { asset_id: SESSION.pc_id, label: "KB-02", state: "missing", state_label: "Missing", checked_at: SESSION.started_at },
+        { asset_id: SESSION.pc_id, label: "KB-03", state: "unverified", state_label: null, checked_at: SESSION.started_at },
+      ],
+      alerts: [],
+    });
+
+    expect(parsed.equipment.map((item) => item.state)).toEqual([
+      "verified",
+      "missing",
+      "unverified",
+    ]);
+  });
+
+  it("refuses a desk result that the UI could not render honestly", () => {
+    expect(() =>
+      sessionDetailSchema.parse({
+        ...SESSION,
+        equipment: [{ asset_id: SESSION.pc_id, label: "KB-01", state: "probably_fine" }],
+        alerts: [],
+      }),
+    ).toThrow();
+  });
+
+  it("parses the policy with its derived escalation threshold", () => {
+    const parsed = policySchema.parse({
+      enabled: false,
+      warning_after_secs: 120,
+      grace_secs: 300,
+      escalate_after_secs: 420,
+      warning_after_minutes: 2,
+      grace_minutes: 5,
+      updated_at: null,
+    });
+
+    expect(parsed.enabled).toBe(false);
+    expect(parsed.escalate_after_secs).toBe(420);
   });
 });

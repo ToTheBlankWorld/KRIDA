@@ -13,10 +13,15 @@ import {
   overviewSchema,
   pcDetailSchema,
   pcsSchema,
+  policySchema,
+  sessionDetailSchema,
   sessionSchema,
+  sessionsSchema,
   transitionResultSchema,
   wsTicketSchema,
   apiErrorSchema,
+  alertRuleSchema,
+  customerSessionSchema,
 } from "./schemas";
 import type {
   AlertState,
@@ -115,6 +120,16 @@ export interface UpdateAssetInput {
   category?: DeviceCategory;
   serial?: string;
   notes?: string;
+}
+
+/** Filters accepted by the session list. */
+export interface SessionFilters {
+  state?: "active" | "ended" | "all";
+  pcId?: string;
+  /** Substring matched against the customer label. */
+  q?: string;
+  limit?: number;
+  offset?: number;
 }
 
 /** A request failed in a way the caller can explain to the operator. */
@@ -452,6 +467,89 @@ export const api = {
       `/pcs/${encodeURIComponent(pcId)}/health${queryString({ range })}`,
       healthSeriesSchema,
     ),
+
+  // --- Customer sessions ------------------------------------------------
+
+  sessions: (filters: SessionFilters = {}): Promise<z.infer<typeof sessionsSchema>> =>
+    request(
+      `/sessions${queryString({
+        state: filterValue(filters.state),
+        pc_id: filters.pcId,
+        q: filters.q,
+        limit: filters.limit,
+        offset: filters.offset,
+      })}`,
+      sessionsSchema,
+    ),
+
+  session: (id: string): Promise<z.infer<typeof sessionDetailSchema>> =>
+    request(`/sessions/${encodeURIComponent(id)}`, sessionDetailSchema),
+
+  /** Opens a rental. `minutes` omitted means open-ended. */
+  startSession: (input: {
+    pcId: string;
+    customer: string;
+    minutes?: number;
+  }): Promise<z.infer<typeof customerSessionSchema>> =>
+    request("/sessions", customerSessionSchema, {
+      method: "POST",
+      body: JSON.stringify({
+        pc_id: input.pcId,
+        customer: input.customer,
+        minutes: input.minutes,
+      }),
+    }),
+
+  extendSession: (id: string, minutes: number): Promise<z.infer<typeof customerSessionSchema>> =>
+    request(`/sessions/${encodeURIComponent(id)}/extend`, customerSessionSchema, {
+      method: "POST",
+      body: JSON.stringify({ minutes }),
+    }),
+
+  endSession: (
+    id: string,
+    reason: "customer_left" | "operator_ended",
+    note?: string,
+  ): Promise<z.infer<typeof customerSessionSchema>> =>
+    request(`/sessions/${encodeURIComponent(id)}/end`, customerSessionSchema, {
+      method: "POST",
+      body: JSON.stringify({ reason, note }),
+    }),
+
+  policy: (): Promise<z.infer<typeof policySchema>> => request("/settings/policy", policySchema),
+
+  updatePolicy: (input: {
+    enabled: boolean;
+    warningAfterSecs: number;
+    graceSecs: number;
+  }): Promise<z.infer<typeof policySchema>> =>
+    request("/settings/policy", policySchema, {
+      method: "PATCH",
+      body: JSON.stringify({
+        enabled: input.enabled,
+        warning_after_secs: input.warningAfterSecs,
+        grace_secs: input.graceSecs,
+      }),
+    }),
+
+  updateAlertRule: (
+    kind: string,
+    input: {
+      severity?: string;
+      verificationSecs?: number;
+      cooldownSecs?: number;
+      enabled?: boolean;
+    },
+  ): Promise<z.infer<typeof alertRuleSchema>> =>
+    request(`/alert-rules/${encodeURIComponent(kind)}`, alertRuleSchema, {
+      method: "PATCH",
+      body: JSON.stringify({
+        severity: input.severity,
+        verification_secs: input.verificationSecs,
+        cooldown_secs: input.cooldownSecs,
+        enabled: input.enabled,
+      }),
+    }),
 };
 
 export type { LiveMessage } from "./schemas";

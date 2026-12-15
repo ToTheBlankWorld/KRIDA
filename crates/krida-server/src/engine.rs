@@ -8,8 +8,9 @@
 //! 3. Apply the alert engine's time-based rules: raise removals that survived
 //!    their verification window, close repeated-removal alerts whose pattern
 //!    ended, and resolve offline alerts for PCs that are reporting again.
-//! 4. Prune the in-memory login throttle.
-//! 5. Delete event history and host samples older than their retention window.
+//! 5. Apply the venue's disconnection policy to running customer sessions.
+//! 6. Prune the in-memory login throttle.
+//! 7. Delete event history and host samples older than their retention window.
 //!
 //! The rules themselves live in [`crate::alerts`]; this module owns the clock and
 //! the order of operations, not the policy.
@@ -69,6 +70,13 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     }
 
     alerts::reconcile(state).await?;
+    // Last of the decision passes: the policy reads the session and the PC's last
+    // heartbeat, both of which the steps above have just finished updating. A
+    // failure here costs one pass; the session row only records a threshold that
+    // actually fired, so the next tick tries again from the same state.
+    if let Err(error) = crate::sessions::reconcile_policy(state).await {
+        warn!(error = %error, "disconnection policy pass failed");
+    }
     state.live.prune_tickets();
     state.throttle.prune();
 

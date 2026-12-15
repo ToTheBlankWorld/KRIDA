@@ -13,9 +13,12 @@ use chrono::{DateTime, Utc};
 use krida_core::alert::AlertState;
 use krida_core::device::{DeviceSnapshot, IdentityTier};
 use krida_core::event::DeviceEvent;
-use krida_core::ids::{AlertId, AssetId, DeviceId, EventId, PcId, SessionId, UserId};
+use krida_core::ids::{
+    AlertId, AssetId, CustomerSessionId, DeviceId, EventId, PcId, SessionId, UserId,
+};
 use krida_core::protocol::HealthSample;
 use krida_core::rbac::Role;
+use krida_core::session::DisconnectionPolicy;
 use sqlx::PgPool;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -2130,6 +2133,61 @@ pub async fn create_alert_with_evidence(
     Ok(row.map(|row| AlertId::from_uuid(row.get("id"))))
 }
 
+/// Raises an alert that records the customer session it happened during.
+///
+/// A separate function from [`create_alert_with_evidence`] rather than another
+/// argument on it: the session columns only apply to the three alert kinds the
+/// session layer raises, and every other call site would otherwise pass a
+/// meaningless `None` in a nine-argument list.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_session_alert(
+    pool: &PgPool,
+    pc_id: PcId,
+    session_id: CustomerSessionId,
+    kind: &str,
+    severity: &str,
+    detail: &str,
+    dedupe_key: &str,
+) -> anyhow::Result<Option<AlertId>> {
+    let row = sqlx::query(
+        "INSERT INTO alerts \
+             (id, pc_id, session_id, kind, severity, state, detail, dedupe_key) \
+         VALUES ($1, $2, $3, $4, $5, 'open', $6, $7) \
+         ON CONFLICT (dedupe_key) WHERE state <> 'resolved' AND dedupe_key IS NOT NULL DO NOTHING \
+         RETURNING id",
+    )
+    .bind(AlertId::new().as_uuid())
+    .bind(pc_id.as_uuid())
+    .bind(session_id.as_uuid())
+    .bind(kind)
+    .bind(severity)
+    .bind(detail)
+    .bind(dedupe_key)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| AlertId::from_uuid(row.get("id"))))
+}
+
+/// Alerts raised while one session was running, newest first.
+pub async fn alerts_for_session(
+    pool: &PgPool,
+    session_id: CustomerSessionId,
+    limit: i64,
+) -> anyhow::Result<Vec<AlertRecord>> {
+    let rows = sqlx::query(
+        "SELECT a.id, a.pc_id, p.name AS pc_name, a.device_id, a.kind, a.severity, a.state, \
+                a.detail, a.event_id, a.created_at, a.updated_at \
+         FROM alerts a JOIN pcs p ON p.id = a.pc_id \
+         WHERE a.session_id = $1 \
+         ORDER BY a.created_at DESC, a.id DESC LIMIT $2",
+    )
+    .bind(session_id.as_uuid())
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(alert_record_from_row).collect())
+}
+
 /// Whether an alert with this dedupe key was raised recently.
 ///
 /// Cooldown is measured from the alert's creation, not its resolution: a device
@@ -2686,4 +2744,522 @@ pub async fn purge_host_samples(pool: &PgPool, before: DateTime<Utc>) -> anyhow:
         .execute(pool)
         .await?;
     Ok(result.rows_affected())
+}
+
+// --- Customer sessions (stage 10) -----------------------------------------
+//
+// A session is a rental, not a login: a customer label, one PC and two moments.
+// The queries here are the only place that reads or writes those rows.
+
+/// One customer session with the context the dashboard shows.
+#[derive(Debug, Clone)]
+pub struct CustomerSessionRecord {
+    /// Identifier.
+    pub id: CustomerSessionId,
+    /// The rented PC.
+    pub pc_id: PcId,
+    /// That PC's name.
+    pub pc_name: String,
+    /// The front desk's label for the customer.
+    pub customer: String,
+    /// When it started.
+    pub started_at: DateTime<Utc>,
+    /// When it was booked to end.
+    pub planned_end_at: Option<DateTime<Utc>>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+    /// Why it ended.
+    pub end_reason: Option<String>,
+    /// The operator's note on why it ended.
+    pub end_note: Option<String>,
+    /// When the policy warned.
+    pub warned_at: Option<DateTime<Utc>>,
+    /// When the policy escalated.
+    pub escalated_at: Option<DateTime<Utc>>,
+}
+
+/// Filters and paging for the session list.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionFilter<'a> {
+    /// `active` or `ended`.
+    pub state: Option<&'a str>,
+    /// Restrict to one PC.
+    pub pc_id: Option<PcId>,
+    /// Case-insensitive substring of the customer label.
+    pub customer: Option<&'a str>,
+    /// Rows per page.
+    pub limit: i64,
+    /// Rows to skip.
+    pub offset: i64,
+}
+
+impl Default for SessionFilter<'_> {
+    fn default() -> Self {
+        Self {
+            state: None,
+            pc_id: None,
+            customer: None,
+            limit: 50,
+            offset: 0,
+        }
+    }
+}
+
+/// One registered asset as it stood at a session boundary.
+#[derive(Debug, Clone)]
+pub struct SessionEquipmentRecord {
+    /// The asset.
+    pub asset_id: AssetId,
+    /// The label at the moment of the check.
+    pub label: String,
+    /// `verified` or `missing`.
+    pub state: String,
+    /// When the check ran.
+    pub checked_at: DateTime<Utc>,
+}
+
+/// Totals for the session list header.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SessionSummary {
+    /// Every session matching the filter.
+    pub total: i64,
+    /// How many of those are still running.
+    pub active: i64,
+    /// Mean duration of the finished ones, in seconds.
+    pub average_secs: i64,
+}
+
+/// The `WHERE` clause shared by the session page, its count and its summary.
+fn session_filter_predicate() -> &'static str {
+    "WHERE ($1::text IS NULL OR ($1 = 'active' AND s.ended_at IS NULL) \
+                          OR ($1 = 'ended' AND s.ended_at IS NOT NULL)) \
+       AND ($2::uuid IS NULL OR s.pc_id = $2) \
+       AND ($3::text IS NULL OR s.customer ILIKE $3 ESCAPE '\\')"
+}
+
+fn session_from_row(row: &PgRow) -> CustomerSessionRecord {
+    CustomerSessionRecord {
+        id: CustomerSessionId::from_uuid(row.get("id")),
+        pc_id: PcId::from_uuid(row.get("pc_id")),
+        pc_name: row.get("pc_name"),
+        customer: row.get("customer"),
+        started_at: row.get("started_at"),
+        planned_end_at: row.get("planned_end_at"),
+        ended_at: row.get("ended_at"),
+        end_reason: row.get("end_reason"),
+        end_note: row.get("end_note"),
+        warned_at: row.get("warned_at"),
+        escalated_at: row.get("escalated_at"),
+    }
+}
+
+fn session_select() -> &'static str {
+    "SELECT s.id, s.pc_id, p.name AS pc_name, s.customer, s.started_at, s.planned_end_at, \
+            s.ended_at, s.end_reason, s.end_note, s.warned_at, s.escalated_at \
+     FROM customer_sessions s JOIN pcs p ON p.id = s.pc_id"
+}
+
+/// Opens a session and records what the register expected at that moment.
+///
+/// Returns `None` when the PC already has a live session: the partial unique
+/// index refuses the second one, so this is the conflict, not an error.
+///
+/// The session and its equipment snapshot are written in one transaction: a
+/// session whose start-state was never recorded could not be checked against at
+/// the end, so a half-written session is worse than a refused one.
+///
+/// # Errors
+///
+/// Propagates database failures other than the live-session conflict.
+pub async fn create_customer_session(
+    pool: &PgPool,
+    pc_id: PcId,
+    customer: &str,
+    planned_end_at: Option<DateTime<Utc>>,
+    created_by: Option<UserId>,
+    equipment: &[(AssetId, String, &str)],
+) -> anyhow::Result<Option<CustomerSessionRecord>> {
+    let mut tx = pool.begin().await?;
+    let id = CustomerSessionId::new();
+
+    let row = sqlx::query(
+        "INSERT INTO customer_sessions (id, pc_id, customer, planned_end_at, created_by) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (pc_id) WHERE ended_at IS NULL DO NOTHING \
+         RETURNING id",
+    )
+    .bind(id.as_uuid())
+    .bind(pc_id.as_uuid())
+    .bind(customer)
+    .bind(planned_end_at)
+    .bind(created_by.map(UserId::as_uuid))
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if row.is_none() {
+        return Ok(None);
+    }
+
+    for (asset_id, label, state) in equipment {
+        sqlx::query(
+            "INSERT INTO session_equipment (session_id, asset_id, label, state) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(id.as_uuid())
+        .bind(asset_id.as_uuid())
+        .bind(label)
+        .bind(state)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    customer_session(pool, id).await
+}
+
+/// Reads one session with its PC name.
+pub async fn customer_session(
+    pool: &PgPool,
+    id: CustomerSessionId,
+) -> anyhow::Result<Option<CustomerSessionRecord>> {
+    let sql = format!("{} WHERE s.id = $1", session_select());
+    let row = sqlx::query(&sql)
+        .bind(id.as_uuid())
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(session_from_row))
+}
+
+/// The live session on a PC, if the machine is rented.
+pub async fn active_session_for_pc(
+    pool: &PgPool,
+    pc_id: PcId,
+) -> anyhow::Result<Option<CustomerSessionRecord>> {
+    let sql = format!(
+        "{} WHERE s.pc_id = $1 AND s.ended_at IS NULL",
+        session_select()
+    );
+    let row = sqlx::query(&sql)
+        .bind(pc_id.as_uuid())
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(session_from_row))
+}
+
+/// Every live session together with when its PC last reported.
+///
+/// One query rather than a session query and a PC query per row: the sweep runs
+/// this every fifteen seconds and the venue may have a hundred machines out.
+pub async fn active_sessions_with_last_seen(
+    pool: &PgPool,
+) -> anyhow::Result<Vec<(CustomerSessionRecord, Option<DateTime<Utc>>)>> {
+    let sql = "SELECT s.id, s.pc_id, p.name AS pc_name, s.customer, s.started_at, \
+                      s.planned_end_at, s.ended_at, s.end_reason, s.end_note, \
+                      s.warned_at, s.escalated_at, p.last_seen_at \
+               FROM customer_sessions s JOIN pcs p ON p.id = s.pc_id \
+               WHERE s.ended_at IS NULL \
+               ORDER BY s.started_at ASC";
+    let rows = sqlx::query(sql).fetch_all(pool).await?;
+    Ok(rows
+        .iter()
+        .map(|row| (session_from_row(row), row.get("last_seen_at")))
+        .collect())
+}
+
+/// Records that the policy warned about a session.
+///
+/// Returns false when the session already warned, which makes two sweeps that
+/// race on the same session produce one warning.
+pub async fn mark_session_warned(
+    pool: &PgPool,
+    id: CustomerSessionId,
+    at: DateTime<Utc>,
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE customer_sessions SET warned_at = $2 \
+         WHERE id = $1 AND warned_at IS NULL AND ended_at IS NULL",
+    )
+    .bind(id.as_uuid())
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Records that the policy escalated a session.
+pub async fn mark_session_escalated(
+    pool: &PgPool,
+    id: CustomerSessionId,
+    at: DateTime<Utc>,
+) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE customer_sessions SET escalated_at = $2 \
+         WHERE id = $1 AND escalated_at IS NULL AND ended_at IS NULL",
+    )
+    .bind(id.as_uuid())
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Ends a running session.
+///
+/// Returns `None` when the session is already ended or does not exist; the route
+/// tells those two apart by reading the row first.
+pub async fn end_customer_session(
+    pool: &PgPool,
+    id: CustomerSessionId,
+    reason: &str,
+    note: Option<&str>,
+    ended_by: Option<UserId>,
+    equipment: &[(AssetId, String, &str)],
+) -> anyhow::Result<Option<CustomerSessionRecord>> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(
+        "UPDATE customer_sessions \
+         SET ended_at = now(), end_reason = $2, end_note = $3, ended_by = $4 \
+         WHERE id = $1 AND ended_at IS NULL \
+         RETURNING id",
+    )
+    .bind(id.as_uuid())
+    .bind(reason)
+    .bind(note)
+    .bind(ended_by.map(UserId::as_uuid))
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if row.is_none() {
+        return Ok(None);
+    }
+
+    for (asset_id, label, state) in equipment {
+        sqlx::query(
+            "INSERT INTO session_equipment (session_id, asset_id, label, state, checked_at) \
+             VALUES ($1, $2, $3, $4, now()) \
+             ON CONFLICT (session_id, asset_id) DO UPDATE \
+             SET label = EXCLUDED.label, state = EXCLUDED.state, checked_at = now()",
+        )
+        .bind(id.as_uuid())
+        .bind(asset_id.as_uuid())
+        .bind(label)
+        .bind(state)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    customer_session(pool, id).await
+}
+
+/// Sets a session's booked end.
+///
+/// Returns the updated row, or `None` when the session is not running.
+pub async fn set_session_planned_end(
+    pool: &PgPool,
+    id: CustomerSessionId,
+    planned_end_at: DateTime<Utc>,
+) -> anyhow::Result<Option<CustomerSessionRecord>> {
+    let row = sqlx::query(
+        "UPDATE customer_sessions SET planned_end_at = $2 \
+         WHERE id = $1 AND ended_at IS NULL \
+         RETURNING id",
+    )
+    .bind(id.as_uuid())
+    .bind(planned_end_at)
+    .fetch_optional(pool)
+    .await?;
+    if row.is_none() {
+        return Ok(None);
+    }
+    customer_session(pool, id).await
+}
+
+/// Lists sessions, newest first.
+pub async fn list_customer_sessions(
+    pool: &PgPool,
+    filter: &SessionFilter<'_>,
+) -> anyhow::Result<Vec<CustomerSessionRecord>> {
+    let sql = format!(
+        "{} {} ORDER BY s.started_at DESC, s.id DESC LIMIT $4 OFFSET $5",
+        session_select(),
+        session_filter_predicate()
+    );
+    let rows = sqlx::query(&sql)
+        .bind(filter.state)
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .bind(session_search_pattern(filter.customer))
+        .bind(filter.limit)
+        .bind(filter.offset)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.iter().map(session_from_row).collect())
+}
+
+/// Counts the sessions matching a filter.
+pub async fn count_customer_sessions(
+    pool: &PgPool,
+    filter: &SessionFilter<'_>,
+) -> anyhow::Result<i64> {
+    let sql = format!(
+        "SELECT count(*) AS n FROM customer_sessions s {}",
+        session_filter_predicate()
+    );
+    let row = sqlx::query(&sql)
+        .bind(filter.state)
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .bind(session_search_pattern(filter.customer))
+        .fetch_one(pool)
+        .await?;
+    Ok(row.get::<i64, _>("n"))
+}
+
+/// Total, still-running count and mean finished duration for a filter.
+pub async fn customer_session_summary(
+    pool: &PgPool,
+    filter: &SessionFilter<'_>,
+) -> anyhow::Result<SessionSummary> {
+    let sql = format!(
+        "SELECT count(*) AS total, \
+                count(*) FILTER (WHERE s.ended_at IS NULL) AS active, \
+                coalesce(avg(extract(epoch FROM s.ended_at - s.started_at)) \
+                         FILTER (WHERE s.ended_at IS NOT NULL), 0)::bigint AS average_secs \
+         FROM customer_sessions s {}",
+        session_filter_predicate()
+    );
+    let row = sqlx::query(&sql)
+        .bind(filter.state)
+        .bind(filter.pc_id.map(PcId::as_uuid))
+        .bind(session_search_pattern(filter.customer))
+        .fetch_one(pool)
+        .await?;
+    Ok(SessionSummary {
+        total: row.get("total"),
+        active: row.get("active"),
+        average_secs: row.get("average_secs"),
+    })
+}
+
+/// The assets assigned to a PC, with the label the register holds now.
+///
+/// Used to build the equipment snapshot; the serial is returned because the
+/// caller decides presence from the fleet's view of that serial.
+pub async fn assets_assigned_to_pc(
+    pool: &PgPool,
+    pc_id: PcId,
+) -> anyhow::Result<Vec<(AssetId, String, Option<String>)>> {
+    let rows = sqlx::query(
+        "SELECT id, label, serial FROM assets \
+         WHERE pc_id = $1 AND state = 'assigned' \
+         ORDER BY lower(label) ASC",
+    )
+    .bind(pc_id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            (
+                AssetId::from_uuid(row.get("id")),
+                row.get("label"),
+                row.get("serial"),
+            )
+        })
+        .collect())
+}
+
+/// Which PC currently reports a serial as present.
+///
+/// Mirrored from the inventory's lateral join so the session check and the
+/// inventory badge agree about where a unit is.
+pub async fn serial_seen_on(pool: &PgPool, serial: &str) -> anyhow::Result<Option<PcId>> {
+    let row = sqlx::query(
+        "SELECT d.pc_id FROM devices d \
+         WHERE d.present AND lower(d.stable_key) = 'serial:' || lower($1) \
+         ORDER BY d.last_seen DESC LIMIT 1",
+    )
+    .bind(serial)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| PcId::from_uuid(row.get("pc_id"))))
+}
+
+/// The equipment recorded for a session, oldest check first.
+pub async fn session_equipment(
+    pool: &PgPool,
+    id: CustomerSessionId,
+) -> anyhow::Result<Vec<SessionEquipmentRecord>> {
+    let rows = sqlx::query(
+        "SELECT asset_id, label, state, checked_at FROM session_equipment \
+         WHERE session_id = $1 ORDER BY lower(label) ASC",
+    )
+    .bind(id.as_uuid())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| SessionEquipmentRecord {
+            asset_id: AssetId::from_uuid(row.get("asset_id")),
+            label: row.get("label"),
+            state: row.get("state"),
+            checked_at: row.get("checked_at"),
+        })
+        .collect())
+}
+
+/// Reads the venue's disconnection policy.
+pub async fn venue_policy(pool: &PgPool) -> anyhow::Result<DisconnectionPolicy> {
+    let row = sqlx::query(
+        "SELECT policy_enabled, policy_warning_secs, policy_grace_secs FROM venue_settings",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(DisconnectionPolicy {
+        enabled: row.get("policy_enabled"),
+        warning_after_secs: i64::from(row.get::<i32, _>("policy_warning_secs")),
+        grace_secs: i64::from(row.get::<i32, _>("policy_grace_secs")),
+    })
+}
+
+/// Replaces the venue's disconnection policy.
+pub async fn update_venue_policy(
+    pool: &PgPool,
+    policy: DisconnectionPolicy,
+    updated_by: UserId,
+) -> anyhow::Result<DisconnectionPolicy> {
+    sqlx::query(
+        "UPDATE venue_settings \
+         SET policy_enabled = $1, policy_warning_secs = $2, policy_grace_secs = $3, \
+             updated_at = now(), updated_by = $4",
+    )
+    .bind(policy.enabled)
+    .bind(i32::try_from(policy.warning_after_secs).unwrap_or(i32::MAX))
+    .bind(i32::try_from(policy.grace_secs).unwrap_or(i32::MAX))
+    .bind(updated_by.as_uuid())
+    .execute(pool)
+    .await?;
+    venue_policy(pool).await
+}
+
+/// When the policy last changed, for the settings screen.
+pub async fn policy_updated_at(pool: &PgPool) -> anyhow::Result<Option<DateTime<Utc>>> {
+    // The migration creates the row, so `updated_at` always has a value; what
+    // distinguishes "never changed" from "changed" is `updated_by`, which only a
+    // real write sets. Reporting the migrate time as a change would be a small
+    // lie on the settings screen, and the owner would have no way to tell.
+    let row = sqlx::query(
+        "SELECT CASE WHEN updated_by IS NULL THEN NULL ELSE updated_at END AS updated_at \
+         FROM venue_settings",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|row| row.get::<Option<DateTime<Utc>>, _>("updated_at")))
+}
+
+/// The LIKE pattern for a customer search, escaped so `%` is a literal.
+fn session_search_pattern(search: Option<&str>) -> Option<String> {
+    search
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| format!("%{}%", escape_like(text)))
 }

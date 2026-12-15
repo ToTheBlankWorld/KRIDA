@@ -186,6 +186,10 @@ async fn list_events(
             "oldest_occurred_at": oldest,
             "newest_occurred_at": newest,
         },
+        // Reported rather than assumed by the dashboard: an export stops at this
+        // many rows, and the screen says so instead of letting an operator
+        // believe the file holds everything the filter matched.
+        "export_limit": MAX_EXPORT_ROWS,
     })))
 }
 

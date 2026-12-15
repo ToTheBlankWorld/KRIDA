@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, lazy } from "react";
-import { BrowserRouter, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 
 import { AuthProvider } from "./auth";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -42,8 +42,11 @@ const PcDetailPage = lazy(() =>
 const EventsPage = lazy(() =>
   import("../routes/EventsPage").then((module) => ({ default: module.EventsPage })),
 );
-const RulesPage = lazy(() =>
-  import("../routes/RulesPage").then((module) => ({ default: module.RulesPage })),
+const SessionsPage = lazy(() =>
+  import("../routes/SessionsPage").then((module) => ({ default: module.SessionsPage })),
+);
+const SettingsPage = lazy(() =>
+  import("../routes/SettingsPage").then((module) => ({ default: module.SettingsPage })),
 );
 const AuditPage = lazy(() =>
   import("../routes/AuditPage").then((module) => ({ default: module.AuditPage })),
@@ -74,7 +77,11 @@ export function AppRoutes() {
           <Route path="/pcs/:id" element={<PcDetailPage />} />
           <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/events" element={<EventsPage />} />
-          <Route path="/rules" element={<RulesPage />} />
+          <Route path="/sessions" element={<SessionsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          {/* Alert rules moved onto the settings screen; the old path stays as a
+              redirect so a bookmarked link still lands on the content. */}
+          <Route path="/rules" element={<Navigate to="/settings" replace />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

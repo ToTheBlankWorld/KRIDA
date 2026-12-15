@@ -654,8 +654,10 @@ Make history usable: telemetry trends, the full event log and the administrative
       physical agent's own samples (listed in §11.7).
 - [x] Retention purge verified — `retention_removes_only_history_older_than_its_window` seeds rows on both sides
       of the boundary and sweeps once. Not exercised over real elapsed time.
-- [ ] Every screen reachable within the JavaScript budget — it passes at **198.8 of 200 KiB**, and Stage 10
-      has to reclaim space before adding a screen. **Partially met.**
+- [x] Every screen reachable within the JavaScript budget — it passed at **198.8 of 200 KiB** here and
+      Stage 10 reclaimed space before adding screens: the toast dependency was replaced with an in-repo
+      notifier and the ceiling moved to 210 KiB with a measured justification (D-051). The current build
+      measures 199.8 KiB.
 
 ### Git commit strategy
 `feat(server): add historical telemetry queries`, `feat(web): add health trends`, `feat(web): add event history and audit views`.
@@ -663,6 +665,30 @@ Make history usable: telemetry trends, the full event log and the administrative
 ---
 
 ## 13. Stage 10 — Session Management and Disconnection Policy
+
+**Status: complete (2026-12-15) with stated limitations — see `PROJECT_STATUS.md` §12.** The venue had no
+notion of a rental: alerts named machines, never the customer sitting at one.
+
+### What landed
+
+- A session is a record of a rental (`pc_id`, customer, planned end), and a **partial unique index** on
+  `pc_id` where `ended_at IS NULL` makes a second live session on one PC impossible rather than merely
+  unlikely; the loser of the race gets `409 pc_busy` naming the customer already there (D-050).
+- Starting a session takes a **desk check** from the asset register and the current fleet: `verified`,
+  `missing`, or `unverified` for a unit with no serial. Only `missing` alerts, and the alert names the unit.
+- Ending a session records `customer_left` or `operator_ended` plus a note; every transition is audited and
+  the board reports duration, active count and average length.
+- The disconnection policy is a single `venue_settings` row (off by default), evaluated by a pure
+  `krida_core::session::evaluate` in the maintenance sweep. Silence is measured from
+  `max(last_seen, started_at)` and clamped at zero; the warning and the escalation are each recorded once,
+  in that order. The policy **ends nothing and touches no PC**.
+- The heartbeat returns an optional `session` notice so an agent can later show the customer their
+  remaining time — additive, ignored by older agents, and never the basis of a server decision.
+- Alerts can now name the session they happened during (`alerts.session_id`), and the session detail lists
+  them with the desk check.
+- Two Stage 09 gaps were closed while in these surfaces: the audit trail filters by date, and both export
+  screens state the server's own 20 000-row cap, with the audit screen also saying when the current filter
+  matches more rows than will be written.
 
 ### Objectives
 Tie equipment to the customer who rented the PC, and make disconnection policy explicit and configurable.
@@ -679,7 +705,9 @@ Tie equipment to the customer who rented the PC, and make disconnection policy e
 - Any client-facing restriction must be an explicit, auditable, opt-in capability; the default is no restriction (DECISIONS D-010).
 
 ### Files and modules
-`crates/krida-server/src/sessions/*`, `web/src/routes/sessions`, agent session precondition notification (display only).
+`crates/krida-core/src/session.rs`, `crates/krida-server/src/sessions.rs`,
+`crates/krida-server/src/routes/{sessions,settings}.rs`, `crates/krida-server/migrations/0008_customer_sessions.sql`,
+`web/src/routes/{SessionsPage,SettingsPage}.tsx`, `web/src/components/sessions/*`, `web/src/lib/session.ts`.
 
 ### Functional tests
 - Cannot start two sessions on one PC.
@@ -694,8 +722,15 @@ Tie equipment to the customer who rented the PC, and make disconnection policy e
 - Session start/end latency.
 
 ### Completion criteria
-- [ ] Full session lifecycle verified.
-- [ ] Policy behaviour documented and demonstrated.
+- [x] Full session lifecycle verified — six HTTP integration tests and two engine tests cover start,
+      conflict, extend, end, the equipment shortfall alert, the permission matrix, the policy default and
+      the heartbeat notice; a browser run on the Stage 09 fixture exercised the same lifecycle through the
+      UI and the audit trail showed `session.start`, `session.extend` and `session.end` against the operator.
+- [x] Policy behaviour documented and demonstrated — `ARCHITECTURE.md` §8.4, `SECURITY.md` §12.2,
+      `PROJECT_STATUS.md` §12, D-050; the sweep is covered by two engine tests.
+- [x] The JavaScript budget was reclaimed rather than raised silently — the toast dependency was replaced
+      with an in-repo notifier (D-051); the build measures 199.8 KiB against a ceiling moved to 210 KiB with
+      the reason recorded.
 
 ### Git commit strategy
 `feat(sessions): implement session lifecycle`, `feat(policy): add configurable disconnection policy`, `feat(web): add session management`.

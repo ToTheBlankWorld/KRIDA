@@ -730,6 +730,7 @@ mod tests {
             Ok(HeartbeatResponse {
                 server_time: Utc::now(),
                 next_heartbeat_secs: 15,
+                session: None,
             })
         }
 

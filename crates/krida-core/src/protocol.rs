@@ -222,6 +222,50 @@ pub struct HeartbeatResponse {
     pub server_time: DateTime<Utc>,
     /// Seconds until the next heartbeat.
     pub next_heartbeat_secs: u32,
+    /// The customer session on this PC, when there is one.
+    ///
+    /// Optional and additive, like the health sample on the request: an agent
+    /// that predates sessions ignores it, and the server omits it when the
+    /// machine is not rented. It exists for the agent to *display* — there is no
+    /// restriction to apply, and the agent has no code path that could apply one
+    /// (D-010).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionNotice>,
+}
+
+/// What the server tells a machine about the session running on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionNotice {
+    /// Whether the venue's disconnection policy has warned about this session.
+    pub state: SessionNoticeState,
+    /// The label the front desk gave the customer.
+    pub customer: String,
+    /// When the rental started.
+    pub started_at: DateTime<Utc>,
+    /// When the rental is booked to end, when the venue books time slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<DateTime<Utc>>,
+}
+
+/// How urgent the notice is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionNoticeState {
+    /// The session is running normally.
+    Active,
+    /// The server has warned that this machine stopped reporting.
+    Warning,
+}
+
+impl SessionNoticeState {
+    /// Canonical wire code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Warning => "warning",
+        }
+    }
 }
 
 /// A batch of events uploaded by an agent.

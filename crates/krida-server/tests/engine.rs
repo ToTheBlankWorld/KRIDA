@@ -951,3 +951,155 @@ async fn retention_removes_only_history_older_than_its_window() {
         .expect("samples");
     assert_eq!(samples, 1, "the sample outside the 90-day window survived");
 }
+
+// --- Stage 10: the disconnection policy -----------------------------------
+//
+// The policy is clock-driven, so it is exercised here rather than through HTTP:
+// a sweep can be run by hand and the session's timestamps moved into the past.
+// The pure decision itself is pinned in `krida-core::session`.
+
+/// Turns the policy on with explicit thresholds, as the owner would.
+async fn enable_policy(db: &Db, warning_secs: i32, grace_secs: i32) {
+    sqlx::query(
+        "UPDATE venue_settings \
+         SET policy_enabled = true, policy_warning_secs = $1, policy_grace_secs = $2",
+    )
+    .bind(warning_secs)
+    .bind(grace_secs)
+    .execute(&db.pool)
+    .await
+    .expect("policy");
+}
+
+/// Opens a session and moves it, and the PC's heartbeat, `minutes` into the past.
+async fn rented_and_silent(db: &Db, pc: PcId, customer: &str, minutes: i32) -> uuid::Uuid {
+    let session = store::create_customer_session(&db.pool, pc, customer, None, None, &[])
+        .await
+        .expect("session")
+        .expect("no conflict");
+    for sql in [
+        "UPDATE customer_sessions SET started_at = now() - make_interval(mins => $2) WHERE id = $1",
+        "UPDATE pcs SET last_seen_at = now() - make_interval(mins => $2) WHERE id = $1",
+    ] {
+        // The second statement targets `pcs`, so its identifier is the PC.
+        let id = if sql.contains("customer_sessions") {
+            session.id.as_uuid()
+        } else {
+            pc.as_uuid()
+        };
+        sqlx::query(sql)
+            .bind(id)
+            .bind(minutes)
+            .execute(&db.pool)
+            .await
+            .expect("backdate");
+    }
+    session.id.as_uuid()
+}
+
+#[tokio::test]
+async fn a_disabled_policy_reports_nothing_about_a_silent_session() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-POLICY-OFF").await;
+    rented_and_silent(&db, pc, "Table 2 — Ada", 60).await;
+
+    // The migration seeds the policy disabled; nothing in this test turns it on.
+    engine::sweep(&db.state).await.expect("sweep");
+    engine::sweep(&db.state).await.expect("sweep");
+
+    assert_eq!(
+        db.alert_count(Some("session_interrupted")).await,
+        0,
+        "a venue that never enabled the policy sees no session alerts"
+    );
+    assert_eq!(
+        db.alert_count(Some("session_disconnected")).await,
+        0,
+        "a venue that never enabled the policy sees no session alerts"
+    );
+}
+
+#[tokio::test]
+async fn the_policy_warns_then_escalates_once_and_never_touches_the_machine() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let pc = enrol(&db.pool, "PC-POLICY-ON").await;
+    enable_policy(&db, 120, 300).await;
+    let session_id = rented_and_silent(&db, pc, "Table 4 — Bo", 20).await;
+
+    engine::sweep(&db.state).await.expect("first sweep");
+
+    let (warned, escalated): (Option<chrono::DateTime<Utc>>, Option<chrono::DateTime<Utc>>) =
+        sqlx::query_as("SELECT warned_at, escalated_at FROM customer_sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("session row");
+    assert!(warned.is_some(), "the warning threshold fired");
+    assert!(
+        escalated.is_none(),
+        "the warning comes first even when the clock is already past both thresholds"
+    );
+    assert_eq!(db.alert_count(Some("session_interrupted")).await, 1);
+
+    // A second pass escalates: the warning is recorded, so the next decision is
+    // the escalation even though one glance at the clock crossed both
+    // thresholds. The record then reads in the order a person would see it.
+    engine::sweep(&db.state).await.expect("second sweep");
+    assert_eq!(
+        db.alert_count(Some("session_interrupted")).await,
+        1,
+        "a threshold fires once per session, not once per tick"
+    );
+
+    let escalated: Option<chrono::DateTime<Utc>> =
+        sqlx::query_scalar("SELECT escalated_at FROM customer_sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("session row");
+    assert!(escalated.is_some(), "the escalation fired on the next pass");
+    assert_eq!(db.alert_count(Some("session_disconnected")).await, 1);
+
+    // Further passes add nothing: both thresholds have fired.
+    engine::sweep(&db.state).await.expect("third sweep");
+    engine::sweep(&db.state).await.expect("fourth sweep");
+    assert_eq!(
+        db.alert_count(Some("session_interrupted")).await,
+        1,
+        "no second warning"
+    );
+    assert_eq!(
+        db.alert_count(Some("session_disconnected")).await,
+        1,
+        "no second escalation"
+    );
+
+    // The alert carries the session, so the queue can say who was at the machine.
+    let linked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM alerts WHERE kind = $1 AND session_id = $2")
+            .bind("session_disconnected")
+            .bind(session_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("linked alerts");
+    assert_eq!(linked, 1);
+
+    // Nothing was done to the machine: the session is still open, and a venue
+    // that has not been paid has to end it themselves.
+    let ended: Option<chrono::DateTime<Utc>> =
+        sqlx::query_scalar("SELECT ended_at FROM customer_sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("session row");
+    assert!(
+        ended.is_none(),
+        "the policy reports a disconnection; it never ends the rental (D-010)"
+    );
+}

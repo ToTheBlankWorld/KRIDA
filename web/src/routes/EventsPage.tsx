@@ -184,6 +184,9 @@ export function EventsPage() {
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">
               Showing {plural(events.data.events.length, "event")}. {retentionNote(events.data.retention)}
+              {canExport
+                ? ` Exports stop at ${events.data.export_limit.toLocaleString()} rows, so narrow the filters for a file that holds everything.`
+                : ""}
             </p>
             <div className="flex gap-2">
               {cursor !== "" && (

@@ -101,6 +101,9 @@ function applyMessage(message: LiveMessage, queryClient: QueryClient): void {
       void queryClient.invalidateQueries({ queryKey: ["pcs"] });
       void queryClient.invalidateQueries({ queryKey: ["pc"] });
       void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      void queryClient.invalidateQueries({ queryKey: ["session"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.policy });
       void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
       return;
     }

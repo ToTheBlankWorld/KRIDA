@@ -9,6 +9,8 @@ pub mod events;
 pub mod fleet;
 pub mod history;
 pub mod live;
+pub mod sessions;
+pub mod settings;
 pub mod web;
 
 use std::time::Duration;
@@ -48,6 +50,8 @@ pub fn router(state: AppState) -> Router {
         .merge(events::router())
         .merge(history::router())
         .merge(admin::router())
+        .merge(sessions::router())
+        .merge(settings::router())
         .merge(live::router());
 
     Router::new()

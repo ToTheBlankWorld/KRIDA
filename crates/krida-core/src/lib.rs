@@ -21,3 +21,4 @@ pub mod meta;
 pub mod presence;
 pub mod protocol;
 pub mod rbac;
+pub mod session;

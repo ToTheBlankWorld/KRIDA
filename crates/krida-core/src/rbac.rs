@@ -25,6 +25,8 @@ pub enum Permission {
     ViewAudit,
     /// Export inventory and alert data.
     ExportData,
+    /// Start, extend and end customer sessions.
+    ManageSessions,
 }
 
 impl Permission {
@@ -39,6 +41,7 @@ impl Permission {
             Self::ManageSettings => "manage_settings",
             Self::ViewAudit => "view_audit",
             Self::ExportData => "export_data",
+            Self::ManageSessions => "manage_sessions",
         }
     }
 }
@@ -93,10 +96,14 @@ impl Role {
                     | Permission::AcknowledgeAlerts
                     | Permission::ViewAudit
                     | Permission::ExportData
+                    | Permission::ManageSessions
             ),
             Self::Technician => matches!(
                 permission,
-                Permission::ViewFleet | Permission::ManageDevices | Permission::AcknowledgeAlerts
+                Permission::ViewFleet
+                    | Permission::ManageDevices
+                    | Permission::AcknowledgeAlerts
+                    | Permission::ManageSessions
             ),
             Self::Viewer => matches!(permission, Permission::ViewFleet),
         }
@@ -105,7 +112,7 @@ impl Role {
     /// Every permission this role holds, for the dashboard to render navigation.
     #[must_use]
     pub fn permissions(self) -> Vec<Permission> {
-        const ALL: [Permission; 7] = [
+        const ALL: [Permission; 8] = [
             Permission::ViewFleet,
             Permission::ManageDevices,
             Permission::AcknowledgeAlerts,
@@ -113,6 +120,7 @@ impl Role {
             Permission::ManageSettings,
             Permission::ViewAudit,
             Permission::ExportData,
+            Permission::ManageSessions,
         ];
         ALL.into_iter().filter(|p| self.can(*p)).collect()
     }
@@ -134,7 +142,7 @@ impl Ord for Role {
 mod tests {
     use super::*;
 
-    const ALL_PERMISSIONS: [Permission; 7] = [
+    const ALL_PERMISSIONS: [Permission; 8] = [
         Permission::ViewFleet,
         Permission::ManageDevices,
         Permission::AcknowledgeAlerts,
@@ -142,6 +150,7 @@ mod tests {
         Permission::ManageSettings,
         Permission::ViewAudit,
         Permission::ExportData,
+        Permission::ManageSessions,
     ];
 
     #[test]
@@ -170,6 +179,15 @@ mod tests {
         assert!(!Role::Technician.can(Permission::ManageSettings));
         assert!(!Role::Technician.can(Permission::ViewAudit));
         assert!(Role::Technician.can(Permission::AcknowledgeAlerts));
+        // The front desk starts and ends rentals all day; that is the job.
+        assert!(Role::Technician.can(Permission::ManageSessions));
+    }
+
+    #[test]
+    fn a_viewer_reads_sessions_but_cannot_change_one() {
+        assert!(Role::Viewer.can(Permission::ViewFleet));
+        assert!(!Role::Viewer.can(Permission::ManageSessions));
+        assert!(!Role::Viewer.can(Permission::ManageSettings));
     }
 
     #[test]

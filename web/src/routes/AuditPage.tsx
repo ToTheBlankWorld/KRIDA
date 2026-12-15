@@ -7,7 +7,7 @@ import { queryKeys } from "../app/query";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/pagination";
-import { FilterBar, SearchInput } from "../components/ui/toolbar";
+import { FilterBar, DateInput, SearchInput } from "../components/ui/toolbar";
 import {
   EmptyState,
   ErrorState,
@@ -17,6 +17,7 @@ import {
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
 import { api, auditExportPath } from "../lib/api/client";
 import type { AuditFilters } from "../lib/api/client";
+import { dayBounds } from "../lib/dateRange";
 import { formatDateTime, humanise } from "../lib/format";
 import { useUrlFilters } from "../lib/useUrlFilters";
 import { readNumberParam } from "../lib/urlFilters";
@@ -38,20 +39,33 @@ export function AuditPage() {
   const { params, get, set } = useUrlFilters();
 
   const search = get("q");
+  const fromDay = get("since");
+  const toDay = get("until");
   const offset = readNumberParam(params, "offset", 0);
+  // A date input yields a calendar day; the endpoint compares instants. An
+  // unparseable day is treated as no bound rather than as a silent 1970 filter.
+  const bounds = {
+    since: fromDay === "" ? undefined : (dayBounds(fromDay)?.since ?? undefined),
+    until: toDay === "" ? undefined : (dayBounds(toDay)?.until ?? undefined),
+  };
   const filters: AuditFilters = {
     q: search === "" ? undefined : search,
+    since: bounds.since,
+    until: bounds.until,
     limit: PAGE_SIZE,
     offset,
   };
 
   const audit = useQuery({
-    queryKey: [...queryKeys.audit, `${search}|${offset}`],
+    queryKey: [...queryKeys.audit, `${search}|${fromDay}|${toDay}|${offset}`],
     queryFn: () => api.audit(filters),
     enabled: allowed,
   });
 
   const canExport = can("export_data");
+  const filtered = search !== "" || fromDay !== "" || toDay !== "";
+  const truncated =
+    audit.data !== undefined && audit.data.total > audit.data.export_limit;
 
   return (
     <>
@@ -82,12 +96,26 @@ export function AuditPage() {
               onChange={(value) => set({ q: value === "" ? null : value, offset: 0 })}
               className="w-64"
             />
-            {(search !== "" || offset > 0) && (
-              <Button variant="ghost" size="sm" onClick={() => set({ q: null, offset: 0 })}>
+            <DateInput
+              label="From"
+              value={fromDay}
+              onChange={(value) => set({ since: value === "" ? null : value, offset: 0 })}
+            />
+            <DateInput
+              label="To"
+              value={toDay}
+              onChange={(value) => set({ until: value === "" ? null : value, offset: 0 })}
+            />
+            {filtered || offset > 0 ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => set({ q: null, since: null, until: null, offset: 0 })}
+              >
                 <FilterX className="size-3.5" aria-hidden="true" />
                 Clear filters
               </Button>
-            )}
+            ) : null}
           </FilterBar>
 
           {audit.isPending ? (
@@ -97,11 +125,11 @@ export function AuditPage() {
           ) : audit.data.entries.length === 0 ? (
             <EmptyState
               icon={<ScrollText className="size-6" />}
-              title={search === "" ? "Nothing recorded yet" : "Nothing matches this search"}
+              title={filtered ? "Nothing matches these filters" : "Nothing recorded yet"}
               description={
-                search === ""
-                  ? "Sign-ins, alert changes and administrative actions appear here."
-                  : "Try a different action code or a word from the structured detail."
+                filtered
+                  ? "Try a different action code, a word from the structured detail, or a wider date range."
+                  : "Sign-ins, alert changes and administrative actions appear here."
               }
             />
           ) : (
@@ -163,6 +191,14 @@ export function AuditPage() {
                   audit.data.retention.oldest_created_at,
                 )}.`}
           </p>
+
+          {truncated && canExport && (
+            <p className="mt-1 text-xs text-warning" role="status">
+              This filter matches {audit.data.total.toLocaleString()} entries. The CSV
+              stops at {audit.data.export_limit.toLocaleString()} rows, so narrow the
+              date range or the search before exporting.
+            </p>
+          )}
         </>
       )}
     </>

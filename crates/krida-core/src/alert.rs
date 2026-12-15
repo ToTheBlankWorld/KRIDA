@@ -21,6 +21,12 @@ pub enum AlertKind {
     PeripheralMoved,
     /// The agent reported something inconsistent with the expected inventory.
     TamperSuspected,
+    /// A customer's session lost contact with its PC.
+    SessionInterrupted,
+    /// The interruption outlasted the policy's grace period.
+    SessionDisconnected,
+    /// A desk was short of the equipment the register says belongs to it.
+    SessionEquipmentMissing,
 }
 
 /// How urgent an alert is.
@@ -62,6 +68,24 @@ impl Severity {
 }
 
 impl AlertKind {
+    /// Every kind, in the order the enum declares them.
+    ///
+    /// Exists so a caller can ask "is this set complete?" without hard-coding a
+    /// count that a new variant would silently invalidate. A variant that is not
+    /// listed here is a variant the completeness checks cannot see, which is why
+    /// the migration that seeds a rule and this list are changed together.
+    pub const ALL: [Self; 9] = [
+        Self::PeripheralRemoved,
+        Self::RepeatedRemovals,
+        Self::UnknownDevice,
+        Self::PcOffline,
+        Self::PeripheralMoved,
+        Self::TamperSuspected,
+        Self::SessionInterrupted,
+        Self::SessionDisconnected,
+        Self::SessionEquipmentMissing,
+    ];
+
     /// The severity this kind of alert is raised at.
     #[must_use]
     pub const fn default_severity(self) -> Severity {
@@ -72,6 +96,9 @@ impl AlertKind {
             Self::PcOffline => Severity::Warning,
             Self::PeripheralMoved => Severity::Warning,
             Self::TamperSuspected => Severity::Critical,
+            Self::SessionInterrupted => Severity::Warning,
+            Self::SessionDisconnected => Severity::Critical,
+            Self::SessionEquipmentMissing => Severity::Warning,
         }
     }
 
@@ -85,6 +112,9 @@ impl AlertKind {
             Self::PcOffline => "pc_offline",
             Self::PeripheralMoved => "peripheral_moved",
             Self::TamperSuspected => "tamper_suspected",
+            Self::SessionInterrupted => "session_interrupted",
+            Self::SessionDisconnected => "session_disconnected",
+            Self::SessionEquipmentMissing => "session_equipment_missing",
         }
     }
 
@@ -102,6 +132,9 @@ impl AlertKind {
             "pc_offline" => Some(Self::PcOffline),
             "peripheral_moved" => Some(Self::PeripheralMoved),
             "tamper_suspected" => Some(Self::TamperSuspected),
+            "session_interrupted" => Some(Self::SessionInterrupted),
+            "session_disconnected" => Some(Self::SessionDisconnected),
+            "session_equipment_missing" => Some(Self::SessionEquipmentMissing),
             _ => None,
         }
     }
@@ -116,6 +149,9 @@ impl AlertKind {
             Self::PcOffline => "PC offline",
             Self::PeripheralMoved => "Peripheral moved to another PC",
             Self::TamperSuspected => "Possible tampering",
+            Self::SessionInterrupted => "Customer session interrupted",
+            Self::SessionDisconnected => "Customer disconnected",
+            Self::SessionEquipmentMissing => "Desk equipment missing",
         }
     }
 }
@@ -209,6 +245,16 @@ mod tests {
             AlertKind::UnknownDevice.default_severity(),
             Severity::Warning
         );
+        // Losing a customer's machine is an interruption first and a
+        // disconnection only once the grace period has passed.
+        assert_eq!(
+            AlertKind::SessionInterrupted.default_severity(),
+            Severity::Warning
+        );
+        assert_eq!(
+            AlertKind::SessionDisconnected.default_severity(),
+            Severity::Critical
+        );
     }
 
     #[test]
@@ -240,6 +286,9 @@ mod tests {
             AlertKind::PcOffline,
             AlertKind::PeripheralMoved,
             AlertKind::TamperSuspected,
+            AlertKind::SessionInterrupted,
+            AlertKind::SessionDisconnected,
+            AlertKind::SessionEquipmentMissing,
         ] {
             assert_eq!(AlertKind::from_code(kind.code()), Some(kind));
         }

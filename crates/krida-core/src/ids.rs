@@ -89,6 +89,10 @@ identifier!(EventId, "Identifier of a single device or agent event.");
 identifier!(AlertId, "Identifier of an alert raised by the server.");
 identifier!(UserId, "Identifier of a dashboard operator.");
 identifier!(SessionId, "Identifier of a dashboard session.");
+identifier!(
+    CustomerSessionId,
+    "Identifier of a customer's rental session on one PC."
+);
 identifier!(CredentialId, "Identifier of an agent credential.");
 identifier!(
     EnrollmentTokenId,

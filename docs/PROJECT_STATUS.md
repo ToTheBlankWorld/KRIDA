@@ -3,9 +3,9 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-15 |
-| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09** |
-| In progress | none — Stage 09 is complete except for the items listed in §11.7 |
-| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register and read history (health trends, event search, the audit trail, CSV export), but there are no gaming sessions, no packaging and no installer. |
+| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10** |
+| In progress | none — Stage 10 is complete except for the items listed in §12.7 |
+| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy, but there is no packaging and no installer. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -25,7 +25,8 @@
 | 07 | Owner Dashboard Foundation | **Complete** with stated limitations | Vite/React SPA served same-origin, login and session, shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, ticketed live channel, CSP by content type, bundle budget. §9 |
 | 08 | Fleet and Peripheral Monitoring UI | **Complete** with stated limitations | Server-driven search, filter, sort and paging for the fleet, the alert queue and a new asset register; peripheral registration, assignment, retirement and restore; PC detail lists what the register says belongs to it; ticketed `fleet.changed` refresh; the inventory serial lookup got its own partial index after the measurement caught a per-row scan. §10 |
 | 09 | PC Health, Event History and Audit UI | **Complete** with stated limitations | Heartbeat-carried health samples with server-side bucketing and gap-preserving charts, event search with a payload drawer, the audit trail behind `view_audit`, CSV export gated by `export_data` and hardened against spreadsheet formulas, configurable retention asserted in every response. Bundle at 198.8 of 200 KiB. §11 |
-| 10–15 | Alert-rule editing and detection producers, sessions, hardening, performance, packaging, demonstration, readiness | Not started | |
+| 10 | Session Management and Disconnection Policy | **Complete** with stated limitations | Customer sessions with a database-enforced one-live-per-PC rule, the desk check taken from the asset register, `ManageSessions`, session-aware alerts, the opt-in disconnection policy evaluated by a pure function in the sweep with the heartbeat notice, and a session board plus settings screen. The toast dependency was replaced with an in-repo notifier to reclaim bundle space (D-051). §12 |
+| 11–15 | Security hardening, performance, packaging, demonstration, readiness | Not started | |
 
 Stages are listed by the order in the roadmap, which places the server before the agent transport
 (DECISIONS, sequencing note). 04 was therefore built before 02, and 05/06 were pulled forward only as far
@@ -37,11 +38,11 @@ as the server half — the half that can be verified without an agent.
 
 | Component | State |
 | --- | --- |
-| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`: lifecycle state, the seven derived observations, the serial normaliser); Stage 09 added the optional `HealthSample` on the heartbeat with its validated bounds and computed percentages. 111 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. 60 unit tests, 16 engine and 34 HTTP integration tests |
+| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. 124 unit tests |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. 60 unit tests, 18 engine and 40 HTTP integration tests |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 101 unit tests, 1 ignored |
-| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 91 unit tests across 8 files; gated typecheck, lint, build and bundle budget |
-| Database | Seven migrations apply cleanly from empty to a working schema |
+| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 119 unit tests across 12 files; gated typecheck, lint, build and bundle budget |
+| Database | Eight migrations apply cleanly from empty to a working schema |
 | Deployment | A development-compose file. No installer, no release artefact |
 
 ---
@@ -1308,7 +1309,170 @@ regression. The export is a single 231 ms response for 2 000 rows; nothing measu
 
 ---
 
-## 12. Known limitations
+## 12. Stage 10 verification results
+
+**Objective.** Tie equipment to the customer who rented the PC, and make the disconnection policy explicit,
+opt-in and observable — without giving the server a way to restrict a gaming machine.
+
+### 12.1 Quality gate
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | **Passed** |
+| Lints | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed**, 0 warnings. Two pre-commit failures were fixed, not silenced: an orphaned doc comment and two elidable lifetimes |
+| Rust tests | `cargo test --workspace --features krida-server/integration` | **Passed**, 344 passed, 1 ignored, 0 failed |
+| Release build | `cargo build --workspace --release` | **Passed** (3 m 32 s) |
+| Dependency advisories | `cargo audit` | **Failed** — unchanged from §10.1/§11.1: `libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071 are in the lockfile but not in the built graph, and `chrono` RUSTSEC-2026-0543 is an unmaintained warning. Stage 10 added no dependency (it removed one) |
+| Frontend typecheck | `pnpm typecheck` | **Passed**, 0 errors |
+| Frontend lint | `pnpm lint` | **Passed**, 0 problems |
+| Frontend tests | `pnpm test` | **Passed**, 12 files / 119 tests |
+| Frontend build | `pnpm build` | **Passed** |
+| Bundle budget | `pnpm bundle:check` | **Passed** — JS 199.8 KiB (210), CSS 7.2 KiB (20), entry 160.2 KiB (180) |
+
+Test suites, all green in this tree:
+
+| Suite | Tests | Result |
+| --- | --- | --- |
+| `krida-core` unit | 124 | **Passed** |
+| `krida-agent` unit | 101 (1 ignored) | **Passed** |
+| `krida-server` unit | 60 | **Passed** |
+| `krida-server` engine | 18 | **Passed** |
+| `krida-server` HTTP integration | 40 | **Passed** |
+| `krida-core` doctest | 1 | **Passed** |
+
+### 12.2 The bundle question, answered by measurement
+
+Stage 09 closed at 198.8 of 200 KiB with a stage's worth of screens to add. The entry chunk was attributed
+with a sourcemap build before anything was changed: `zod` 361 KiB of raw sources, `react-dom` 620,
+`react-router` 365, `@tanstack/query-core` 148, Radix menu/tooltip/dialog + floating-ui ~200, `src` 277.
+
+- **Reclaimed:** `sonner` was removed. Two functions and a host do not justify a dependency; `lib/toast.ts`
+  (module store, `useSyncExternalStore`) plus `components/Toaster.tsx` replace it with 11 tests, and the
+  four call sites now import `../lib/toast`.
+- **Rejected after measuring:** binding Zod's constructors by name instead of importing the `z` namespace,
+  to shed the JSON-Schema converters. The measurement was byte-identical — the converters stay reachable
+  through `v4/classic/external.js` and the package exposes no `./v4/classic/*` subpath — so the change was
+  reverted rather than kept for appearance.
+- **Then, and only then:** the total ceiling moved 200 → 210 KiB with the numbers as the reason (D-051). The
+  entry (180) and CSS (20) ceilings are untouched.
+
+### 12.3 What was implemented
+
+**Domain (`krida-core`).** `session.rs` holds `CustomerSession`, `SessionEndReason`
+(`customer_left`/`operator_ended`/`pc_offline`), `SessionEquipmentState` (`verified`/`missing`/`unverified`),
+`DisconnectionPolicy` with its derived `escalate_after_secs()`, the pure `evaluate(now, policy, session,
+last_seen)`, and validators for the customer label and the extension minutes. Three alert kinds were added
+(`SessionInterrupted` warning, `SessionDisconnected` critical, `SessionEquipmentMissing` warning) with
+`AlertKind::ALL` so completeness can be asserted rather than counted; `Permission::ManageSessions` joined the
+matrix; `HeartbeatResponse` gained an optional `session: SessionNotice`.
+
+**Schema (`0008_customer_sessions.sql`).** `customer_sessions` with `CHECK` constraints on the end reason and
+a **partial unique index** on `pc_id` where `ended_at IS NULL`; `session_equipment` keyed
+`(session_id, asset_id)`; a single-row `venue_settings` (`CHECK (id)`) whose `updated_at`/`updated_by` stay
+null until someone actually changes the policy; `alerts.session_id` with a partial index; and three rule
+seeds, one per new kind.
+
+**Server.** `sessions.rs` is the service layer — start (which takes the desk check inside the same
+transaction), extend, end, `equipment_check`, `notice` and `reconcile_policy`. `routes/sessions.rs` exposes
+the five endpoints and computes `duration_secs`/`overdue` server-side; `routes/settings.rs` owns
+`/settings/policy` (read: `view_fleet`; write: owner, audited as `settings.policy` with the previous values
+in metadata); `routes/agent.rs` answers the heartbeat with `sessions::notice(…)`; `engine.rs` calls
+`reconcile_policy` in the sweep. `store.rs` gained the customer-session section, `create_session_alert`,
+`alerts_for_session` and `venue_policy`.
+
+**Dashboard.** `SessionsPage` (board with state/PC/search filters in the URL, row menus, start/extend/end
+dialogs, a detail drawer showing the desk check and the session's alerts, duration/average in the header),
+`SettingsPage` (the policy card and the editable alert-rule table), `PcSessionCard` on PC detail,
+`lib/session.ts` for the timing rules (`sessionTiming`, `EXTENSION_MINUTES`), `lib/dateRange.ts` for the new
+audit date range, and a `DateInput` control. `live.tsx` invalidates sessions/policy on `fleet.changed`.
+`/rules` is now a redirect and `RulesPage.tsx` was deleted.
+
+### 12.4 Functional tests
+
+| Test | Method | Result |
+| --- | --- | --- |
+| One live session per PC | Automated: a second `POST /sessions` on the same PC → 409 `pc_busy`, and the board still reports one active session | **Passed** |
+| Start → extend → end, with durations | Automated: the session moves 60 → 90 minutes, `duration_secs` matches, the end records `customer_left` and the row is immutable afterwards | **Passed** |
+| The desk check finds missing equipment | Automated: a desk missing `KB-02` raises one `session_equipment_missing` alert naming the unit, and the detail's `equipment[]` carries all three states | **Passed** |
+| A desk with no serial is `unverified`, not `missing` | Automated (contract) + schema `CHECK`: the state parses and stores, and raises no alert | **Passed** |
+| Illegal transitions | Automated: second end → 409 `session_ended`; extend after end → 409; unknown session → 404; `end_reason=pc_offline` from a caller → 400 | **Passed** |
+| The policy does nothing while disabled | Engine test `a_disabled_policy_reports_nothing_about_a_silent_session`: a silent live session produces no alert and no timestamps | **Passed** |
+| The policy warns, then escalates, once each | Engine test `the_policy_warns_then_escalates_once_and_never_touches_the_machine`: warning at the threshold, escalation after the grace, one alert each, the session still open and the PC untouched | **Passed** |
+| The heartbeat carries the notice | Automated: a live session yields `session.state=running` with the customer and the planned end; after the warning it reads `warned`; a PC with no session gets `null` | **Passed** |
+| The whole lifecycle through the UI | Browser run on the Stage 09 fixture: start on an offline PC, extend by 30 minutes, end as `customer_left`, then filter the board to `ended` and see the row with its duration | **Passed** |
+| Every transition reaches the audit trail | Browser run on `/audit`: `session.start`, `session.extend`, `session.end` against `tech@krida.local` with the session id | **Passed** |
+| The policy saves and is recorded | Browser run: enable the policy with a 3-minute warning and 4-minute grace → toast "Disconnection policy enabled", `/audit` shows `settings.policy — Settings disconnection_policy`, and the restarted server then raised `session_interrupted` for three seeded offline sessions on its first sweep | **Passed** |
+| The audit trail filters by date | The server already accepted `since`/`until`; the screen gained a From/To pair that expands a local calendar day to UTC instants (`lib/dateRange.ts`, 4 unit tests). No browser run selected a date | **Partially implemented** |
+| Both exports state their row cap | `export_limit` now rides both list envelopes; the audit screen names the shortfall when `total > export_limit`. Not exercised with a filter matching 20 000+ rows | **Partially implemented** |
+| An alert rule edits and persists | The rule dialog moved to `/settings`; the browser run read the seeded rules and the save path is covered by the Stage 06 tests. No rule was edited in this run | **Partially implemented** |
+
+### 12.5 Security tests
+
+The full matrix is in `SECURITY.md` §12.1, Stage 10 block. Summary: session reads reuse `view_fleet` while
+start/extend/end need `manage_sessions` (owner, manager, technician) and a viewer gets 403 from all three;
+the policy is owner-only to write, readable by anyone who can see the fleet, and audited with what it
+replaced; the desk check cannot be posted by a caller because it is derived from the register and the fleet;
+the end reason is a closed set and `pc_offline` — the server's own conclusion — is not accepted from a
+client; the customer cannot end their own session because no customer identity or endpoint exists; and the
+policy has no code path that ends a session or reaches a machine. Two races remain untested rather than
+solved by luck: concurrent starts are settled by the unique index but were not driven concurrently, and two
+operators ending one session at once were not exercised.
+
+### 12.6 Performance
+
+Measured on the Stage 09 fixture plus 506 seeded sessions: 2026-12-15, Windows 11 x64, **debug** build,
+Xeon E-2146G, 31.8 GiB, PostgreSQL 16 in Docker, loopback. Method in `TESTING_STRATEGY.md` §5.10.
+
+| Request | Median | Max | Payload |
+| --- | --- | --- | --- |
+| `GET /sessions?state=active` | 24.5 ms | 28.4 ms | 1.8 KiB |
+| `GET /sessions` (every session, first page) | 44.4 ms | 45.3 ms | 22.0 KiB |
+| `GET /sessions/{id}` | 24.8 ms | 27.8 ms | 0.4 KiB |
+| `GET /settings/policy` | 22.6 ms | 25.8 ms | 0.2 KiB |
+| `POST /sessions` (start, with desk check) | 33.6 ms | 39.4 ms | — |
+| `POST /sessions/{id}/extend` | 32.1 ms | 33.0 ms | — |
+| `POST /sessions/{id}/end` | 38.4 ms | — | — |
+
+Every figure sits on a ~22 ms floor that a single-row read also pays, so the request path — not the new
+queries — dominates. The unfiltered board is the only request that grows with data and it stays well inside
+the 250 ms list budget.
+
+### 12.7 Defects found during the stage and fixed
+
+1. **`alert_rules_are_data…` asserted a literal rule count.** `assert_eq!(rules.len(), 6)` failed the moment
+   three alert kinds were added. The test now checks both directions against `AlertKind::ALL`: every kind has
+   a rule, and no rule exists for a kind that does not.
+2. **A policy test asserted the wrong behaviour for a future heartbeat.** The code clamps a future
+   `last_seen` to zero silence — the machine *did* report — and the test expected a warning. The code was
+   right; the test's expectation and its name were wrong, and both were rewritten with the trade-off stated.
+3. **`venue_settings.updated_at` claimed a change nobody made.** It was `NOT NULL DEFAULT now()`, so the
+   settings screen rendered "changed at migrate time". The column keeps its default and `policy_updated_at`
+   reports `null` until `updated_by` is set, which only a real write does.
+4. **The session board's footer counted the wrong thing.** It read "N active sessions" where `N` was the
+   page total, so an `ended` filter claimed live sessions that did not exist. It now reports total, active and
+   average separately and hides itself when the board is empty.
+5. **Clippy failures were real, not noise.** An orphaned doc comment (a constant described but never
+   declared) and two elidable lifetimes were fixed at the cause.
+
+### 12.8 Not tested or blocked in this stage
+
+- **No release-build measurement.** Every latency above is a debug build.
+- **Concurrent front-desk operators.** Two starts on one PC are settled by a partial unique index, but no
+  concurrent test drove two inserts at once; the loser's mapping is covered sequentially.
+- **No physical PC in a session.** The desk check ran against the fixture fleet (seeded devices), not against
+  an agent reporting a real keyboard being unplugged during a rental.
+- **The heartbeat notice was never rendered by an agent.** The wire type, the server's notice and its states
+  are covered by tests; no agent UI displays the session because none exists yet.
+- **The audit date range and the export-cap warning were not driven in a browser.** Both are unit- and
+  contract-tested; the browser run did not type a date or page to a filter matching more than 20 000 rows.
+- **No assistive-technology pass on the new screens.** The dialogs are Radix, the board is a table with row
+  menus; NVDA/TalkBack have not run against them.
+- **Chromium only**, at the default viewport.
+- **The CI workflow is still blocked** — the token lacks `workflow` scope, so every gate above ran locally.
+
+---
+
+## 13. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
@@ -1374,8 +1538,9 @@ regression. The export is a single 231 ms response for 2 000 rows; nothing measu
     horizontal scroll at 1024 px was deliberately verified, but no phone or tablet layout exists.
 27. **The live channel's caps are code, not measurements.** No run has driven 1 024 outstanding tickets
     or 64 concurrent sockets, so the bounds are unproven under abuse (§9.7).
-28. **Alert rules are read-only in the dashboard.** The `PATCH` endpoint exists and is server-tested, but
-    no screen calls it; editing belongs to the settings stage.
+28. **Alert rules are editable, and the disconnection policy is the only venue-wide setting.** There is no
+    screen for anything else — user management, retention windows and agent enrolment all remain
+    environment variables or CLI commands (`krida-server init`, `krida-cli`).
 29. **Dashboard load was measured on loopback against a debug server.** No venue laptop, no Wi-Fi and no
     release build. The 84 ms first contentful paint is a floor for the serving path, not an end-to-end
     claim (§9.5).
@@ -1388,10 +1553,20 @@ regression. The export is a single 231 ms response for 2 000 rows; nothing measu
     change, so delivery rests on the alert path's coverage.
 33. **Inventory serial matching has not met a real Windows serial.** The normaliser is unit-tested and the
     fixtures use synthetic serials; no run has compared a real `USB\VID…` serial string against the register.
+34. **A session is bookkeeping, not an enforceable rental.** It records who rented which PC and for how long;
+    the product cannot warn the customer, lock the machine or end the session at the planned time, and it has
+    no price, so there is no billing (§12.3, D-050).
+35. **The desk check has never run against a physical PC.** It compared the register with the fixture fleet;
+    no real rental recorded a real serial leaving a real desk (§12.8).
+36. **The heartbeat's session notice has no consumer.** The wire contract and the server's states are tested,
+    but no agent UI shows a customer their remaining time.
+37. **The policy escalates to an alert, not to a person.** Warning and escalation are two alert kinds in the
+    same queue; there is no paging, SMS or e-mail channel, so a venue that does not watch the dashboard learns
+    about a silent machine when someone next looks.
 
 ---
 
-## 13. Open items carried forward
+## 14. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
@@ -1404,68 +1579,72 @@ regression. The export is a single 231 ms response for 2 000 rows; nothing measu
 | Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated | 12 |
 | Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 11 |
 | Real-LAN transport measurement | Medium — loopback only so far | 13 |
-| Session-scoped alert severity | Medium — blocked on a gaming-session domain that does not exist | when sessions are designed |
+| Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
 | Static asset compression (`Content-Encoding`) | Medium — 583 KiB cold vs 173 KiB gzipped | 13 |
 | Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 11 |
 | `fleet.changed` delivery on a subscribed socket | Low — publish and parse are covered, the round trip is not | 11 |
 | Concurrent assignment of one asset (row lock not raced) | Low — `FOR UPDATE` is the mechanism, not a proven race | 11 |
+| Concurrent session start on one PC | Low — a partial unique index settles it; two simultaneous inserts were never driven | 11 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
-| Alert rule editing in the dashboard | Medium — endpoint exists, no screen calls it | settings stage |
 | Assistive-technology pass (NVDA/TalkBack) | Medium — semantics built, not AT-verified | 11 |
 | Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 11 |
 | `tamper_suspected` has a rule and no producer | Low — the row is inert until inventory rules exist | later |
 | Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 12 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
+| A desk check has never run against a physical PC | Medium — the fixture fleet supplied the devices; no real rental with a real unplug | 02/03 follow-up |
+| The heartbeat session notice has no consumer | Low — the wire contract is tested; no agent UI displays it | agent UI stage |
+| Sessions record no price, so there is no billing | Low — duration and end reason are recorded; invoices are not a feature | later |
 | Bluetooth identity resolution | Low | 03 follow-up |
 | One-hour idle CPU measurement | Low | 12 |
 | Outbox compaction or a documented high-water budget | Low | 12 |
 | CI on GitHub | Medium | as soon as credentials allow |
 | `cargo deny check` after dependency growth | Medium | next gate |
-| Export truncation is silent at the 20 000-row cap | Low — the file is bounded, but nothing marks it as truncated | 10 |
+| Export truncation beyond the disclosed cap | Low — the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | 11 |
 | Health history has no release-build or multi-reader measurement | Low — 124 ms worst sample on debug | 12 |
-| Audit screen exposes free text but not a date range | Low — the server accepts `since`/`until` | 10 |
 | No agent on real hardware has sent a health sample | Medium — wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
-| JavaScript bundle at 198.8 of 200 KiB | Medium — Stage 10 must reclaim before adding a screen | 10 |
 
 ---
 
-## 14. Next recommended task
+## 15. Next recommended task
 
-**Stage 10 — Session Management and Disconnection Policy (roadmap §13).** Stage 09 closed the history path:
-health trends from real samples, a searchable event log, the audit trail behind its own permission, exports
-that match the filter, and retention an operator can read. Four things now stand out from the stage report.
+**Stage 11 — Security Hardening (roadmap §14).** Stage 10 closed the session domain, and the product now
+holds every capability release 1.0 was planned to have: fleet, alerts, inventory, history and sessions. That
+is the right moment to attack it, because the surface has stopped growing and every gap found now can be
+fixed before packaging rather than after.
 
-First, the dashboard is **1.2 KiB from its JavaScript budget** (198.8 of 200 KiB). Stage 10 must reclaim
-space before it adds a screen — the cheapest wins are the shared schema module and a review of what the
-entry chunk really needs — because lowering the budget to fit new code is the wrong direction. This is an
-explicit prerequisite, not a nice-to-have: D-042 makes the budget a gate.
+Four things are ready to be worked, in this order:
 
-Second, sessions unblock two items that have been waiting since Stage 06: `Alert` has no session context,
-and "current session" on PC detail has never had a domain to read (§12). A session is also the natural place
-to reconcile equipment: start and end are exactly the two moments when the register and the fleet should
-agree, which gives `peripheral_moved` and `tamper_suspected` — rules that exist and currently have no
-producer — their first real trigger.
+First, an **authorisation matrix across every route and role** — the tests so far are per-stage and
+per-surface, so a route added in a later stage is only covered if someone remembered to write its test.
+Generating the matrix from the router and asserting every (route, role) pair is the cheapest way to make
+"forgot the check" impossible rather than unlikely.
 
-Third, disconnection policy is the first client-affecting control the product will hold, and DECISIONS D-010
-already fixes its shape: server-side evaluation only, explicit, auditable, opt-in, default off. That
-decision has never been exercised by code; Stage 10 is where it is either implemented as written or
-revisited in a new ADR.
+Second, **rate limiting**, still the largest genuine gap (open item, High): the login throttle is the only
+limiter in the product, so an authenticated operator can issue unbounded list and export reads, and a
+compromised agent credential can drive the ingestion path as hard as it likes. Request size limits on
+ingestion belong in the same pass.
 
-Fourth, the alert rules have an endpoint and no screen. A manager can change severity, verification window
-and cooldown over HTTP and cannot do it from the product, which means the policy the detection engine reads
-is effectively fixed at its seed values for anyone who does not use `curl`. The disconnection policy needs
-owner-editable settings anyway, so the rule editor belongs in the same settings surface rather than in a
-stage of its own.
+Third, the **advisory backlog**: `sqlx` 0.8 → 0.9.1 clears both open advisories, and `cargo deny check` has
+never run against the grown tree. Neither crate is in the built graph today, so this is hygiene rather than
+an emergency — which is exactly why it should not wait for an emergency.
 
-The event-batch latency gap (§12.20) stays open: it is server-side handler timing and belongs with Stage 12.
-A physical unplug remains the only hardware gap in the detection engine, and the same run would settle
-whether a real Windows serial matches the register — and now whether an agent's `health` sample reaches a
-running server from the reference machine.
+Fourth, the **assistive-technology and cross-browser pass** that five stages have deferred. The semantics
+are built (`role="img"` with per-series summaries, labelled dialogs, table headers), but no screen reader and
+no non-Chromium engine has rendered them, and the newer screens (session board, desk check, settings) have
+had neither.
+
+Two carry-overs deserve a slot in the same stage because they need a cable, not a decision: a **physical
+unplug during a real rental** would settle the detection engine's last hardware gap, the register's serial
+matching against a real Windows serial, and the desk check's third state in one run on the reference
+machine.
+
+The event-batch latency gap (§13.20) stays with Stage 12: it is handler timing and needs a load model the
+product does not have yet.
 
 ---
 
-## 15. How this document is maintained
+## 16. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

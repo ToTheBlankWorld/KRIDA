@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 
-import type { AlertFilters, FleetFilters, InventoryFilters } from "../lib/api/client";
+import type { AlertFilters, FleetFilters, InventoryFilters, SessionFilters } from "../lib/api/client";
 import { isUnauthorized } from "../lib/api/client";
 
 /**
@@ -31,6 +31,9 @@ export const queryKeys = {
   inventory: (filters: InventoryFilters = {}) => ["inventory", filterKey(filters)] as const,
   events: (fingerprint: string) => ["events", fingerprint] as const,
   audit: ["audit"] as const,
+  sessions: (filters: SessionFilters = {}) => ["sessions", filterKey(filters)] as const,
+  session: (id: string) => ["session", id] as const,
+  policy: ["policy"] as const,
 };
 
 /**

@@ -18,6 +18,7 @@ export const permissionSchema = z.enum([
   "manage_settings",
   "view_audit",
   "export_data",
+  "manage_sessions",
 ]);
 
 export type Permission = z.infer<typeof permissionSchema>;
@@ -162,6 +163,9 @@ export const eventsSchema = z.object({
     oldest_occurred_at: z.string().nullable(),
     newest_occurred_at: z.string().nullable(),
   }),
+  // The row cap an export enforces. The screen warns with the server's own
+  // number so the two cannot drift apart.
+  export_limit: z.number(),
 });
 
 export type EventPage = z.infer<typeof eventsSchema>;
@@ -341,6 +345,7 @@ export const auditSchema = z.object({
     oldest_created_at: z.string().nullable(),
     newest_created_at: z.string().nullable(),
   }),
+  export_limit: z.number(),
 });
 
 /** Ranges the host-health chart offers. The server decides the bucket size. */
@@ -441,3 +446,81 @@ export const apiErrorSchema = z.object({
 });
 
 export type ApiErrorBody = z.infer<typeof apiErrorSchema>;
+
+// --- Customer sessions (stage 10) -----------------------------------------
+
+/** What the register and the fleet agreed about one item at a boundary. */
+export const sessionEquipmentStateSchema = z.enum(["verified", "missing", "unverified"]);
+
+export type SessionEquipmentState = z.infer<typeof sessionEquipmentStateSchema>;
+
+export const sessionEquipmentSchema = z.object({
+  asset_id: z.uuid(),
+  label: z.string(),
+  state: sessionEquipmentStateSchema,
+  state_label: z.string().nullable(),
+  checked_at: z.string(),
+});
+
+export type SessionEquipment = z.infer<typeof sessionEquipmentSchema>;
+
+/** An alert as the session drawer lists it: the queue has the full record. */
+export const sessionAlertSchema = z.object({
+  id: z.uuid(),
+  kind: z.string(),
+  severity: severitySchema,
+  state: alertStateSchema,
+  detail: z.string(),
+  created_at: z.string(),
+});
+
+export type SessionAlert = z.infer<typeof sessionAlertSchema>;
+
+export const customerSessionSchema = z.object({
+  id: z.uuid(),
+  pc_id: z.uuid(),
+  pc_name: z.string(),
+  customer: z.string(),
+  started_at: z.string(),
+  planned_end_at: z.string().nullable(),
+  ended_at: z.string().nullable(),
+  end_reason: z.string().nullable(),
+  end_reason_label: z.string().nullable(),
+  end_note: z.string().nullable(),
+  warned_at: z.string().nullable(),
+  escalated_at: z.string().nullable(),
+  active: z.boolean(),
+  overdue: z.boolean(),
+  duration_secs: z.number(),
+});
+
+export type CustomerSession = z.infer<typeof customerSessionSchema>;
+
+export const sessionDetailSchema = customerSessionSchema.extend({
+  equipment: z.array(sessionEquipmentSchema),
+  alerts: z.array(sessionAlertSchema),
+});
+
+export type SessionDetail = z.infer<typeof sessionDetailSchema>;
+
+export const sessionsSchema = z.object({
+  sessions: z.array(customerSessionSchema),
+  total: z.number(),
+  active: z.number(),
+  average_secs: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
+
+/** The venue's disconnection policy. */
+export const policySchema = z.object({
+  enabled: z.boolean(),
+  warning_after_secs: z.number(),
+  grace_secs: z.number(),
+  escalate_after_secs: z.number(),
+  warning_after_minutes: z.number(),
+  grace_minutes: z.number(),
+  updated_at: z.string().nullable(),
+});
+
+export type VenuePolicy = z.infer<typeof policySchema>;

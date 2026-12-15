@@ -1,0 +1,190 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { queryKeys } from "../../app/query";
+import { api, ApiRequestError } from "../../lib/api/client";
+import type { AlertRule, Severity } from "../../lib/api/schemas";
+import { toast } from "../../lib/toast";
+import { Button } from "../ui/button";
+import { Dialog } from "../ui/dialog";
+import { Field } from "../ui/field";
+import { Input } from "../ui/input";
+import { Select } from "../ui/toolbar";
+
+const SEVERITIES: ReadonlyArray<{ value: Severity; label: string }> = [
+  { value: "info", label: "Info" },
+  { value: "warning", label: "Warning" },
+  { value: "critical", label: "Critical" },
+];
+
+/** Reads a number the operator typed, or `null` when it is not one. */
+function parseSecs(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
+ * Edits one alert rule.
+ *
+ * A rule is the venue's calibration of one alert kind: how severe it is, how long
+ * the condition must hold before it fires, and how long the engine stays quiet
+ * afterwards. Changing a rule never changes what was already raised — the alerts
+ * in the queue keep the severity they were created with, which is why the
+ * previous value is shown rather than silently replaced.
+ */
+export function RuleDialog({
+  rule,
+  onOpenChange,
+}: {
+  rule: AlertRule;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [severity, setSeverity] = useState<Severity>(rule.severity);
+  const [verification, setVerification] = useState(String(rule.verification_secs));
+  const [cooldown, setCooldown] = useState(String(rule.cooldown_secs));
+  const [enabled, setEnabled] = useState(rule.enabled);
+  const [error, setError] = useState<string | null>(null);
+
+  const verificationSecs = parseSecs(verification);
+  const cooldownSecs = parseSecs(cooldown);
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateAlertRule(rule.kind, {
+        severity,
+        verificationSecs: verificationSecs ?? rule.verification_secs,
+        cooldownSecs: cooldownSecs ?? rule.cooldown_secs,
+        enabled,
+      }),
+    onSuccess: async (saved) => {
+      toast.success(`${saved.title ?? saved.kind} rule updated`);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.rules });
+      onOpenChange(false);
+    },
+    onError: (failure) => {
+      setError(
+        failure instanceof ApiRequestError ? failure.message : "The rule could not be saved.",
+      );
+    },
+  });
+
+  const valid = verificationSecs !== null && cooldownSecs !== null && !save.isPending;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!save.isPending) onOpenChange(next);
+      }}
+      title={`${rule.title ?? rule.kind} rule`}
+      description={
+        rule.default_severity === null
+          ? "How this alert kind behaves at this venue."
+          : `The built-in severity for this kind is ${rule.default_severity}.`
+      }
+      footer={
+        <>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            disabled={save.isPending}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" form="rule-form" size="sm" disabled={!valid}>
+            {save.isPending ? "Saving…" : "Save rule"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="rule-form"
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (valid) {
+            setError(null);
+            save.mutate();
+          }
+        }}
+      >
+        <Field label="Severity" description="The severity a new alert of this kind is created with.">
+          {({ id, describedBy }) => (
+            <Select
+              id={id}
+              describedBy={describedBy}
+              label="Severity"
+              size="md"
+              className="w-full"
+              value={severity}
+              onChange={setSeverity}
+              options={SEVERITIES}
+            />
+          )}
+        </Field>
+
+        <Field
+          label="Verification (seconds)"
+          description="How long the condition must hold before the alert fires. Zero fires immediately."
+          error={verificationSecs === null ? "Enter a whole number of seconds." : null}
+        >
+          {({ id, describedBy }) => (
+            <Input
+              id={id}
+              aria-describedby={describedBy}
+              value={verification}
+              onChange={(event) => setVerification(event.target.value)}
+              inputMode="numeric"
+              invalid={verificationSecs === null}
+            />
+          )}
+        </Field>
+
+        <Field
+          label="Cooldown (seconds)"
+          description="After an alert resolves, how long the engine waits before raising it again."
+          error={cooldownSecs === null ? "Enter a whole number of seconds." : null}
+        >
+          {({ id, describedBy }) => (
+            <Input
+              id={id}
+              aria-describedby={describedBy}
+              value={cooldown}
+              onChange={(event) => setCooldown(event.target.value)}
+              inputMode="numeric"
+              invalid={cooldownSecs === null}
+            />
+          )}
+        </Field>
+
+        <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
+          <div>
+            <p className="text-sm text-text">Enabled</p>
+            <p className="text-xs text-muted">
+              A disabled rule raises nothing; existing alerts are unaffected.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant={enabled ? "secondary" : "ghost"}
+            aria-pressed={enabled}
+            onClick={() => setEnabled((current) => !current)}
+          >
+            {enabled ? "Enabled" : "Disabled"}
+          </Button>
+        </div>
+
+        {error !== null && (
+          <p role="alert" className="text-xs font-medium text-critical">
+            {error}
+          </p>
+        )}
+      </form>
+    </Dialog>
+  );
+}

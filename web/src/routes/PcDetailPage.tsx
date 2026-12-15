@@ -8,6 +8,7 @@ import { HealthCard } from "../components/health/HealthCard";
 import { AssetStateBadge, ObservationBadge } from "../components/inventory/badges";
 import { AssetDialog } from "../components/inventory/AssetDialog";
 import type { RegisterPrefill } from "../components/inventory/AssetDialog";
+import { PcSessionCard } from "../components/sessions/PcSessionCard";
 import { useAuth } from "../app/auth";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -95,6 +96,8 @@ export function PcDetailPage() {
           </div>
         </dl>
       </Card>
+
+      <PcSessionCard pcId={pc.id} pcName={pc.name} />
 
       <HealthCard pcId={pc.id} />
 

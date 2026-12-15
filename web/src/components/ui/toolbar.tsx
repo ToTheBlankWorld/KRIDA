@@ -66,6 +66,47 @@ export function SearchInput({
   );
 }
 
+/**
+ * A calendar-day filter.
+ *
+ * `type="date"` delegates picking to the platform, which is the only way to get
+ * one control that works with a keyboard, a screen reader and a phone's own date
+ * picker without reimplementing any of it. The value stays a `YYYY-MM-DD`
+ * string; turning it into the instants the server compares against is the
+ * caller's job (`lib/dateRange`), because only the caller knows which end of the
+ * day it means.
+ *
+ * The label is visible here rather than hidden: a bare date box gives no clue
+ * which bound of the range it is.
+ */
+export function DateInput({
+  value,
+  onChange,
+  label,
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  className?: string;
+}) {
+  const id = useId();
+  return (
+    <div className={cn("flex items-center gap-1.5", className)}>
+      <label htmlFor={id} className="text-xs text-muted">
+        {label}
+      </label>
+      <Input
+        id={id}
+        type="date"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 w-36 text-xs"
+      />
+    </div>
+  );
+}
+
 export interface SelectOption<T extends string> {
   value: T;
   label: string;

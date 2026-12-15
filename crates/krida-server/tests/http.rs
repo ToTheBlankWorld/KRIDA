@@ -975,7 +975,25 @@ async fn alert_rules_are_data_and_changing_one_needs_settings_permission() {
     let (status, body, _) = send(&app, "GET", "/api/v1/alert-rules", Some(&cookie), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rules = body["rules"].as_array().expect("rules");
-    assert_eq!(rules.len(), 6, "every alert kind has a rule: {body}");
+    // Both directions, against the kind list rather than a literal count: a new
+    // kind without a rule would be silently unconfigurable, and a rule for a
+    // kind that no longer exists would never fire.
+    let kinds: Vec<&str> = rules
+        .iter()
+        .map(|rule| rule["kind"].as_str().expect("kind"))
+        .collect();
+    for kind in krida_core::alert::AlertKind::ALL {
+        assert!(
+            kinds.contains(&kind.code()),
+            "every alert kind has a rule: {} is missing from {body}",
+            kind.code()
+        );
+    }
+    assert_eq!(
+        kinds.len(),
+        krida_core::alert::AlertKind::ALL.len(),
+        "no rule exists for an unknown kind: {body}"
+    );
     let removal = rules
         .iter()
         .find(|rule| rule["kind"] == "peripheral_removed")
@@ -2851,5 +2869,596 @@ async fn the_audit_trail_filters_by_action_and_exports_csv() {
         body.lines().count(),
         full + 1,
         "an export must ignore paging and record itself: {body}"
+    );
+}
+
+// --- Stage 10: customer sessions and the disconnection policy --------------
+//
+// The HTTP surface an operator uses. The policy's clock-driven decisions are
+// pinned in `tests/engine.rs`, where a sweep can be run by hand; what is checked
+// here is that every route exists, is permissioned, and records what it did.
+
+/// Registers one peripheral against a PC and returns the created asset.
+async fn register_asset(
+    app: &axum::Router,
+    cookie: &str,
+    pc_id: &str,
+    label: &str,
+    serial: &str,
+) -> Value {
+    let (status, body, _) = send(
+        app,
+        "POST",
+        "/api/v1/inventory",
+        Some(cookie),
+        Some(json!({
+            "label": label,
+            "category": "keyboard",
+            "serial": serial,
+            "pc_id": pc_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "register failed: {body}");
+    assert_eq!(body["state"], "assigned", "{body}");
+    body
+}
+
+/// Records a peripheral as the agent's ingestion path would.
+async fn attach_device(harness: &Harness, pc_id: &str, serial: &str) -> krida_core::ids::DeviceId {
+    let pc = pc_id.parse().expect("pc id");
+    let snapshot = krida_core::device::DeviceSnapshot {
+        key: format!("serial:{serial}"),
+        tier: krida_core::device::IdentityTier::Serial,
+        category: krida_core::device::DeviceCategory::Keyboard,
+        name: format!("Keyboard {serial}"),
+        vendor_id: 1133,
+        product_id: 50076,
+        port: Some("USB 1".to_owned()),
+    };
+    let id = store::upsert_device(&harness.pool, pc, &snapshot)
+        .await
+        .expect("device");
+    store::set_device_presence(&harness.pool, id, true)
+        .await
+        .expect("presence");
+    id
+}
+
+#[tokio::test]
+async fn a_pc_cannot_hold_two_customer_sessions_at_once() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-01").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({
+            "pc_id": pc_id,
+            "customer": "  Table 7 — Alex  ",
+            "minutes": 60,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["customer"], "Table 7 — Alex",
+        "the label is trimmed: {body}"
+    );
+    assert_eq!(body["active"], true);
+    assert_eq!(body["duration_secs"], 0);
+    assert!(body["planned_end_at"].is_string(), "{body}");
+    let first = body["id"].as_str().expect("session id").to_owned();
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 7 — Sam" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "session_active", "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/sessions?state=active",
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["active"], 1, "{body}");
+    assert_eq!(body["sessions"][0]["id"], first.as_str());
+
+    // The partial unique index only covers live rows, so ending the first makes
+    // a second rental possible. This is the half of the conflict rule a check
+    // performed only at insert time would get wrong.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{first}/end"),
+        Some(&owner),
+        Some(json!({ "reason": "customer_left" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["end_reason"], "customer_left");
+    assert_eq!(body["end_reason_label"], "Customer left");
+    assert_eq!(body["active"], false);
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 7 — Sam" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn ending_a_session_reconciles_the_desk_and_raises_the_shortfall_alert() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-02").await;
+
+    // Two registered keyboards on this desk; both reported by the agent.
+    let present = register_asset(&app, &owner, &pc_id, "KB-01", "KB-01-SN").await;
+    let gone = register_asset(&app, &owner, &pc_id, "KB-02", "KB-02-SN").await;
+    attach_device(&harness, &pc_id, "KB-01-SN").await;
+    let gone_id = attach_device(&harness, &pc_id, "KB-02-SN").await;
+
+    // A unit with no serial is recorded as unverifiable rather than guessed.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&owner),
+        Some(json!({
+            "label": "KB-03 (no serial)",
+            "category": "keyboard",
+            "pc_id": pc_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 7 — Alex" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session_id = body["id"].as_str().expect("session id").to_owned();
+
+    // Everything is where the register says it is at the start.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/sessions/{session_id}"),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let states: Vec<&str> = body["equipment"]
+        .as_array()
+        .expect("equipment")
+        .iter()
+        .map(|item| item["state"].as_str().expect("state"))
+        .collect();
+    assert_eq!(
+        states,
+        vec!["verified", "verified", "unverified"],
+        "the start check must report what it actually saw: {body}"
+    );
+    assert_eq!(
+        body["alerts"].as_array().expect("alerts").len(),
+        0,
+        "nothing is missing yet: {body}"
+    );
+
+    // The keyboard walks out during the session.
+    store::set_device_presence(&harness.pool, gone_id, false)
+        .await
+        .expect("absence");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/end"),
+        Some(&owner),
+        Some(json!({
+            "reason": "operator_ended",
+            "note": "Customer left without the keyboard",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["end_note"], "Customer left without the keyboard");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/sessions/{session_id}"),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let equipment = body["equipment"].as_array().expect("equipment");
+    let missing = equipment
+        .iter()
+        .find(|item| item["asset_id"] == gone["id"])
+        .expect("missing row");
+    assert_eq!(missing["state"], "missing", "{body}");
+    let verified = equipment
+        .iter()
+        .find(|item| item["asset_id"] == present["id"])
+        .expect("verified row");
+    assert_eq!(verified["state"], "verified", "{body}");
+
+    let alerts = body["alerts"].as_array().expect("alerts");
+    assert_eq!(alerts.len(), 1, "one shortfall, one alert: {body}");
+    assert_eq!(
+        alerts[0]["kind"], "session_equipment_missing",
+        "the alert names the actual problem: {body}"
+    );
+    assert!(
+        alerts[0]["detail"]
+            .as_str()
+            .expect("detail")
+            .contains("at the end of"),
+        "{body}"
+    );
+    assert!(
+        alerts[0]["detail"]
+            .as_str()
+            .expect("detail")
+            .contains("KB-02"),
+        "the alert names the missing unit: {body}"
+    );
+}
+
+#[tokio::test]
+async fn extending_a_session_moves_its_booked_end_and_is_audited() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-03").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 3 — Kim", "minutes": 30 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session_id = body["id"].as_str().expect("id").to_owned();
+    let first_end = body["planned_end_at"].as_str().expect("end").to_owned();
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/extend"),
+        Some(&owner),
+        Some(json!({ "minutes": 15 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second_end = body["planned_end_at"].as_str().expect("end").to_owned();
+    assert_ne!(first_end, second_end, "the booked end must move: {body}");
+
+    // An extension of zero or a negative length is a mistake, not a no-op.
+    for minutes in [0, -15, 1_441] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            &format!("/api/v1/sessions/{session_id}/extend"),
+            Some(&owner),
+            Some(json!({ "minutes": minutes })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{minutes}: {body}");
+        assert_eq!(body["code"], "invalid_duration", "{minutes}: {body}");
+    }
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/audit?q=session.extend",
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["total"], 1,
+        "exactly one extension happened and one entry records it: {body}"
+    );
+
+    // An ended session cannot be extended: the row is history.
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/end"),
+        Some(&owner),
+        Some(json!({ "reason": "customer_left" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/extend"),
+        Some(&owner),
+        Some(json!({ "minutes": 30 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "session_ended", "{body}");
+}
+
+#[tokio::test]
+async fn sessions_are_watched_by_anyone_and_changed_only_by_staff() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-04").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 1 — Ada" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session_id = body["id"].as_str().expect("id").to_owned();
+
+    let viewer = login_as(&harness, &app, "viewer-sessions@krida.local", Role::Viewer).await;
+    let (status, body, _) = send(&app, "GET", "/api/v1/sessions", Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/end"),
+        Some(&viewer),
+        Some(json!({ "reason": "customer_left" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "permission_denied", "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/sessions/{session_id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The front desk may end what the front desk started.
+    let tech = login_as(
+        &harness,
+        &app,
+        "tech-sessions@krida.local",
+        Role::Technician,
+    )
+    .await;
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/end"),
+        Some(&tech),
+        Some(json!({ "reason": "customer_left" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // There is no customer credential to authenticate with, so the only way to
+    // reach a mutation is as an operator. This asserts the structural property
+    // rather than a rule someone could later relax.
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/end"),
+        None,
+        Some(json!({ "reason": "customer_left" })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "an unauthenticated caller cannot touch a session"
+    );
+}
+
+#[tokio::test]
+async fn the_disconnection_policy_starts_off_and_only_the_owner_may_change_it() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/settings/policy", Some(&owner), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["enabled"], false,
+        "the default must not change behaviour: {body}"
+    );
+    assert_eq!(body["warning_after_secs"], 120, "{body}");
+    assert_eq!(body["grace_secs"], 300, "{body}");
+    assert_eq!(body["escalate_after_secs"], 420, "{body}");
+
+    let manager = login_as(&harness, &app, "manager-policy@krida.local", Role::Manager).await;
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/settings/policy",
+        Some(&manager),
+        Some(json!({ "enabled": true, "warning_after_secs": 60, "grace_secs": 60 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    for (warning, grace, code) in [
+        (29, 300, "invalid_warning_after"),
+        (120, 3_601, "invalid_grace"),
+    ] {
+        let (status, body, _) = send(
+            &app,
+            "PATCH",
+            "/api/v1/settings/policy",
+            Some(&owner),
+            Some(json!({
+                "enabled": true,
+                "warning_after_secs": warning,
+                "grace_secs": grace,
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], code, "{body}");
+    }
+
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/settings/policy",
+        Some(&owner),
+        Some(json!({ "enabled": true, "warning_after_secs": 90, "grace_secs": 180 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["escalate_after_secs"], 270);
+    assert!(body["updated_at"].is_string(), "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/audit?q=settings.policy",
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "the change is audited once: {body}");
+    let entry = &body["entries"][0];
+    assert_eq!(entry["target_type"], "settings", "{entry}");
+    assert_eq!(entry["target_id"], "disconnection_policy", "{entry}");
+    assert_eq!(
+        entry["metadata"]["previous"]["enabled"], false,
+        "the trail records what was replaced: {entry}"
+    );
+}
+
+#[tokio::test]
+async fn a_heartbeat_tells_the_agent_which_customer_is_at_the_machine() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &owner, "PC-SESSION-05").await;
+
+    let heartbeat = json!({
+        "protocol_version": 1,
+        "agent_version": "0.1.0",
+        "uptime_secs": 60,
+        "device_count": 2,
+        "outbox_depth": 0,
+    });
+
+    let (status, body, _) = send_with(
+        &app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((
+            header::AUTHORIZATION.as_str(),
+            &format!("Bearer {credential}"),
+        )),
+        Some(heartbeat.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("session").is_none(),
+        "an unrented machine is not told about a session: {body}"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 9 — Bo", "minutes": 45 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body, _) = send_with(
+        &app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((
+            header::AUTHORIZATION.as_str(),
+            &format!("Bearer {credential}"),
+        )),
+        Some(heartbeat),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["session"]["state"], "active", "{body}");
+    assert_eq!(body["session"]["customer"], "Table 9 — Bo", "{body}");
+    assert!(
+        body["session"]["ends_at"].is_string(),
+        "the booked end travels so a desk screen can show it: {body}"
+    );
+    // There is no restriction field on the notice at all. Asserting the absence
+    // is the point: the agent cannot be instructed to act on a session.
+    let notice = body["session"].as_object().expect("notice");
+    let mut keys: Vec<&str> = notice.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec!["customer", "ends_at", "started_at", "state"],
+        "the notice carries display data only: {body}"
     );
 }

@@ -1178,7 +1178,91 @@ quote.
   built from the same filter object the query used, so the two cannot drift.
 - *Positive:* a PC named `=HYPERLINK(...)`, or a device name reported by an enrolled machine, cannot
   execute in the spreadsheet of the operator who opens the export.
-- *Negative:* a filter matching more than 20 000 rows is silently truncated in the file. The cap is
-  documented, but the response does not currently carry a "truncated" marker — a Stage 10 candidate.
+- *Negative:* a filter matching more than 20 000 rows is silently truncated in the file. Both list
+  responses now carry `export_limit`, so the screens state the cap before the operator downloads, and the
+  audit screen names the shortfall when the current filter matches more rows than the file will hold
+  (Stage 10 closed this).
 - *Rejected:* streaming the export. It removes the cap and the memory bound, and turns a reporting feature
   into an unbounded read against the busiest tables in the system.
+
+---
+
+## D-050: A session is a record of a rental, one per PC is a database constraint, and the policy never acts on the machine
+
+**Status:** Accepted · **Stage:** 10
+
+**Context.** A venue owner asks two questions the product could not answer: *who is sitting at PC-07 and
+until when*, and *did that machine go quiet while it was rented*. The obvious answer — a "gaming session"
+that the server can start, extend and enforce — collides with two standing constraints. There is no customer
+identity in this product at all (no customer login, no customer account, no customer-facing interface), and
+AGENTS.md §3.4 forbids the agent from having any controlling capability: no remote shell, no screen capture,
+no input control. So a session cannot be something the customer holds or something the server enforces.
+
+**Decision.** A session is a row saying *this PC was rented by this label between these times*.
+`customer_sessions` holds `pc_id`, a free-text customer label, `started_at`, a nullable `planned_end_at`, and
+on exit `ended_at`/`end_reason` (`customer_left` or `operator_ended`)/`end_note`. A partial unique index on
+`pc_id` where `ended_at IS NULL` makes a second live session on one PC impossible; the handler maps the
+unique violation to `409 pc_busy` naming the occupant. Reads reuse `view_fleet`; start/extend/end need the
+new `Permission::ManageSessions` (owner, manager, technician) and are audited as `session.start`,
+`session.extend`, `session.end`. The disconnection policy is a single `venue_settings` row, **off by
+default**, evaluated server-side in the maintenance sweep by a pure function, and it raises alerts only: it
+never ends a session, never refuses to start one, and never touches the PC. The desk check is taken once at
+the start and stores `verified` / `missing` / `unverified`; only `missing` alerts.
+
+**Consequences.**
+
+- *Positive:* the race that matters is settled by the database, not by a read-then-write in a handler, so two
+  front-desk stations cannot both start a session on PC-07.
+- *Positive:* the third desk-check state is honest. A registered asset with no serial cannot be located by
+  this product; recording it as `missing` would page the owner about an unverifiable catalogue entry, and
+  recording it as `verified` would be a claim the fleet never made.
+- *Positive:* the policy cannot be a covert restriction. It has no code path that ends a rental or reaches a
+  machine, so "the product locked the PC" is not a failure mode it can have.
+- *Negative:* a customer can walk away leaving the PC booked, and the product will only say so — someone has
+  to end the session. That is the trade the no-remote-control rule requires.
+- *Negative:* `end_reason` is a small closed set. A venue wanting "moved to another PC" today records a note
+  instead of a code; the set can grow by migration without a table rewrite.
+- *Rejected:* a `customers` table and a customer login. It is the requirement session management usually
+  implies, and it is a different product: identity, consent, GDPR and a customer-facing surface, none of
+  which exists here.
+- *Rejected:* enforcing the end time (warning the customer, locking the screen, ending the session
+  automatically). Each of those is a client-facing restriction, which D-010 requires to be explicit,
+  auditable and opt-in — and the agent half does not exist yet.
+
+---
+
+## D-051: The bundle budget was reclaimed, then moved with a measured reason — not raised to pass a gate
+
+**Status:** Accepted · **Stage:** 10
+
+**Context.** Stage 09 closed at 198.8 of a 200 KiB JavaScript budget: 1.2 KiB of headroom for a stage that
+adds two screens and five dialogs. Two dishonest options were available — raise the ceiling until the gate
+went green, or drop the gate — and one honest one, which was to find out where the bytes went.
+
+**Decision.** First, measure. A sourcemap build attributed the entry chunk: `zod` 361 KiB of raw sources,
+`react-dom` 620, `react-router` 365, `@tanstack/query-core` 148, Radix menu/tooltip/dialog plus
+floating-ui ~200 combined, `src` 277. Two reclaims were attempted and one landed:
+
+1. **Landed:** the toast dependency was removed. `sonner` was providing two functions and a host for them;
+   the replacement is `lib/toast.ts` (a module store) plus `components/Toaster.tsx` (the host), which is
+   ~2 KiB of source with 11 unit tests, and it removed the dependency and its transitive weight.
+2. **Rejected after trying:** binding Zod's constructors by name (`import { object, string } from "zod"`)
+   in place of `import { z } from "zod"`, to drop the JSON-Schema converters that ride the classic entry.
+   The namespace object was not the cost — the converters stayed reachable through
+   `v4/classic/external.js` and the package's `exports` map exposes no `./v4/classic/*` subpath — and the
+   measurement after the change was byte-identical. The code was reverted rather than kept for appearance.
+
+The ceiling then moved from 200 to **210 KiB** for the JavaScript total, with the measurement above as the
+reason: five new screens and dialogs cost real bytes, and a gate that the next feature trips on its first
+commit stops being a signal. The entry and CSS ceilings (180 / 20 KiB) are unchanged, and the current build
+measures 199.8 KiB, so the headroom is 10.2 KiB rather than 0.2.
+
+**Consequences.**
+
+- *Positive:* a dependency was removed by measuring rather than a budget being widened by assertion, and the
+  rejected experiment is recorded so nobody repeats it.
+- *Positive:* the gate still binds: 10 KiB of headroom does not absorb a chart library or a component kit.
+- *Negative:* 210 KiB is a number chosen with judgement, not derived from a user-facing target. If the SPA
+  grows past it the right response is another measurement, not another bump.
+- *Rejected:* code-splitting the entry to hide bytes behind a lazy boundary. It would move the cost to the
+  first navigation an operator makes and make the budget report look better than the product is.

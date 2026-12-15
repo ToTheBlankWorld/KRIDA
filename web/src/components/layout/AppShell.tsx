@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  Timer,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -42,19 +43,21 @@ interface NavEntry {
 const NAV: NavEntry[] = [
   { to: "/", label: "Overview", icon: LayoutDashboard, permission: "view_fleet", end: true },
   { to: "/alerts", label: "Alerts", icon: ShieldAlert, permission: "view_fleet" },
+  { to: "/sessions", label: "Sessions", icon: Timer, permission: "view_fleet" },
   { to: "/pcs", label: "Fleet", icon: Monitor, permission: "view_fleet" },
   { to: "/inventory", label: "Inventory", icon: Package, permission: "view_fleet" },
   { to: "/events", label: "Events", icon: Activity, permission: "view_fleet" },
-  { to: "/rules", label: "Alert rules", icon: SlidersHorizontal, permission: "view_fleet" },
   { to: "/audit", label: "Audit", icon: ScrollText, permission: "view_audit" },
+  { to: "/settings", label: "Settings", icon: SlidersHorizontal, permission: "view_fleet" },
 ];
 
 const CRUMB_LABELS: Record<string, string> = {
   alerts: "Alerts",
+  sessions: "Sessions",
   pcs: "Fleet",
   inventory: "Inventory",
   events: "Events",
-  rules: "Alert rules",
+  settings: "Settings",
   audit: "Audit",
 };
 

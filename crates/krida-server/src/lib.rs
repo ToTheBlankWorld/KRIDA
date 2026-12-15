@@ -16,6 +16,7 @@ pub mod live;
 pub mod paging;
 pub mod pki;
 pub mod routes;
+pub mod sessions;
 pub mod state;
 pub mod store;
 

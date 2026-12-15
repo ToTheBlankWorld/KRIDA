@@ -18,11 +18,13 @@ import { fileURLToPath } from "node:url";
 const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
 const KIB = 1024;
 
-// Ceilings in KiB of gzipped bytes. The numbers carry headroom over the
-// measured build (entry ~167, total ~185) rather than sitting on top of it, so a
-// small change does not fail the gate but a new dependency does.
+// Ceilings in KiB of gzipped bytes. They carry headroom over the measured build
+// (total ~199, entry ~160) rather than sitting on top of it, so a small change
+// does not fail the gate but a new dependency does. Stage 10 added five screens
+// and dialogs; the total ceiling moved 200 -> 210 for that growth rather than
+// leaving a gate that the next feature would trip on its first commit (D-051).
 const BUDGET = {
-  js: 200,
+  js: 210,
   css: 20,
   entry: 180,
 };

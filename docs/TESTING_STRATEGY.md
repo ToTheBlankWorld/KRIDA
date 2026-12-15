@@ -566,6 +566,37 @@ low hundreds whatever the window, which is the property the decision was made fo
 **What it does not measure.** A release build, a venue with ten times the samples, or concurrent readers.
 Only one client was issuing requests, so these are single-request latencies, not throughput.
 
+### 5.10 Session board and lifecycle writes (Stage 10)
+
+**Method.** The Stage 09 fixture database with **506 ended sessions** and three live ones on offline PCs,
+seed-written in the same shape the API writes (a `customer_sessions` row per rental; `pc_id` drawn from the
+101 enrolled machines). Each read is issued nine times and each write five times, with a real owner session
+cookie over loopback, timing the whole HTTP call. A write sample is start → end so the fixture does not
+accumulate live sessions.
+
+**Context.** 2026-12-15, Windows 11 x64, **debug** build, Intel Xeon E-2146G (6C/12T), 31.8 GiB RAM,
+PostgreSQL 16-alpine in Docker on loopback, server and client on the same machine.
+
+| Request | Median | Max | Payload |
+| --- | --- | --- | --- |
+| `GET /sessions?state=active` | 24.5 ms | 28.4 ms | 1.8 KiB |
+| `GET /sessions` (every session, first page of 50) | 44.4 ms | 45.3 ms | 22.0 KiB |
+| `GET /sessions/{id}` | 24.8 ms | 27.8 ms | 0.4 KiB |
+| `GET /settings/policy` | 22.6 ms | 25.8 ms | 0.2 KiB |
+| `POST /sessions` (start, with its desk check) | 33.6 ms | 39.4 ms | — |
+| `POST /sessions/{id}/extend` | 32.1 ms | 33.0 ms | — |
+| `POST /sessions/{id}/end` | 38.4 ms | — | — |
+
+**What it found.** Every figure is dominated by a floor of roughly 22 ms that a single-row read
+(`/settings/policy`, 0.2 KiB) also pays, so the request path — TLS-less loopback, session lookup, JSON —
+costs more here than any query this stage added. The unfiltered board is the only request that scales with
+data (50 rows joined to `pcs`, 22 KiB) and it stays inside the 250 ms dashboard budget with room. Starting a
+session is the slowest write because it inserts the session, copies the desk check and may raise an alert in
+one transaction.
+
+**What it does not measure.** A release build, a venue with thousands of sessions per week, or concurrent
+front-desk operators. One client issued the requests, so these are single-request latencies, not throughput.
+
 ---
 
 ## 6. CI gates

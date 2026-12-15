@@ -204,6 +204,9 @@ async fn list_audit(
             "oldest_created_at": oldest,
             "newest_created_at": newest,
         },
+        // The cap travels with the page so the screen can warn before the
+        // download rather than after the operator has filed an incomplete file.
+        "export_limit": MAX_EXPORT_ROWS,
     })))
 }
 

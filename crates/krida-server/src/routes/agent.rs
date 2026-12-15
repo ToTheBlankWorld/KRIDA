@@ -18,6 +18,7 @@ use tracing::{info, warn};
 use crate::auth::{AgentAuth, digest_of, generate_secret};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::JsonBody;
+use crate::sessions;
 use crate::state::AppState;
 use crate::store::{self, Actor, AuditTarget};
 
@@ -101,9 +102,16 @@ async fn heartbeat(
             .map_err(ApiError::Internal)?;
     }
 
+    // The machine is told what the session on it is, so a screen at the desk can
+    // show the customer's name and booked end. This is a display hint and
+    // nothing else: no policy travels to the agent, and there is no field it
+    // could act on even if one did (D-010).
+    let session = sessions::notice(&state.db, agent.pc_id).await?;
+
     Ok(Json(HeartbeatResponse {
         server_time: Utc::now(),
         next_heartbeat_secs: state.config.heartbeat_interval_secs,
+        session,
     }))
 }
 

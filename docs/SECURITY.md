@@ -321,7 +321,7 @@ No inbound port is opened by the agent. The server never binds `0.0.0.0` for the
 | View alerts | yes | yes | yes | yes |
 | Acknowledge / resolve alerts | yes | yes | yes | no |
 | Register / reassign devices (stock, assignment, retirement) | yes | yes | yes | no |
-| Manage sessions | yes | yes | no | no |
+| Manage sessions (start, extend, end) | yes | yes | yes | no |
 | Register PCs / manage agents | yes | yes | no | no |
 | Manage users | yes | no | no | no |
 | Change security policy and severity | yes | no | no | no |
@@ -334,6 +334,12 @@ Owner is unique-role-protected: the last owner account cannot be deleted or demo
 The Stage 08 register reuses those capabilities rather than inventing a new one: reads (`GET /inventory`,
 `GET /inventory/{id}`) require `view_fleet`, and every mutation requires `manage_devices`. The register is
 therefore a viewer-visible, technician-writable surface, which is the split §12.1 asserts from both sides.
+
+Stage 10 follows the same rule with one new capability. Session reads (`GET /sessions`, `GET /sessions/{id}`)
+reuse `view_fleet`; starting, extending and ending a session need `manage_sessions`, which the technician
+holds because starting a rental is the front desk's job, not an administrative act. Changing the
+disconnection policy reuses `ManageSettings` and is therefore owner-only: a policy that raises alerts about
+every rented machine is venue-wide, and Stage 10 grants no new ability to hide it.
 
 An alert transition is a privileged **and attributable** action. The reason is mandatory because the audit
 trail is the venue's forensic record: "resolved" alone cannot answer why a critical theft alert was closed.
@@ -477,6 +483,24 @@ Stage 09 added host health history, event search and the export surface (`PROJEC
 | A health sample cannot forge another PC's history | Automated: `a_health_sample_is_written_against_the_credential_not_the_body` posts a heartbeat whose body names a second PC and asserts the sample appears on the reporting PC with nothing on the named one; the handler reads `pc_id` from the credential only | **Passed** |
 | Retention cannot be used to reach deleted history | Automated: rows older than the configured window are gone after a sweep; the API cannot ask for them | **Passed** |
 | Export at the row cap under load | Not driven: the cap is a constant, the query is bounded, but no 20 000-row export was measured under concurrent load | **Not tested** |
+
+Stage 10 added customer sessions, the desk check and the venue policy (`PROJECT_STATUS.md` §12):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| A second live session on one PC is refused | Automated: a second `POST /sessions` for the same PC → 409 `pc_busy`, and the envelope still reports one active session. The partial unique index is what decides, so the check cannot be raced | **Passed** |
+| Session reads and writes are separate permissions | Automated matrix: a viewer reads the board and one session (`200`) but cannot start, extend or end (`403 permission_denied`); a technician can do all three; a manager can too | **Passed** |
+| Only the owner can change the disconnection policy | Automated: `PATCH /settings/policy` as Manager and as Technician → 403; as Owner → 200. `GET` needs only `view_fleet`, because reading the venue's policy is not a secret | **Passed** |
+| A policy change is recorded with what it replaced | Automated: one `settings.policy` audit row whose metadata carries the previous and the new values, and the browser run shows it on `/audit` as `settings.policy — Settings disconnection_policy` | **Passed** |
+| Session input is validated | Automated: a blank customer → `customer_required`, 241 characters → `customer_too_long`, `minutes=7`/`0`/`1441` → `invalid_minutes`, an unknown session → 404, a second end → 409 `session_ended` | **Passed** |
+| An ended session cannot be extended or ended twice | Automated → 409 `session_ended` on both | **Passed** |
+| A session cannot be reopened by a crafted reason | Automated: `end` accepts only `customer_left`/`operator_ended`; `pc_offline` is the server's own conclusion and is refused as caller input | **Passed** |
+| The desk check cannot be forged through the API | Code review + automated: `equipment` is derived server-side from `assets` and the fleet at start time; no route accepts a desk-check body | **Passed** |
+| The policy cannot be used to reach a machine | Code review: `evaluate` returns `None`/`Warn`/`Escalate` and the sweep writes alerts and session timestamps only; there is no code path that ends a session, refuses one, or sends an instruction to an agent | **Passed** |
+| Every session mutation is attributed | Automated: `session.start`, `session.extend`, `session.end` audit rows with the operator and the session id; the browser run shows all three against `tech@krida.local` | **Passed** |
+| The heartbeat notice leaks nothing about other PCs | Code review: `sessions::notice` looks up the live session for the credential's own `pc_id`; a PC with no session gets `session: null` | **Passed** |
+| A customer cannot end or extend their own session | Structural: no customer identity, login or endpoint exists. The only reachable interface is an authenticated operator session, and the customer has none (D-050) | **Passed** |
+| Two front-desk stations starting at the same instant | The unique index settles it, but no concurrent test drove two inserts at once; the loser's error mapping is covered by a sequential test | **Not tested** |
 
 ### 12.2 Planned for Stage 11
 

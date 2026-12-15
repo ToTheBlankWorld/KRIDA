@@ -549,6 +549,13 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 | GET | `/api/v1/overview` | The counts the landing screen shows |
 | GET | `/api/v1/audit` | `action`, `actor`, `target`, `q`, `since`, `until`, `limit`, `offset`; newest first, `view_audit` |
 | GET | `/api/v1/audit/export` | The same filters; CSV, capped at 20 000 rows, `export_data`, audited |
+| GET | `/api/v1/sessions` | `state` (`active`/`ended`/`all`), `pc_id`, `q`, `limit`, `offset`; the board, with `active`/`average_secs` in the envelope, `view_fleet` |
+| GET | `/api/v1/sessions/{id}` | One session with its desk check (`equipment[]`) and the alerts raised during it, `view_fleet` |
+| POST | `/api/v1/sessions` | `{pc_id, customer, minutes}`; 409 `pc_busy` when the PC already has a live session, `manage_sessions` |
+| POST | `/api/v1/sessions/{id}/extend` | `{minutes}` from a fixed allow-list; 409 `session_ended`, `manage_sessions` |
+| POST | `/api/v1/sessions/{id}/end` | `{reason, note?}`; reason is `customer_left` or `operator_ended`, 409 `session_ended`, `manage_sessions` |
+| GET | `/api/v1/settings/policy` | The venue's disconnection policy with the escalation threshold derived from its parts, `view_fleet` |
+| PATCH | `/api/v1/settings/policy` | Owner only; `{enabled, warning_after_secs, grace_secs}`; audited as `settings.policy` with the previous values |
 | POST | `/api/v1/auth/ws-ticket` | Issues a single-use socket ticket; needs a normal session |
 | GET | `/api/v1/ws?ticket=` | WebSocket upgrade; the ticket is consumed on redemption, used or not |
 
@@ -591,6 +598,9 @@ assets ··· devices (matched on the serial number, not a foreign key)
 alert_rules (one row per alert kind: the policy the engine reads)
 audit_log (no foreign key required; actor_kind says who)
 pcs ───< host_samples (one row per sample the agent reported, Stage 09)
+pcs ───< customer_sessions ──< session_equipment ──> assets (Stage 10)
+alerts ──> customer_sessions (session_id: the rental the alert happened during)
+venue_settings (one row: the venue's disconnection policy)
 ```
 
 Not every piece of state is a table. Live socket tickets exist only in memory, keyed by digest, for
@@ -611,6 +621,9 @@ design notes elsewhere in this repository still describe the intended shape.
 | `devices` | Peripherals seen on a PC | `(pc_id, stable_key)` unique, `tier`, `category`, `vendor_id`, `product_id`, `present`, `absent_since` | Permanent |
 | `device_events` | Event log | `id` (agent-minted UUIDv7, the dedupe key), `pc_id`, `device_id`, `kind`, `occurred_at`, `received_at`, `payload` (jsonb) | Default 365 d, purged by the sweep |
 | `host_samples` | Sampled CPU/memory/disk, one row per heartbeat that carried a sample (D-047) | `(pc_id, sampled_at)` primary key, `received_at`, `cpu_percent`, `memory_used_bytes`, `memory_total_bytes`, `disk_available_bytes`, `disk_total_bytes` | Default 90 d, purged by the sweep |
+| `customer_sessions` | A rental: who sits at which PC, from when and until when (D-050) | `pc_id`, `customer`, `started_at`, `planned_end_at`, `ended_at`, `end_reason`, `end_note`, `warned_at`, `escalated_at` | Permanent; a session is a billing record and is never deleted |
+| `session_equipment` | The desk check taken when a session started (D-050) | `(session_id, asset_id)` primary key, `label`, `state` (`verified`/`missing`/`unverified`), `checked_at` | Follows its session |
+| `venue_settings` | Venue-wide policy as data; one row, enforced by `CHECK (id)` | `policy_enabled`, `policy_warning_secs`, `policy_grace_secs` (each `CHECK`-bounded), `updated_at`, `updated_by` | Permanent |
 | `alerts` | Actionable findings | `kind`, `severity`, `state`, `detail`, `dedupe_key`, `event_id`, `acknowledged_by`, `resolved_by` | Permanent |
 | `assets` | What the venue owns (D-043) | `label`, `category`, `serial` (unique on `lower(serial)` while not retired), `state` (`in_stock`/`assigned`/`retired`), `pc_id`, `assigned_at`, `retired_at`, `notes` | Permanent; retire is a state, not a delete |
 | `alert_rules` | Alert policy as data (D-035) | `kind` (primary key), `severity`, `verification_secs`, `cooldown_secs`, `enabled`, `updated_at` | Permanent; seeded by migration `0004` |
@@ -676,6 +689,10 @@ As migrated, each with the query that justifies it:
 | `audit_created_idx`, `audit_actor_idx` | Audit feed and per-operator history |
 | `host_samples` primary key `(pc_id, sampled_at)` | One PC's series for a window — the only range predicate the health chart issues. It also gives the insert its `ON CONFLICT` target, so no second index is added on the same columns |
 | `host_samples_sampled_idx (sampled_at)` | The retention purge, which deletes by wall-clock time across every PC |
+| `customer_sessions_active_pc_key` (unique on `pc_id` where `ended_at IS NULL`) | One live session per PC, enforced by the database rather than by a read-then-write in the handler. Two front-desk stations starting a session on the same machine at once is a race the constraint wins |
+| `customer_sessions_started_idx (started_at DESC, id DESC)` | The board's unfiltered history and its `ended` filter, newest first; `id` totals the order so an offset page cannot repeat a row |
+| `customer_sessions_pc_idx (pc_id, started_at DESC)` | "This machine's rentals" on PC detail, and the `pc_id` filter on the board |
+| `alerts_session_idx` (partial, `session_id IS NOT NULL`) | The alerts raised during one session, which is a small subset of a permanent table |
 
 Every index above exists because the application issues that query. Unreferenced indexes are removed
 during the Stage 13 review.
@@ -710,6 +727,44 @@ filters as their screens and ignore the cursor/offset, so what an operator downl
 describes. They require `export_data`; the audit trail additionally requires `view_audit` to read at all,
 and taking a copy is a separate decision from reading a screen (D-049). Rows are capped at 20 000 rather
 than streamed, and every field is RFC 4180 escaped with a leading-formula guard.
+
+### 8.4 Sessions, the desk check and the disconnection policy (S10)
+
+**A session is a record, not a lock.** `customer_sessions` says who is sitting at which PC and until when.
+Nothing in the product restricts the machine: the agent has no shell, no screen capture and no input
+control (AGENTS.md §3.4), so "session" means the venue's own bookkeeping plus the two conclusions the
+server can honestly draw from data it already has — the machine went quiet, or the desk was short of a
+unit (D-050).
+
+**One live session per PC, enforced by a constraint.** `customer_sessions_active_pc_key` is a unique index
+on `pc_id` where `ended_at IS NULL`. Two front-desk stations starting a session on the same machine at the
+same instant is a race a read-then-insert loses; the second insert fails and the handler answers `409
+pc_busy` naming the customer already there.
+
+**The desk check is taken once, at the boundary.** Starting a session copies the assets the register says
+belong to that PC into `session_equipment` with the state the fleet reports at that moment: `verified` (the
+register expects the unit and an agent sees its serial here), `missing` (the register expects it and no
+agent sees that serial anywhere) or `unverified` (the register holds the unit without a serial, so there is
+nothing to match on). The third state exists because collapsing it into `missing` would page an operator
+about a catalogue entry the product could never verify; collapsing it into `verified` would be a lie. Only
+`missing` raises an alert (`session_equipment_missing`), and the alert names the units.
+
+**The policy is server-side, opt-in and never acts on hardware.** `venue_settings` holds `policy_enabled`
+(default false, so a venue that never opens settings sees exactly the pre-Stage-10 behaviour),
+`policy_warning_secs` and `policy_grace_secs`. The decision itself is `krida_core::session::evaluate`, a
+pure function of (now, policy, session, last heartbeat): silence is measured from `max(last_seen,
+started_at)`, clamped at zero so a heartbeat stamped in the future cannot run time backwards, and it
+returns `Warn` at the first threshold and `Escalate` at warning + grace. Each step is recorded once on the
+session (`warned_at`, `escalated_at`), so a sweep that crosses both thresholds raises the warning and the
+escalation in the order a person would have seen them. The policy never ends a session and never touches
+the PC: ending a rental is a billing decision the operator takes, and a server that could reach into a
+gaming machine is a capability this product does not have.
+
+**The agent is told, not asked.** `HeartbeatResponse` gained an optional `session` notice (identity,
+customer, planned end, and whether the session is `running`/`warned`/`escalated`) so an agent can later show
+the customer their remaining time. It is additive: an older agent ignores it, and the server ends nothing
+based on the answer. The notice is a read of the same row the board reads, computed by
+`sessions::notice(…)`, so the two cannot disagree.
 
 ---
 
