@@ -105,32 +105,32 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | T-02 | Agent A submits events attributed to PC B | PC identity derived from credential lookup; body-supplied PC IDs are ignored | S05 |
 | T-03 | A device removal is misreported as a theft, causing operator distrust | Verification window, hub correlation, shutdown awareness, evidence attached to every event | S02, S06 |
 | T-04 | Customer stops the agent to hide a theft | Autostart registration plus a failure-action restart policy, and an `agent_unresponsive` alert after a heartbeat lapse (S06) | S03 — **partially implemented**: `install` sets three restart actions with widening delays and reads them back; the alert is not built until S06 |
-| T-05 | Stolen agent credential replayed from another host | Credential is bearer-only; detection relies on export/revocation. Mitigation: revocation, credential rotation, anomaly in source IP surfaced (not enforced) | S05, S11 |
+| T-05 | Stolen agent credential replayed from another host | Credential is bearer-only; detection relies on export/revocation. Mitigation: revocation, credential rotation, anomaly in source IP surfaced (not enforced) | S05 · **not implemented**: the source address is recorded, no rule compares it to history |
 
 ### 5.2 Network
 
 | ID | Threat | Control | Stage |
 | --- | --- | --- | --- |
-| T-06 | LAN attacker intercepts traffic | TLS 1.3 only; certificate pinning to the venue CA | S05 |
+| T-06 | LAN attacker intercepts traffic | TLS 1.3 only; certificate pinning to the venue CA; HSTS sent only when the listener actually terminates TLS (S11), so a browser cannot be talked down to plaintext on a server that serves it | S05, S11 |
 | T-07 | LAN attacker presents a forged certificate | Pin to a specific CA/SPKI; reject any other chain | S05 |
 | T-08 | Request replay against agent endpoints | Transport-level protection from TLS; application-level idempotency by event ID makes replay inert | S05 |
-| T-09 | Resource exhaustion by flooding | Body size caps, request timeout, per-credential and per-IP rate limits, bounded queues and channels | S04, S05 |
+| T-09 | Resource exhaustion by flooding | Body size caps (512 KiB, refused with `413` before the body is read), 20 s request timeout, per-email login throttle plus a per-address token-bucket limiter with separate login/agent/API budgets and a `429`/`Retry-After` answer (S11), bounded queues and channels | S04, S05, S11 |
 | T-10 | Cross-site request forgery against the dashboard | `SameSite=Strict` cookie, `Origin`/`Referer` validation, custom header requirement on mutations | S04 |
-| T-11 | Cross-site WebSocket hijacking | Single-use ticket auth on the socket, `Origin` validation | S07 |
+| T-11 | Cross-site WebSocket hijacking | Single-use ticket auth on the socket, `Origin` validation. The ticket is redeemed before the upgrade is parsed, so a dashboard cookie alone answers `401` rather than opening a socket (S11) | S07, S11 |
 
 ### 5.3 Application and data
 
 | ID | Threat | Control | Stage |
 | --- | --- | --- | --- |
-| T-12 | SQL injection | Parameterised queries exclusively; no string-built SQL; injection tests per filter | S04, S11 |
-| T-13 | Broken access control (horizontal or vertical) | Permission extractors; authorisation matrix test covering every route and role | S04, S11 |
+| T-12 | SQL injection | Parameterised queries exclusively; no string-built SQL; injection tests per filter | S04 · filter fuzzing still **Not tested**; the S11 pass did not add it |
+| T-13 | Broken access control (horizontal or vertical) | Every route is declared in one catalogue with the access it needs; the catalogue is enforced in the authentication extractor, so a caller who may not use a route is refused before the body is parsed. An authorisation matrix test drives every route against every role, and a source scan fails when a route exists without a catalogue entry | S04, S11 |
 | T-14 | Session hijacking | HttpOnly + Secure + SameSite cookies; server-side session records; rotation on login; absolute and idle expiry | S04 |
-| T-15 | Credential stuffing / brute force | Argon2id, per-account lockout with backoff, rate limiting, uniform error messages, constant-time verification | S04 |
+| T-15 | Credential stuffing / brute force | Argon2id, per-account lockout with backoff, a per-address login budget of 10 a minute, uniform error messages, constant-time verification | S04, S11 |
 | T-16 | Privilege escalation through mass assignment | Explicit DTOs with allow-listed fields; no generic model binding into domain entities | S04 |
 | T-17 | Audit trail tampering | Append-only grant model; application role has no UPDATE/DELETE on `audit_log` | S04 |
-| T-18 | Sensitive data in logs | Structured fields with redaction allow-list; secrets never logged; verified by test | S03 — **implemented** for the agent logger (`logging::redact`, `RedactingWriter`); S11 repeats the review including the server |
+| T-18 | Sensitive data in logs | Structured fields with redaction allow-list; secrets never logged; verified by test. The agent logger redacts through `logging::redact` and a `RedactingWriter` (S03); the server's request span records method and path but never the query string, so a WebSocket ticket cannot reach a log line (S11); a source scan fails on a tracing call whose fields mention a credential (S11) | S03, S11 |
 | T-19 | Error responses leaking internals | One JSON envelope with stable codes; internal detail logged server-side only, never returned. Body-decode failures use a custom extractor so the framework cannot name internal types (D-014) | S01, S04 — **implemented** |
-| T-20 | XSS through device names, hostnames or notes | React escaping by default; `dangerouslySetInnerHTML` prohibited by lint; CSP with no `unsafe-inline` for scripts | S07, S11 |
+| T-20 | XSS through device names, hostnames or notes | React escaping by default; `dangerouslySetInnerHTML` prohibited by lint; CSP with no `unsafe-inline` for scripts | S07 |
 
 ### 5.4 Supply chain and operations
 
@@ -160,6 +160,23 @@ resolve both (`libsqlite3-sys` `>=0.30.1, <0.41`, `rsa` `^0.10.0-rc.18`), but it
 upgrade of the server's data layer and therefore a Stage 04 follow-up, not a silent change inside
 Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS §5.2).
 
+Stage 11 re-ran the audit (`cargo-audit 0.23.0`, 1 650 advisories, 381 locked crates) and got the
+same three entries. The reachability claim was re-verified rather than copied:
+
+```text
+cargo tree -i libsqlite3-sys     -> nothing to print
+cargo tree --target all -i libsqlite3-sys -> nothing to print
+cargo tree -i rsa                -> nothing to print
+cargo tree --target all -i rsa   -> nothing to print
+```
+
+`sqlx` is declared with `default-features = false` and only `runtime-tokio-rustls`, `postgres`,
+`chrono`, `uuid`, `migrate`, `macros` and `json`, so neither backend is compiled on any target. The
+lockfile records them because `sqlx` declares them as optional dependencies; the build does not.
+`chrono` is in the graph and stays: no fixed release exists, and the alternatives (`time`, `jiff`)
+are a migration of the domain model, not a patch. The audit gate is therefore still **failed**, and
+this is recorded as an accepted risk with a named exit rather than silently ignored.
+
 ---
 
 ## 6. Control catalogue
@@ -175,12 +192,12 @@ Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS 
 | 5 | Role-based access control | Four roles, permission matrix enforced by extractors | S04 |
 | 6 | Secure password storage | Argon2id, per-user salt, tuned parameters recorded | S04 |
 | 7 | Input validation | Typed extractors, bounded lengths, explicit validation at the boundary | S01, S04 |
-| 8 | Request size limits | 1 MiB agent, 64 KiB dashboard mutations, enforced in middleware | S11 — **not implemented**; framework defaults apply |
-| 9 | Rate limiting | Per-IP and per-credential token buckets with documented limits | S11 — **partially implemented**: per-account login throttle only |
+| 8 | Request size limits | 512 KiB on every route, refused with `413` before the body is read; the streaming limit stays as the backstop | S11 · **Implemented**: `MAX_BODY_BYTES` and `reject_oversized` in `routes/mod.rs`; a declared over-cap body is answered, an undeclared one is cut off |
+| 9 | Rate limiting | Per-address token buckets per request class, with the limits documented | S11 · **Implemented**: login 10/min, agent 300/min, API 600/min in `ratelimit.rs` (D-052). In-process and per address; the per-email lockout remains the per-account control |
 | 10 | Secure session management | Server-side session records, rotation, idle and absolute expiry, revocation | S04 |
 | 11 | Audit logging | Append-only administrative trail with actor, action, target, metadata | S04 |
 | 12 | Replay protection | TLS plus application-level idempotency keys on ingestion | S05 |
-| 13 | Anti-impersonation | Credential-derived identity; cross-PC write tests | S05, S11 |
+| 13 | Anti-impersonation | Credential-derived identity; cross-PC write tests | S05 - **implemented there**; the S11 pass re-read the tests and added none |
 | 14 | Secure configuration handling | Layered config, validated at startup, secrets excluded from files | S01, S03, S04 — **implemented for the agent** (S03): every value range-checked, `data_dir` required to be absolute and free of `..`, `logging.directory` required to resolve inside it, invalid reloads refused with the running configuration kept |
 | 15 | Safe error responses | Stable codes, no internals in responses | S01, S04 |
 | 16 | Database access control | Dedicated role, loopback binding, least privileges | S04, S13 |
@@ -194,7 +211,7 @@ Stage 02. **The gate result is recorded as failed, not waived** (PROJECT_STATUS 
 | Purpose | Primitive | Implemented parameters | Status |
 | --- | --- | --- | --- |
 | Transport | TLS 1.3 (rustls) | Venue CA issued by `rcgen` (10-year CA, 1-year leaf, SANs from `KRIDA_TLS_NAMES`, default `localhost`); rustls defaults for cipher suites; agent trusts only the venue CA (`tls_certs_only`) and requires HTTPS off loopback | **Implemented** (S05) |
-| Password hashing | Argon2id | `argon2` crate defaults: version 0x13, `m = 19 456 KiB`, `t = 2`, `p = 1`, per-user random salt, PHC string encoding. OWASP's current floor; revalidated in S11 | **Implemented** |
+| Password hashing | Argon2id | `argon2` crate defaults: version 0x13, `m = 19 456 KiB`, `t = 2`, `p = 1`, per-user random salt, PHC string encoding. OWASP's current floor at S04; not re-checked since | **Implemented** |
 | Agent credential | 256-bit CSPRNG | Stored as raw SHA-256 digest, unique-indexed; resolved by a single indexed lookup rather than a comparison loop, so no timing signal exists to compare against | **Implemented** |
 | Enrolment token | 256-bit CSPRNG | Stored as SHA-256 digest, single-use, 24 h default TTL (1 h – 30 d) | **Implemented** |
 | Session token | 256-bit CSPRNG | SHA-256 digest, `HttpOnly`, `SameSite=Strict`, 12 h default TTL | **Implemented** |
@@ -241,8 +258,8 @@ one actually stands, so that a reader does not have to infer it.
 | Static path traversal is refused | **Implemented** (S07) | `safe_relative` rejects absolute paths, `..`, prefix siblings and a doubled leading slash; unit test `traversal_is_refused_in_every_form` |
 | Client-side role checks are not a control | **Implemented** (S07) | Every endpoint is re-authorised on the server; an E2E probe with the browser's cookies cleared returned `401` from `/pcs`, `/overview`, `/audit` and `/auth/ws-ticket`, and the client redirected to `/login` |
 | The session token never reaches script or storage | **Implemented** (S07) | The token is an `HttpOnly` cookie; the client holds only the user object from `/auth/me`, and nothing sensitive is written to `localStorage` (only the theme choice). No `dangerouslySetInnerHTML` exists in `web/src` |
-| Rate limiting (network-wide) | **Not implemented** | Stage 11 |
-| Request size caps | **Not implemented** | Stage 11 |
+| Rate limiting (network-wide) | **Implemented** (S11) | Per-address token bucket per request class (10/300/600 per minute), `429` + `Retry-After` + `rate_limited`, 4 096 bounded entries with LRU eviction, unclassified paths unlimited, fail-open on a poisoned mutex (D-052). Tests: `a_flood_from_one_address_is_refused_while_health_still_answers` and nine limiter unit tests |
+| Request size caps | **Implemented** (S11) | 512 KiB on every route. A declared over-cap body answers `413` with `Connection: close` before it is read; the streaming limit catches a body that understates its length. Test `an_oversized_body_is_refused_before_it_is_read` |
 | Signed updates | **Not implemented** | Stage 13 |
 | Evidence-tiered device identity | **Implemented** (S02) | `DeviceIdentity::resolve`; tests for tier order, serial across a port change, placeholder serial fallback |
 | Inventory scoped to external buses | **Implemented** (S02) | `is_infrastructure`, `is_external_bus`, `assemble`; probe on the reference PC: 163–169 raw nodes → 4 peripherals, 151–157 dropped |
@@ -254,7 +271,7 @@ one actually stands, so that a reader does not have to infer it.
 | Physical unplug, replug and port change classified on hardware | **Not tested** | Needs a cable on a machine with the agent running |
 | Least-privilege service account | **Implemented** (S03) | `Win32_Service.StartName` is `NT AUTHORITY\LocalService`; `install` grants that SID modify on the data directory and nothing else (`icacls` output in PROJECT_STATUS §6.3) |
 | Log redaction | **Implemented** (S03) | `logging::redact` covers `key=value`, `key: value` and `"key": "value"` forms for password/token/secret/credential keys; unit tests including a JSON-shaped token |
-| Log files never contain a secret | **Partially tested**: the redaction unit tests pass and the generated logs were reviewed (§6.5); a fuzz pass over arbitrary messages is Stage 11 |
+| Log files never contain a secret | **Partially tested**: the redaction unit tests pass, the generated logs were reviewed (§6.5), and Stage 11 added a source scan that fails on a tracing call whose fields mention a credential. A fuzz pass over arbitrary message content is still not run |
 | Configuration cannot steer the agent | **Implemented** (S03) | `data_dir` must be absolute and free of `..`; `logging.directory` must resolve inside `data_dir`; both are unit-tested, and a reload that changes them is refused |
 | Outbox restricted to the service account | **Implemented** (S03) | The data directory is granted to `LocalService` (modify) and Administrators (full); `BUILTIN\Users` keeps the inherited read-only ACE, which cannot open a redb file held by the service |
 | Crash restart | **Implemented and observed** (S03) | `install` writes `sc failure`-equivalent actions through the SCM and reads them back. After `taskkill /F` the SCM restarted the service with a new process id after 5 s, and the new process logged the missing `clean-shutdown` marker (PROJECT_STATUS §6.2) |
@@ -346,11 +363,35 @@ trail is the venue's forensic record: "resolved" alone cannot answer why a criti
 The server, not the dashboard, enforces the reason length, the permission and the legal transition; hiding
 a button in the UI would not be a control (§3.5 of `AGENTS.md`).
 
+### 9.1 One table, enforced before the request is read
+
+Stage 11 replaced "each handler remembers to check" with a declared table plus an enforcement point
+(`crates/krida-server/src/routes/catalogue.rs`, D-053):
+
+- every route is one entry: method, full path, and `Access` (`Anonymous`, `Session`,
+  `Permissions(&[...])`, `Agent`, `Ticket`);
+- `AuthUser::from_request_parts` asks the table what the route needs and refuses there, which is
+  **before any handler runs and before any body is parsed**. The previous ordering let an
+  unauthorised caller learn a route's body schema from a `400` about the body before the `403` it
+  deserved; the matrix test caught exactly that for `POST /api/v1/users`;
+- the lookup uses `OriginalUri`, because axum strips the `/api/v1` prefix inside a nested router and
+  matching the stripped path would silently enforce nothing. The same matrix caught that too;
+- handlers keep their own `require` call. The table can only add a refusal; a lookup that fails to
+  match widens nothing, and the drift test below makes an uncatalogued route a build failure;
+- `tests/security.rs` reads the `.route(...)` declarations out of the router source and fails when
+  the table and the router disagree in either direction, so a new endpoint cannot ship without
+  stating who may call it;
+- `tests/http.rs` drives the whole table against all four roles and against no credential, asserting
+  `401`/`403`/not-refused per declared access, and asserting that no catalogued method answers `405`.
+
 ---
 
 ## 10. Logging, privacy and retention
 
 - Logs are structured (JSON) and carry a request ID that links the HTTP response to the server log entry.
+- The server's request span records the method and the **path only**. The query string is dropped because
+  it can carry a secret (the single-use WebSocket ticket) and because an operator's filters can name a
+  customer; a span is a log line, and a ticket in a log is a ticket in a backup (S11).
 - **Never logged**: passwords, agent secrets, session tokens, enrollment tokens, full request bodies containing credentials, database connection strings.
 - **Logged**: actor ID, action, target ID, outcome, source IP, user agent, duration.
 - **Audit actor kinds are typed**, not free text: `user`, `agent`, `system`, enforced by a `CHECK` constraint. An agent enrolment is recorded as an agent actor because no operator triggered it; attributing it to a human would be a false statement in the forensic record.
@@ -399,8 +440,8 @@ Stage 04 executed the following against a live server plus the automated suite. 
 | Error bodies leak no internals | Automated | **Passed** |
 | SQL injection | Parameterised statements throughout; no string-built SQL exists to inject into. No automated injection sweep yet | **Not tested** |
 | TLS verification (wrong CA, expiry, hostname) | Nothing to test | **Not implemented** |
-| Rate-limit and size-limit enforcement beyond login | Not implemented | **Not implemented** |
-| Log review for leaked secrets | Not yet performed | **Not tested** |
+| Rate-limit and size-limit enforcement beyond login | Not implemented at Stage 04 | **Implemented in Stage 11** — see the Stage 11 table below |
+| Log review for leaked secrets | Not performed at Stage 04 | **Performed in Stage 11** by source scan — see below |
 
 Stage 03 added the agent-side surface. These checks ran against the built service on the reference
 machine (`PROJECT_STATUS.md` §6):
@@ -502,17 +543,39 @@ Stage 10 added customer sessions, the desk check and the venue policy (`PROJECT_
 | A customer cannot end or extend their own session | Structural: no customer identity, login or endpoint exists. The only reachable interface is an authenticated operator session, and the customer has none (D-050) | **Passed** |
 | Two front-desk stations starting at the same instant | The unique index settles it, but no concurrent test drove two inserts at once; the loser's error mapping is covered by a sequential test | **Not tested** |
 
-### 12.2 Planned for Stage 11
+Stage 11 performed the consolidated attack pass. Two of these found real defects, both fixed before the
+stage was closed.
 
-- Complete authorisation matrix across all routes and all roles, including future ones.
-- Agent impersonation: missing, malformed, revoked and cross-PC credentials.
-- Replay of enrolment tokens and event batches. WebSocket ticket replay is covered by a Stage 07 test and
-  should be rechecked under load in Stage 11.
-- Input fuzzing of device identity parsing and all filter parameters.
-- Rate-limit and size-limit enforcement.
-- TLS verification: wrong CA, expired certificate, hostname mismatch.
-- Log review for leaked secrets.
-- Dependency and licence audit.
+| Test | Method | Result |
+| --- | --- | --- |
+| Every route, every role, from one table | `every_route_enforces_the_access_the_catalogue_declares`: all 45 catalogued routes × Owner/Manager/Technician/Viewer, plus no credential; expects `403` exactly when the role lacks a named permission, `401` for `Agent`/`Ticket` routes, and no `405` | **Passed** |
+| Authorisation is decided before the body is parsed | Same matrix: `POST /api/v1/users` with an empty body as Technician → `403`, not the `400` the body would earn. **This test found the ordering defect**: the handler's `require` ran after extraction, so an unauthorised caller learned the body schema first | **Passed after fix** |
+| The catalogue and the router cannot drift | `the_catalogue_and_the_router_declare_the_same_routes`: the test reads every `.route(...)` in `src/routes`, builds the full path, and compares both directions with `ROUTES`; a multi-line declaration fails loudly instead of being skipped | **Passed** |
+| A dashboard cookie cannot open a socket | Handshake with a cookie and no ticket → `401`; a bogus ticket → `401`; a plain `GET` → `401`. **This test found the second defect**: axum's upgrade extractor rejected the plain `GET` with `400` before the ticket check, so the refusal named the wrong reason | **Passed after fix** |
+| One address cannot flood the login path | `a_flood_from_one_address_is_refused_while_health_still_answers` with a 2/1/3 budget: attempt 3 → `429` + `code: rate_limited` + `Retry-After`; the API budget is separate; `/healthz` answers `200` twelve times through the flood | **Passed** |
+| A spent budget does not take the venue down | Live probe (`scripts/smoke/security-probes.ps1`): 12 login attempts → `429` from attempt 4 (earlier probes had spent 6 of the 10), `/healthz` still `200` | **Passed** |
+| The body cap refuses before reading | Declared 512 KiB + 1 body → `413`, `code: payload_too_large`, `Connection: close`; an undeclared over-cap body is cut off by the streaming limit (answered `400`, never reaching the handler) | **Passed** |
+| HSTS is only sent where it is true | Unit tests: `harden_headers(..., tls=false)` has no `Strict-Transport-Security`; `tls=true` → `max-age=31536000`; live probe on the plaintext listener → header absent | **Passed** |
+| A query string never reaches a log line | `redacted_path` unit test: `/api/v1/ws?ticket=...&since=...` → `/api/v1/ws`; `MakeSpan` uses it | **Passed** |
+| No credential-shaped string is committed | `no_credential_shaped_string_is_committed`: scans every `git ls-files` entry for private-key blocks, AWS/GitHub/Slack/Google/npm/Anthropic/Stripe prefixes, JWT shapes and a Postgres connection string whose userinfo carries a password. The detector itself is unit-tested against positives and innocent look-alikes. It flagged this document once, for describing the pattern in the form the detector looks for — the sentence was reworded, not the rule | **Passed** |
+| No log field interpolates a credential | `no_log_line_interpolates_a_credential`: every `trace!/debug!/info!/warn!/error!` argument list before the message literal is scanned for `password`, `credential`, `token`, `secret`, `digest`, `ticket`, `authorization`, `cookie` | **Passed** |
+| The scanners are not vacuous | `the_log_scan_understands_a_tracing_call` and `the_scan_recognises_a_credential_and_ignores_ordinary_text` prove they fire on a leak and stay quiet on a message that merely mentions the word | **Passed** |
+| Dependency audit | `cargo audit` → the same three entries as Stage 02; reachability re-verified with `cargo tree -i` and `cargo tree --target all -i` (all four print nothing) | **Failed** — triaged, see §5.4.1 |
+| TLS: wrong CA, expired certificate, hostname mismatch | Nothing to test — no TLS listener was started in this stage. The HSTS branch is unit-tested; certificate issuance and pinning are S05/S12 work | **Not tested** |
+| Per-address limiter under concurrent load | The bucket map is behind one mutex and bounded at 4 096 entries; correctness is unit-tested and the cost is measured (122 ns/op). A contention measurement under real parallelism was not run | **Not tested** |
+| Distributed guessing across many source addresses | Out of reach of an in-process, per-address limiter by construction; the per-email throttle is what answers it today | **Not implemented** |
+| WebSocket ticket replay under load | Replay itself is covered by a Stage 07 test; a load run against the 1 024-ticket cap was not performed | **Not tested** |
+
+### 12.2 Still planned, after Stage 11
+
+- Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
+- Agent impersonation sweep as a single test: missing, malformed, revoked and cross-PC credentials.
+- Replay of enrolment tokens and event batches under load.
+- TLS verification on a real listener: wrong CA, expired certificate, hostname mismatch.
+- Concurrency sweeps for the register assignment and the second-live-session race.
+- A CI workflow (blocked: the push token lacks the `workflow` scope), which is where
+  `cargo-audit`, `cargo-deny` and the source scans belong. Until then the scans run as part of
+  `cargo test`, which is strictly weaker: a developer who does not run the suite does not run them.
 
 ---
 
@@ -543,16 +606,17 @@ Include the affected component and version, reproduction steps, and your impact 
 
 ## 15. Accepted risks (current)
 
-These are known and explicitly accepted for the current stage. They are re-examined at Stage 11.
+These are known and explicitly accepted for the current stage.
 
 | Risk | Rationale | Revisit |
 | --- | --- | --- |
-| Administrative access to a gaming PC allows stopping the agent | Inherent to user-mode endpoint agents; tampering becomes an `agent_unresponsive` signal | S03, S11 |
+| Administrative access to a gaming PC allows stopping the agent | Inherent to user-mode endpoint agents; tampering becomes an `agent_unresponsive` signal | S03, S12 |
 | Single-venue data model | Matches the product; multi-tenant isolation is not assumed | S15 |
 | Agent update channel not yet implemented | Nothing claims to be updatable until S13 defines signed delivery | S13 |
-| No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S11 |
+| No hardware-backed key storage (TPM) for the agent secret | DPAPI machine scope protects against offline disk theft and the interactive user; TPM integration is a future hardening option | S12 |
 | **Plain HTTP on loopback** | Allowed for development only. The listener refuses a non-loopback plaintext bind, so the plaintext case cannot reach the LAN by configuration | S05 — **closed** for LAN use |
-| **Login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart. A cross-account limiter needs shared state and is Stage 11 work | S11 |
-| **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S11 |
-| **No global rate limit or body-size cap** | The API is loopback-only, so the exposure is a local process. This is a consequence of the row above, not an independent decision | S11 |
-| **Session rows never expire from the table** | `expires_at` is enforced on every request, so an expired session cannot be used. Nothing deletes the rows yet, so the table grows without bound — a housekeeping gap, not an access-control one | S11 |
+| **The request limiter is in-process and per address** | One server per venue is the deployment unit, so a shared counter would be infrastructure the product does not have. It stops a single address flooding any class; it cannot see a caller that rotates addresses, and it resets on restart. The per-email throttle (below) is the per-account control | S12 — re-examine if a multi-node deployment appears |
+| **The login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart | S12 |
+| **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S12 |
+| **`cargo audit` reports two unreachable vulnerabilities** | `libsqlite3-sys` and `rsa` are in `Cargo.lock` as optional `sqlx` backends that this build never enables (verified on every target), and `chrono` is unmaintained with no fixed release. Resolving them means a `sqlx` major upgrade and, for `chrono`, a migration of the domain model — both are decisions, not patches (§5.4.1) | before the first release |
+| **Session rows never expire from the table** | `expires_at` is enforced on every request, so an expired session cannot be used. Nothing deletes the rows yet, so the table grows without bound — a housekeeping gap, not an access-control one | S12 |

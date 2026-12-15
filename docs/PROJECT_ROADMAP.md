@@ -752,13 +752,46 @@ Systematically attack the product and fix what is found.
 - TLS configuration review.
 - Log-redaction verification.
 
+### What was built, and what was not
+- **Threat model traced to code** — `SECURITY.md` §5 gained the S11 rows (T-06, T-09, T-11, T-13, T-15,
+  T-18) and §9.1 names the enforcement point. Twelve rows of §12.1 are the executed pass, each with method and
+  result.
+- **Authorisation matrix** — 45 routes declared once in `routes/catalogue.rs`, enforced inside
+  `AuthUser::from_request_parts` before any body is parsed, driven against four roles plus anonymous by
+  `tests/http.rs`, and held in step with the router by a drift scan in `tests/security.rs`. The matrix found
+  two real defects (ordering after extraction, and axum's prefix-stripped `Uri`), both fixed (D-053).
+- **Rate limiting and resource exhaustion** — a per-address token bucket with login/agent/API budgets
+  (10/300/600 per minute), `429` + `Retry-After`, and a 512 KiB body cap refused `413` before the body is
+  read (D-052). What an in-process limiter cannot do is stated in `SECURITY.md` §15, not implied away.
+- **Secret scanning** — runs as `cargo test` (`tests/security.rs`): credential-shaped strings in every tracked
+  file and credential fields in tracing calls. It scans the working tree, not the commit, and only runs when
+  someone runs the suite, because **CI is still blocked** (the push token lacks `workflow` scope).
+- **Dependency audit and licence review** — `cargo audit` re-run and re-triaged rather than waived: three
+  entries, all reachability-verified (`SECURITY.md` §12.1, §15). No licence-checking tool has run; the tree is
+  MIT / Apache-2.0 / BSD / ISC throughout, read rather than mechanically checked.
+- **TLS review** — the HSTS decision is implemented and unit-tested; no TLS listener was started in this
+  stage, so certificate verification against a wrong CA, an expired certificate or a hostname mismatch is
+  recorded as **Not tested**.
+- **Log-redaction verification** — the request span records method and path only (`redacted_path`), so a
+  WebSocket ticket cannot reach a log line, and a scan fails on a tracing call whose fields mention a
+  credential. A live log from the probe run was read, not merely asserted.
+- **Agent impersonation and replay** — covered by Stage 05's tests (missing, malformed, revoked, cross-PC
+  credentials; event-batch replay) and not re-driven end to end here, so this part is **Partially
+  implemented** in this stage.
+
 ### Completion criteria
-- [ ] Every finding is fixed or recorded as an accepted risk with justification.
-- [ ] Security test suite runs in CI.
-- [ ] Dependency audit is clean or explicitly triaged.
+- [x] Every finding is fixed or recorded as an accepted risk with justification — four defects were found and
+      fixed (§13.6), and the residual risks (in-process limiter, per-email throttle, session-row growth,
+      dependency advisories) are in `SECURITY.md` §15 with a revisit stage each.
+- [ ] Security test suite runs in CI — **blocked**: no workflow can be pushed with the current token, so the
+      suite runs locally and from `cargo test`. This criterion is not met and is not marked as met.
+- [x] Dependency audit is clean or explicitly triaged — three entries, each shown absent from the built graph
+      or without a fixed release, with the exit recorded (a `sqlx` major upgrade and, for `chrono`, a migration
+      that needs its own decision).
 
 ### Git commit strategy
-`test(security): add authorisation matrix`, `fix(security): …` per finding, `docs(security): publish threat model`.
+`test(security): add authorisation matrix`, `feat(security): rate limit and cap request bodies per address`,
+`fix(security): authorise before parsing the body`, `docs(security): publish the Stage 11 threat trace`.
 
 ---
 

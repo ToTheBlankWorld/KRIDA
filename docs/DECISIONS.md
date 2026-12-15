@@ -1266,3 +1266,133 @@ measures 199.8 KiB, so the headroom is 10.2 KiB rather than 0.2.
   grows past it the right response is another measurement, not another bump.
 - *Rejected:* code-splitting the entry to hide bytes behind a lazy boundary. It would move the cost to the
   first navigation an operator makes and make the budget report look better than the product is.
+
+---
+
+## D-052: Request limits are per address, per class, and in a token bucket
+
+**Status:** Accepted · **Stage:** 11
+
+**Context.** The login lockout (D-017) answers one question: how many failures may one account absorb.
+It says nothing about how many requests one caller may make. Before this stage a single loop could spend
+the server's Argon2 cost on the login path as fast as the CPU allowed, and an authenticated client could
+issue list and export reads without any ceiling at all. `request timeout` bounds how long one request may
+take; it does not bound how many arrive.
+
+**Decision.** A token bucket per `(class, source address)`, checked in middleware before the router:
+
+| Class | Path | Budget per 60 s | Why this number |
+| --- | --- | --- | --- |
+| Login | `/api/v1/auth/login` | 10 | An operator signs in a few times a day; a guesser wants thousands. Ten leaves room for a typo and a shift change while the per-email throttle still decides what one account absorbs |
+| Agent | `/api/v1/agent/*` | 300 | A 15 s heartbeat is four a minute; a flapping machine retrying for a while never reaches this |
+| API | every other `/api/v1` path | 600 | Ten a second: far more than a dashboard that reads a page at a time generates. A ceiling for a broken client, not a quota for a busy one |
+
+Details that are decisions rather than implementation:
+
+- **Per address, not per account.** The limiter runs before authentication, so it cannot know an identity.
+  It is a fairness and availability control; the per-email throttle remains the per-account control. Neither
+  replaces the other, and D-052 does not change D-017.
+- **The address is the socket's, never a header.** `X-Forwarded-For` is caller-controlled; trusting it would
+  let one caller spend every budget at once. The same rule the audit trail follows.
+- **Continuous refill, not a fixed window.** A fixed window lets a caller burst twice the budget across the
+  boundary. A bucket caps at the budget and refills steadily, so a client that arrives one millisecond after
+  a reset is not punished for the shape of the clock.
+- **Unclassified paths are unlimited.** `/healthz` and the static assets are outside every budget: a
+  supervisor must be able to ask whether the process is alive while a flood is being refused, and a large
+  chunk must never make the product look down.
+- **Bounded memory.** The map holds at most 4 096 entries and evicts fully-refilled buckets first, then the
+  least recently seen. An address-rotating flood therefore costs the attacker the entries it needs, instead
+  of growing the heap. The sweep prunes idle buckets.
+- **A spent budget answers `429` with `Retry-After`** and the standard error envelope (`rate_limited`). The
+  refusal carries the same security headers as any other answer, which is why the header middleware is
+  outermost.
+- **Fail open on a poisoned lock.** If another thread panics while holding the limiter's mutex, the limiter
+  allows the request. Turning one panic into a total outage would be a worse failure than losing a budget.
+
+**Consequences.**
+
+- *Positive:* a flood now costs the server one map lookup instead of a password hash or a query, and it is
+  answered immediately.
+- *Negative:* the limiter is in-process. A second server process has its own budgets, and a caller that
+  rotates addresses is not limited at all. The deployment this product targets is one server per venue, and
+  the risk is recorded as accepted in `SECURITY.md` §15 rather than implied away.
+- *Rejected:* a shared counter (Redis or a table). It buys correctness for a topology the product does not
+  have, at the cost of a network hop on every request and a new failure mode when the counter is down.
+- *Rejected:* limiter state in the database. A row update per request turns a read API into a write API and
+  makes the limiter itself a denial-of-service amplifier.
+
+---
+
+## D-053: Authorisation is one table, enforced before the body is parsed
+
+**Status:** Accepted · **Stage:** 11
+
+**Context.** Stage 04 wrote a permission test per route, which is the right test but the wrong shape: a
+route added later is covered only if someone also remembered the test. Stage 11 was asked to produce a
+complete matrix, and a matrix needs a single list of routes to iterate. While building it, the matrix found
+two real defects in the existing arrangement:
+
+1. A handler's `require` call runs in the handler body, which is *after* every extractor. A manager sending
+   `{}` to `POST /api/v1/users` therefore received `400 malformed_payload` — the body parser answering
+   before the permission. An unauthorised caller could learn a route's body schema before being refused.
+2. Inside a nested router axum rewrites the request `Uri` to strip the `/api/v1` prefix. A catalogue lookup
+   must read `OriginalUri`, or it silently matches nothing and enforces nothing.
+
+**Decision.** `crates/krida-server/src/routes/catalogue.rs` declares every endpoint as data: method, full
+path, and `Access` (`Anonymous`, `Session`, `Permissions(&[...])`, `Agent`, `Ticket`). The declaration is
+enforced in `AuthUser::from_request_parts`, which is the earliest extractor on every authenticated route, so
+a caller that lacks a permission is refused before any body is parsed. Handlers keep their `require` call as
+a second, local statement of intent: the table can only add a refusal, never remove one, so a lookup that
+fails to match widens nothing.
+
+Three tests make the arrangement hold:
+
+- `the_catalogue_and_the_router_declare_the_same_routes` reads every `.route(...)` out of `src/routes`,
+  builds the full path, and compares both directions; a multi-line declaration fails loudly instead of being
+  silently skipped.
+- `every_route_enforces_the_access_the_catalogue_declares` drives all 45 routes × four roles × anonymous and
+  asserts `401`/`403`/not-refused per declared access, and that no catalogued method answers `405`.
+- `every_route_recognises_its_own_probe_url` and the path-matching unit tests pin the matcher: segment-wise,
+  method-sensitive, `{param}` matching exactly one non-empty segment, and a longer path never inheriting a
+  shorter route's rule.
+
+**Consequences.**
+
+- *Positive:* the matrix is generated from the same table the server enforces, so "every route is covered"
+  is a property of the build rather than a claim about a list.
+- *Positive:* the two defects above are now regression-tested, which they were not before.
+- *Negative:* the table duplicates the path strings the routers declare. A rename must touch both, and the
+  drift test is what makes that safe; the alternative (deriving routes from the table at runtime) would mean
+  a table of handler pointers, which is less readable than a `Router` and cannot be reviewed as easily.
+- *Rejected:* a middleware layer that enforces the table for all routes. It would need to resolve the session
+  before the handler's own extractor (a second lookup per request) or cache it in request extensions (a hidden
+  coupling); the extractor already runs before parsing and needs no extra state.
+- *Rejected:* removing the handler `require` calls once the table enforces them. They cost nothing and keep
+  the intent visible where the work happens.
+
+---
+
+## D-054: HSTS is sent only when this listener terminates TLS
+
+**Status:** Accepted · **Stage:** 11
+
+**Context.** `Strict-Transport-Security` tells a browser to refuse plaintext for a year. Sent by a plaintext
+listener it is not a hardening measure but a self-inflicted outage: the venue has one address, and the header
+would instruct the browser never to use it.
+
+**Decision.** The response header middleware is state-aware and reads `config.tls.is_some()`. On a TLS
+listener it sends `max-age=31536000`; on a plaintext listener it sends nothing. `includeSubDomains` is
+deliberately absent: the venue's certificate covers one host, and other names on the LAN are not this
+listener's to pin. `preload` is absent for the same reason plus the fact that removing a preload entry is a
+multi-month process.
+
+**Consequences.**
+
+- *Positive:* the header is truthful. The alternative — always sending it, on the theory that production uses
+  TLS — would break every development browser that touched the server once.
+- *Positive:* the policy is a pure function (`harden_headers(headers, tls)`) with unit tests, so the decision
+  is verified without a certificate.
+- *Negative:* a venue that adds TLS later must restart the server for the header to appear. That is the same
+  restart that installs the certificate, so no extra operational step is introduced.
+- *Not tested:* no TLS listener was started in this stage, so the header has been unit-tested but not
+  observed over a real TLS connection. Recorded as `Not tested` in `SECURITY.md` §12.1.

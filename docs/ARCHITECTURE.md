@@ -215,23 +215,28 @@ and event upload (Stage 05).
 ┌──────────────────────────── krida-server ─────────────────────────────┐
 │                                                                       │
 │  Tower middleware stack (outermost → innermost) — IMPLEMENTED         │
-│    tracing · security headers · 404 fallback                          │
-│  Planned, NOT implemented: request-id · body-limit · timeout ·        │
-│    CORS · rate-limit · TLS                                            │
+│    security headers (+ HSTS when TLS) · per-address rate limiter ·    │
+│    tracing span (method + path only) · 20 s timeout ·                 │
+│    declared-length body guard (413) · body limit 512 KiB · SPA        │
+│  Not present, by design: CORS (same-origin SPA, D-040)               │
 │                                                                       │
 │  Routes — IMPLEMENTED                                                 │
-│    /healthz           liveness probe                                  │
+│    GET  /healthz                      liveness probe (no budget)      │
 │    POST /api/v1/agent/{register,heartbeat,events,credential/rotate}   │
 │      register: enrolment token; others: bearer credential, per-PC     │
-│    POST /api/v1/auth/{login,logout}  GET /api/v1/auth/me              │
-│    GET  /api/v1/{overview,pcs,pcs/:id,alerts,alerts/:id,audit}        │
-│    GET  /api/v1/{alert-rules,events}                                  │
-│    PATCH /api/v1/alert-rules/:kind                                    │
-│    POST /api/v1/alerts/:id/{acknowledge,resolve}   (reason required)  │
-│    POST /api/v1/enrollment-tokens · /api/v1/users · …/deactivate      │
-│  Planned, NOT implemented: /api/v1/ws, static SPA hosting             │
+│    POST /api/v1/auth/{login,logout,ws-ticket}  GET /api/v1/auth/me    │
+│    GET  /api/v1/{overview,pcs,pcs/{id},pcs/{id}/health}               │
+│    GET  /api/v1/{alerts,alerts/{id},alert-rules,events,events/export} │
+│    GET  /api/v1/{audit,audit/export,inventory,inventory/{id}}         │
+│    GET|POST|PATCH on /api/v1/inventory{,/{id}} and its transitions    │
+│    GET|POST /api/v1/sessions, /sessions/{id}/{extend,end}             │
+│    GET|PATCH /api/v1/settings/policy                                  │
+│    /api/v1/ws                         ticketed WebSocket              │
+│    every other path                   SPA shell or JSON 404           │
 │                                                                       │
-│  Policy: auth extractors (AuthUser, AgentAuth) + Role::can           │
+│  Policy: routes/catalogue.rs (declared access) enforced inside        │
+│    AuthUser::from_request_parts, before any body is parsed (D-053);   │
+│    handlers restate it with Role::can                                │
 │  Repositories (sqlx)  ──►  PostgreSQL — IMPLEMENTED                   │
 └───────────────────────────────────────────────────────────────────────┘
 ```
@@ -241,17 +246,24 @@ failure into the standard error envelope (D-014), and `ClientAddr`, which reads 
 audit without refusing to work when no `ConnectInfo` extension is present — the integration tests
 build a router directly and have no socket.
 
+**Three files exist so that a rule is enforced once rather than remembered.** `routes/catalogue.rs`
+declares every endpoint and the access it needs; `ratelimit.rs` owns the per-address budgets; and
+`middleware`-level decisions that depend on the request (HSTS, the redacted span) live in
+`routes/mod.rs` next to the router they describe. The catalogue is enforced in the authentication
+extractor rather than by convention, which is what makes "authorisation is decided before the body is
+read" true for routes nobody has written yet.
+
 **Layering rule.** Handlers translate HTTP; they contain no business rules. Services own policy and transactions. Repositories own SQL. This keeps the alert engine testable without an HTTP client and keeps SQL out of handlers.
 
 **Background workers.**
 
 | Worker | Interval | Responsibility | Status |
 | --- | --- | --- | --- |
-| Maintenance sweep | 15 s | Expire sessions; flip silent PCs to offline and raise `pc_offline`; raise removals whose verification window elapsed; close repeated-removal alerts whose pattern ended; resolve offline alerts for PCs reporting again; prune the login throttle | **Implemented** |
-| Retention | hourly | Purges telemetry beyond the configured horizon | Not implemented |
-| Outbox broadcaster | event-driven | Fans domain events to the WebSocket hub | Not implemented |
+| Maintenance sweep | 15 s | Expire sessions; flip silent PCs to offline and raise `pc_offline`; raise removals whose verification window elapsed; close repeated-removal alerts whose pattern ended; resolve offline alerts for PCs reporting again; apply the venue policy to running sessions; prune the login throttle and the request limiter; purge events and host samples past their retention window | **Implemented** |
+| Live hub | event-driven | Fans domain events to subscribed dashboard sockets over a bounded broadcast channel; a lagging subscriber is told to `resync` rather than buffering without bound | **Implemented** |
 
-The sweeper is a single task spawned at startup. It is not a scheduler: there is nothing to schedule yet.
+The sweeper is a single task spawned at startup. It is not a scheduler: retention rides the same tick
+as everything else, because a purge that runs every fifteen seconds needs no cron.
 
 **The alert engine** (`alerts.rs`, driven by `engine.rs`) is not a separate service. There are two
 entry points and one policy source:

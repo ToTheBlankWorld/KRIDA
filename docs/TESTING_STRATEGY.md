@@ -320,6 +320,20 @@ Every route × every role × authenticated/unauthenticated. Expected outcome is 
 | Session | Expired, revoked, fixed, replayed, missing cookie |
 | CSRF | Mutation without the required header/origin is rejected |
 
+**Stage 11 status.** The matrix is generated from `routes/catalogue.rs` rather than written per route:
+
+- `crates/krida-server/tests/security.rs` reads every `.route(...)` declaration out of `src/routes`,
+  reconstructs the full path and fails when the catalogue and the router disagree in either direction. It
+  also scans every tracked file for credential shapes and every tracing call for a credential field.
+- `crates/krida-server/tests/http.rs::every_route_enforces_the_access_the_catalogue_declares` drives all
+  routes × Owner/Manager/Technician/Viewer and asserts `403` exactly when `Role::can` says the role lacks a
+  permission the catalogue names, `401` on `Agent` and `Ticket` routes, and no `405` on a catalogued method.
+- A route's parameters are filled by `fill_parameters` (`{id}` → a real UUID, `{kind}` → `offline`) so the
+  handler is reached; a new parameter kind panics rather than silently probing a 404.
+
+The matrix found two real defects (authorisation after body parsing, and the nested-router URI prefix), both
+fixed in Stage 11 and recorded in D-053.
+
 ### 4.2 Input and injection
 
 | Surface | Payloads |
@@ -596,6 +610,39 @@ one transaction.
 
 **What it does not measure.** A release build, a venue with thousands of sessions per week, or concurrent
 front-desk operators. One client issued the requests, so these are single-request latencies, not throughput.
+
+### 5.11 Security middleware cost (Stage 11)
+
+**Method.** Two ignored unit tests measure the cost this stage adds to every authenticated request. They are
+ignored because a timing assertion in the suite fails on a loaded build machine for reasons unrelated to the
+code; the command is recorded here instead.
+
+```powershell
+cargo test -p krida-server --release --lib -- --ignored --nocapture
+```
+
+`catalogue_lookup_cost` calls `catalogue::access_for` on three concrete paths 20 000 times each and divides.
+`limiter_decision_cost` calls `ratelimit::RequestLimiter::check` 500 000 times over 64 rotating addresses and
+divides. Both run in the release profile in which the server ships.
+
+**Context.** 2026-12-15, Windows 11 x64, **release** build, Intel Xeon E-2146G (6C/12T), 31.8 GiB RAM.
+Single-threaded measurement; no concurrent load.
+
+| Operation | Cost | Note |
+| --- | --- | --- |
+| `catalogue::access_for` — `/api/v1/pcs` | 279 ns | Matches the eleventh entry |
+| `catalogue::access_for` — `/api/v1/events` | 788 ns | Matches later in the table |
+| `catalogue::access_for` — `/api/v1/sessions/{id}` | 861 ns | Worst case: the last matchable read |
+| `RequestLimiter::check` | 122 ns | One mutex acquisition, one refill, one decision |
+
+**What it found.** The two additions together cost under a microsecond on the worst path. For scale, the
+same request already pays a SHA-256 digest and a `SELECT` against PostgreSQL for the session (the 22 ms floor
+in §5.10 is dominated by exactly those), so the middleware is under 0.01 % of the request. The table is a
+linear scan in declaration order; a route declared last costs three times a route declared early, and that is
+still measured in hundreds of nanoseconds, which is why no index structure was added.
+
+**What it does not measure.** Contention on the limiter's mutex under real parallelism, or a request mix where
+every address is new (the eviction path). Both are correctness-tested; neither was timed.
 
 ---
 
