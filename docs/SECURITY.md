@@ -561,12 +561,24 @@ stage was closed.
 | No log field interpolates a credential | `no_log_line_interpolates_a_credential`: every `trace!/debug!/info!/warn!/error!` argument list before the message literal is scanned for `password`, `credential`, `token`, `secret`, `digest`, `ticket`, `authorization`, `cookie` | **Passed** |
 | The scanners are not vacuous | `the_log_scan_understands_a_tracing_call` and `the_scan_recognises_a_credential_and_ignores_ordinary_text` prove they fire on a leak and stay quiet on a message that merely mentions the word | **Passed** |
 | Dependency audit | `cargo audit` → the same three entries as Stage 02; reachability re-verified with `cargo tree -i` and `cargo tree --target all -i` (all four print nothing) | **Failed** — triaged, see §5.4.1 |
-| TLS: wrong CA, expired certificate, hostname mismatch | Nothing to test — no TLS listener was started in this stage. The HSTS branch is unit-tested; certificate issuance and pinning are S05/S12 work | **Not tested** |
+| TLS: wrong CA, expired certificate, hostname mismatch | Stage 12 started a TLS listener with the venue PKI and verified `/healthz` → `200` with HSTS over TLS, but did not test a wrong CA, an expired certificate or a hostname mismatch | **Not tested** (wrong CA / expired / mismatch); correct-CA listener **Passed** (S12) |
 | Per-address limiter under concurrent load | The bucket map is behind one mutex and bounded at 4 096 entries; correctness is unit-tested and the cost is measured (122 ns/op). A contention measurement under real parallelism was not run | **Not tested** |
 | Distributed guessing across many source addresses | Out of reach of an in-process, per-address limiter by construction; the per-email throttle is what answers it today | **Not implemented** |
 | WebSocket ticket replay under load | Replay itself is covered by a Stage 07 test; a load run against the 1 024-ticket cap was not performed | **Not tested** |
 
-### 12.2 Still planned, after Stage 11
+Stage 12 added the load and recovery path. Its security surface is small — the simulator drives the
+existing runtime and outbound client and opens no listener — and was checked as follows.
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Simulator cannot bind a routable source address | Unit tests: `--local-address-base` must be loopback; a base whose last octet would pass `.254` for the requested agent count is refused before startup | **Passed** |
+| Token provisioner holds no credential | `scripts/perf/provision-tokens.ps1` reads `KRIDA_OWNER_EMAIL` / `KRIDA_OWNER_PASSWORD` from the environment only; the repository credential scanner still passes after the scripts and simulator were added | **Passed** |
+| Simulator token handling | Unit tests: tokens are trimmed and truncated to the agent count; too few or duplicate tokens are refused; an unknown flag is rejected before files are touched | **Passed** |
+| Live TLS listener | Release server started with `krida-server init` venue PKI on `127.0.0.1:18443`; `/healthz` over TLS → `200` with `Strict-Transport-Security: max-age=31536000`; simulated agents authenticated with the single-use tokens and pinned `venue-ca.pem` | **Passed** |
+| Per-address budget still applies to simulated agents | Each simulated PC bound its own `127.0.0.1 + i`; 100-agent runs produced 100.7 req/s with zero `429` responses | **Passed** (by construction and observation) |
+| Dependency policy | `cargo deny check` after fixing wildcard path dependencies: `bans` and `sources` pass; `licenses` fails because `CDLA-Permissive-2.0` (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12 via `sqlx-core`) is not on the allow-list; `advisories` fails on `chrono` RUSTSEC-2026-0543 | **Failed** — triaged and carried in `PROJECT_STATUS.md` §16 |
+
+### 12.2 Still planned, after Stage 12
 
 - Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
 - Agent impersonation sweep as a single test: missing, malformed, revoked and cross-PC credentials.
@@ -618,5 +630,5 @@ These are known and explicitly accepted for the current stage.
 | **The request limiter is in-process and per address** | One server per venue is the deployment unit, so a shared counter would be infrastructure the product does not have. It stops a single address flooding any class; it cannot see a caller that rotates addresses, and it resets on restart. The per-email throttle (below) is the per-account control | S12 — re-examine if a multi-node deployment appears |
 | **The login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart | S12 |
 | **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S12 |
-| **`cargo audit` reports two unreachable vulnerabilities** | `libsqlite3-sys` and `rsa` are in `Cargo.lock` as optional `sqlx` backends that this build never enables (verified on every target), and `chrono` is unmaintained with no fixed release. Resolving them means a `sqlx` major upgrade and, for `chrono`, a migration of the domain model — both are decisions, not patches (§5.4.1) | before the first release |
+| **`cargo audit` reports two unreachable vulnerabilities** | `libsqlite3-sys` and `rsa` are in `Cargo.lock` as optional `sqlx` backends that this build never enables (verified on every target), and `chrono` is unmaintained with no fixed release. Resolving them means a `sqlx` major upgrade and, for `chrono`, a migration of the domain model — both are decisions, not patches (§5.4.1). `cargo deny check` additionally rejects `CDLA-Permissive-2.0` for the `webpki` root bundles because it is not on `deny.toml`'s allow-list; that is a licence-review decision for Stage 13 | before the first release (CDLA decision Stage 13) |
 | **Session rows never expire from the table** | `expires_at` is enforced on every request, so an expired session cannot be used. Nothing deletes the rows yet, so the table grows without bound — a housekeeping gap, not an access-control one | S12 |

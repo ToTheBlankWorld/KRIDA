@@ -1396,3 +1396,46 @@ multi-month process.
   restart that installs the certificate, so no extra operational step is introduced.
 - *Not tested:* no TLS listener was started in this stage, so the header has been unit-tested but not
   observed over a real TLS connection. Recorded as `Not tested` in `SECURITY.md` §12.1.
+
+---
+
+## D-055: The load model is the real agent binary with a `simulate` subcommand
+
+**Status:** Accepted — **Stage:** 12
+
+**Context.** The roadmap requires load tests at 10, 30, 50 and 100 agents driven by the real agent binary
+against the mock device source. A bespoke traffic generator (the Stage 04 `scripts/perf-load` path) skips
+serialisation, the outbox and TLS, which is exactly where the unanswered Stage 05 latency questions live.
+Launching one hundred separate agent processes would be slow to start, hard to tear down cleanly and would
+leave one hundred independent data directories to collect. Two practical obstacles also exist: every agent
+needs its own single-use enrolment token and its own machine name, and one hundred simulated PCs sharing
+`127.0.0.1` would hit the Stage 11 per-address agent budget (300 req/min) even though a real venue puts each
+PC on its own address.
+
+**Decision.** `krida-agent simulate` runs N instances of the real [`Runtime`] with `MockDeviceSource`, one OS
+thread each, inside one process. Each instance gets its own `sim-NNN` data directory, configuration, sealed
+credential, single-use token from a tokens file, and its own mock devices with unique instance IDs. Two
+general `ServerConfig` fields make that possible without special-casing the simulator: `machine_name` (the
+optional fleet label, defaulting to the host name) and `local_address` (an optional source IP passed to
+reqwest's `ClientBuilder::local_address`). The simulator requires the loopback base address and refuses one
+that would overflow the last octet, so a simulation can never bind a routable address by accident. A
+`--toggle-ms 0` mode disables device events and measures heartbeats alone.
+
+**Consequences.**
+
+- *Positive:* the load path is the shipping path: enrolment, TLS pinning, outbox, batching, backoff and
+  heartbeats are the same code the venue runs. A fault found under load is a product fault, not a harness
+  fault.
+- *Positive:* each simulated PC presents a distinct loopback address, so the server's per-address limiter is
+  exercised as designed rather than bypassed or tripped by the harness.
+- *Positive:* the `machine_name` override has a real operational use beyond the simulator: a cloned venue
+  image can name its PCs deterministically.
+- *Negative:* the simulator shares one process and clock. It does not measure service start, SCM control,
+  DPAPI custody across separate users, or network contention between hosts; those remain hardware/Stage 13
+  questions. It is also compiled into `krida-agent` (a small amount of extra code in the binary), rather
+  than a separate crate, because it shares the private runtime modules directly.
+- *Rejected:* a standalone traffic generator. It would measure an idealised request loop, not the agent.
+- *Rejected:* one process per simulated agent. Startup, teardown and artefact collection would dominate a
+  30-second load level, and the process count would measure the test host rather than the server.
+- *Not tested by this decision:* actual device notifications through `MockDeviceSource` are model-driven
+  and remain no evidence about Win32 SetupAPI behaviour (unchanged from Stage 02).

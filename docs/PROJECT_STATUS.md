@@ -3,9 +3,9 @@
 | Field | Value |
 | --- | --- |
 | As of | 2026-12-15 |
-| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11** |
-| In progress | none — Stage 11 is complete except for the items listed in §13.7 |
-| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route now states and enforces its own access, every request class has a budget and every body a cap. There is still no packaging and no installer. |
+| Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12** |
+| In progress | none — Stage 12 is complete except for the items listed in §14.7 |
+| Product readiness | Not production-ready. A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route now states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10–100 simulated PCs with recovery drills passing without event loss. There is still no packaging and no installer. |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -27,7 +27,8 @@
 | 09 | PC Health, Event History and Audit UI | **Complete** with stated limitations | Heartbeat-carried health samples with server-side bucketing and gap-preserving charts, event search with a payload drawer, the audit trail behind `view_audit`, CSV export gated by `export_data` and hardened against spreadsheet formulas, configurable retention asserted in every response. Bundle at 198.8 of 200 KiB. §11 |
 | 10 | Session Management and Disconnection Policy | **Complete** with stated limitations | Customer sessions with a database-enforced one-live-per-PC rule, the desk check taken from the asset register, `ManageSessions`, session-aware alerts, the opt-in disconnection policy evaluated by a pure function in the sweep with the heartbeat notice, and a session board plus settings screen. The toast dependency was replaced with an in-repo notifier to reclaim bundle space (D-051). §12 |
 | 11 | Security Hardening | **Complete** with stated limitations | One declared route catalogue enforced before body parsing, a per-address token-bucket limiter (login/agent/API), a 512 KiB body cap refused with `413`, HSTS only on a TLS listener, query strings kept out of logs, and two source scans (catalogue drift, credential shapes) running as tests. §13 |
-| 12–15 | Performance, packaging, demonstration, readiness | Not started | |
+| 12 | Performance and Reliability | **Complete** with stated limitations | Multi-agent simulator inside the real agent binary (D-055), load levels at 10/30/50/100 simulated PCs over TLS, server-kill and PostgreSQL-restart drills with zero event loss, lost-acknowledgement replay test, 10-minute soak and a shorter idle-agent window. §14 |
+| 13–15 | Packaging, demonstration, readiness | Not started | |
 
 Stages are listed by the order in the roadmap, which places the server before the agent transport
 (DECISIONS, sequencing note). 04 was therefore built before 02, and 05/06 were pulled forward only as far
@@ -41,9 +42,10 @@ as the server half — the half that can be verified without an agent.
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. 124 unit tests |
 | `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). 82 unit tests, 18 engine, 44 HTTP and 5 security integration tests |
-| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. `platform::service_host` registers and controls the SCM service and grants its directory. 101 unit tests, 1 ignored |
+| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. 113 unit tests, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 119 unit tests across 12 files; gated typecheck, lint, build and bundle budget |
 | Database | Eight migrations apply cleanly from empty to a working schema |
+| Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
 | Deployment | A development-compose file. No installer, no release artefact |
 
 ---
@@ -1603,7 +1605,117 @@ linear scan in the hundreds of nanoseconds does not need one.
 
 ---
 
-## 14. Known limitations
+## 14. Stage 12 verification results
+
+### 14.1 Quality gate
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | **Passed** |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** |
+| `cargo test --workspace --features krida-server/integration` | **Passed** — 387 passed, 3 ignored, 0 failed (krida-agent 113 passed / 1 ignored, krida-core 124, krida-server 82 / 2 ignored, security scans 18, integration 44, CLI 5, doctest 1) |
+| `cargo build --workspace --release` | **Passed** |
+| Web gates (`typecheck`, `lint`, `test`, `build`, `bundle:check`) | **Passed** — 12 files / 119 tests, bundle 199.8 KiB JS (budget 210), 7.2 KiB CSS (budget 20), 160.2 KiB entry (budget 180) |
+| `cargo audit` | **Failed** — unchanged triage: `libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071 are absent from the built graph; `chrono` RUSTSEC-2026-0543 unmaintained with no fixed release (§5.4.1) |
+| `cargo deny check` | **Failed** — two findings: three `CDLA-Permissive-2.0` crates (`webpki-root-certs` 1.0.12, `webpki-roots` 0.26.11 and 1.0.12, pulled by `sqlx-core`) are not on the licence allow-list, and `chrono` triggers the unmaintained advisory. The wildcard path-dependency errors (`krida-agent`, `krida-server` depending on `krida-core` without a version) were fixed in this stage by adding `version = "0.1.0"`; `bans` and `sources` now pass, with duplicate-version warnings only |
+
+No licence allow-list or advisory ignore was added in this stage because each is a supply-chain policy decision, not a
+performance change; both findings are carried in §16.
+
+### 14.2 What was implemented
+
+- **Simulator (D-055).** `krida-agent simulate` runs N real `Runtime<MockDeviceSource>` instances in one
+  process, one OS thread, data directory, configuration, sealed credential, single-use enrolment token,
+  machine name and optional loopback source address per simulated PC. `--toggle-ms 0` measures heartbeats
+  alone; `--summary-file` writes the run accounting; `--reset` clears prior sim directories; a watchdog
+  bounds shutdown.
+- **Agent configuration.** `ServerConfig.machine_name` (optional fleet label, defaulting to the host name)
+  and `ServerConfig.local_address` (optional source IP, validated as `IpAddr`, applied via reqwest's
+  `ClientBuilder::local_address`). The link uses `machine_name` before falling back to the host name.
+  `agent.toml.example` documents both fields.
+- **Lost-acknowledgement test.** `link.rs` gained a mock mode that commits a batch then fails its response;
+  the test asserts the outbox replays it, the mock reports duplicates and the batch settles.
+- **Harness scripts** under `scripts/perf/`: `provision-tokens.ps1` (owner credentials from environment
+  only), `run-load.ps1` (load level with one-second CPU/memory sampling and optional CSV),
+  `recovery-drill.ps1` (server-kill or PostgreSQL-stop outage with DB row-delta loss assertion) and
+  `measure-idle.ps1` (idle agent sampler).
+- **Documentation.** New [PERFORMANCE.md](PERFORMANCE.md); updates to [ARCHITECTURE.md](ARCHITECTURE.md),
+  [TESTING_STRATEGY.md](TESTING_STRATEGY.md), [DECISIONS.md](DECISIONS.md) (D-055),
+  [DEVELOPMENT.md](DEVELOPMENT.md), [SECURITY.md](SECURITY.md) and [README.md](README.md).
+
+### 14.3 Functional tests
+
+| Test | Result |
+| --- | --- |
+| `cargo test -p krida-agent simulator` — address allocation, loopback-only refusal, last-octet overflow refusal, token trim/truncate, too-few/duplicate tokens, unknown flag before file access, machine names, agent bounds (9 tests) | **Passed** |
+| `cargo test -p krida-agent config` — malformed/valid `local_address`, `machine_name` round trip (2 new tests) | **Passed** |
+| `a_lost_acknowledgement_replays_the_batch_and_reports_duplicates` in `link.rs` | **Passed** |
+| 10 / 30 / 50 / 100 simulated PCs, mixed event workload, 30 s each over pinned TLS | **Passed** — 0 failures, 0 duplicates, 0 dropped, exact `enqueued = delivered + outbox_depth` |
+| 100 simulated PCs, heartbeats only, 45 s | **Passed** — 200 heartbeats accepted, 0 failures |
+| Server process killed and restarted mid-run (20 agents, 8.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
+| PostgreSQL container stopped and restarted mid-run (20 agents, 10.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
+| 30-agent mixed soak, 600 s | **Passed** — 9 146 delivered + 30 outbox = 9 176 enqueued, 0 failures/duplicates/dropped, DB +9 146 rows, server memory flat |
+| Idle agent window, 808.5 s (13.5 min) | **Partially met** — 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; one-hour window still open (§15.17) |
+
+Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
+
+### 14.4 Security tests
+
+| Test | Result |
+| --- | --- |
+| Simulator cannot bind a routable address: non-loopback base and last-octet overflow past `.254` are refused before startup | **Passed** (unit tests) |
+| Tokens file handling: one token per line, trimmed, truncated to agent count; too few or duplicate tokens refused; unknown flag rejected before touching files | **Passed** (unit tests) |
+| Owner credentials in `provision-tokens.ps1` come only from `KRIDA_OWNER_EMAIL` / `KRIDA_OWNER_PASSWORD`; no credential is committed | **Passed** — the repository secret scanner still passes |
+| TLS listener live check: release server with venue PKI over `127.0.0.1:18443`; `/healthz` → `200`, `Strict-Transport-Security` present | **Passed** |
+| TLS wrong CA, expired certificate and hostname mismatch | **Not tested** — unchanged; the load runs used the correct venue CA |
+| Source-address binding cannot bypass the Stage 11 per-address limiter: each simulated PC used a distinct `127.0.0.1 + i`, and no load run received `429` | **Passed** (by construction and observation) |
+| `cargo audit` / `cargo deny check` | **Failed** — triaged and carried; see §14.1 and §16 |
+
+No hidden capability was added: the simulator only drives the existing runtime, mock device source and
+outbound client; it opens no listener.
+
+### 14.5 Performance
+
+Summarised in [PERFORMANCE.md](PERFORMANCE.md) §3–§6. The headline results under release build, pinned TLS
+and single-host loopback: 100 simulated PCs sustained 100.7 req/s and 107.0 events/s at 27.7 % of one core
+and 21.6 MiB peak working set (server); heartbeat-only 100-agent load cost 5.7 % of one core and 21.7 MiB;
+both recovery drills delivered every event with zero duplicates and zero unexplained loss; the 10-minute
+30-agent soak produced 9 146 events with flat server memory (16.4–18.7 MiB). The idle agent window measured
+0.52 % of one core over 808.5 s and 19.23 MiB working set. The one-hour idle CPU budget remains open and is
+recorded as a deviation with remediation in PERFORMANCE.md §6.1.
+
+### 14.6 Defects found during the stage and fixed
+
+- **Address allocation narrowing.** The simulator's `address_for` was rewritten to satisfy clippy's cast
+  lints; the unit test `addresses_are_allocated_one_per_agent` failed (the last-octet handling did not
+  produce the expected address). It now computes the octet in `u32`, rejects values above 254 before
+  narrowing, and both the allocation and overflow tests pass.
+- **Clippy cast and range-loop lints** in `simulator.rs` — fixed with checked conversions and an iterator
+  over tokens.
+- **Script process exit code** — `run-load.ps1` initially read a blank `ExitCode`; caching the process
+  handle fixed it, and all load runs report `exit_code: 0` from the simulator summary.
+
+### 14.7 Not tested or blocked in this stage
+
+- **The one-hour idle CPU window** — only 808.5 s ran, giving 0.52 % of one core, slightly above budget.
+- **Any real-LAN run** — all load and recovery tests were single-host loopback; a real 100-PC LAN/Wi-Fi
+  load remains for Stage 13/14.
+- **Per-batch latency distribution under load** — the load runs prove completion and zero loss, not
+  p50/p95 batch latency; the earlier Stage 05 range (16–508 ms) is still not isolated.
+- **A dropped TCP connection while the server stays healthy**, and a WebSocket ticket redemption
+  interrupted by reconnect.
+- **Database failure during a maintenance sweep** — only stop/restart during active ingestion ran.
+- **Live-channel caps under load** — 1 024 tickets / 64 concurrent sockets still not driven.
+- **Dashboard list/alert latency under concurrent Stage 12 load** — earlier single-client debug figures
+  remain the only measurements.
+- **Physical device unplug/replug** — mock source only, unchanged from Stage 02.
+- **`cargo audit` and `cargo deny check` are not green** — the known advisories and the two deny findings
+  above are open.
+- **CI workflow** remains blocked by the push token's missing `workflow` scope.
+
+---
+
+## 15. Known limitations
 
 1. **A physical unplug is unverified on hardware.** Notification delivery, the removal decision and the
    return are proven on the reference machine through software device changes (`Remove` deletes the
@@ -1638,14 +1750,18 @@ linear scan in the hundreds of nanoseconds does not need one.
 12. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
 13. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
     has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
-14. **Two dependency advisories are open** (§5.2, §7.7) and `cargo deny` has not been run against the grown
-    tree.
+14. **Dependency checks are not green.** Two `cargo audit` advisories remain in `Cargo.lock` though
+    outside the built graph (§5.2, §7.7), `chrono` is unmaintained with no fixed release, and
+    `cargo deny check` fails because `CDLA-Permissive-2.0` for the `webpki` root bundles is not on the
+    licence allow-list (§14.1, Stage 12).
 15. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
-    high-water mark until it is deleted. At the default cap that is tens of megabytes on a gaming PC.
+    high-water mark until it is deleted. Stage 12 quantified it: 765 bytes/event over 10 000 events, so
+    the default 50 000-event cap corresponds to roughly 38 MiB on a gaming PC if the cap is reached.
 16. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
     mistyped edit that parses is applied and the previous value is gone.
-17. **The one-hour idle measurement is not done.** 95 s is enough to catch a runaway loop, not enough to
-    characterise a service that runs for a month.
+17. **The one-hour idle measurement is not done.** Stage 12 ran 808.5 s (13.5 min) and measured 0.52 %
+    of one core, slightly above the 0.5 % budget; 13.5 min is enough to catch a runaway loop, not enough
+    to characterise a service that runs for a month.
 18. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
     property; the CLI reports `outbox_unavailable` rather than an empty queue.
 19. **The venue CA is a manual, single-host secret.** `krida-server init` writes the CA key beside the
@@ -1653,18 +1769,19 @@ linear scan in the hundreds of nanoseconds does not need one.
     no rotation procedure beyond re-enrolment is built. A venue CA key is the trust anchor for every
     agent in the venue, so custody of the host is a deployment obligation that the product does not yet
     help with (D-032).
-20. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the smoke run against
-    ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5). The
-    spread does not track batch size or duplicate count, so the cost sits in the insert or the alert
-    engine rather than in the transport, but no stage-level timing exists yet (§7.5, Stage 12).
+20. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the Stage 05 smoke run
+    against ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5).
+    The Stage 12 load runs under 100 simulated PCs completed with zero failures and zero loss, but no
+    per-batch p50/p95 distribution was collected, so the cause is still not isolated.
 21. **Agent credentials never expire server-side.** Rotation is driven by the agent's file age, so an
     agent that never polls, or a file whose mtime keeps being preserved, can hold the same secret
     indefinitely. Revocation is the only server-side control today (D-034).
 22. **The active agent log cannot be opened by a naive reader.** The running agent holds the file, so
     `ReadAllText` and friends fail until it stops; a share-mode-aware reader works (§7.6). An operator
     tailing the log with a tool that assumes shared access will see an error, not a stream.
-23. **Agent transport was measured on loopback only.** No switch, no venue firewall, no real NIC, and no
-    run at the default heartbeat cadence (§7.7).
+23. **Agent transport has only been measured on loopback.** Stage 12 drove 100 simulated PCs over pinned
+    TLS, but all on one host over loopback; no switch, no venue firewall, no real NIC, and no run at the
+    default heartbeat cadence for a full venue day.
 24. **The alert engine was measured on a debug build.** The 26 ms median in §8.5 is a floor from an
     unoptimised test binary; the release figure is unmeasured, so no capacity claim is made from it.
 25. **Only Chromium has rendered the dashboard.** Firefox and WebKit/Safari were not exercised. The app
@@ -1698,83 +1815,98 @@ linear scan in the hundreds of nanoseconds does not need one.
 37. **The policy escalates to an alert, not to a person.** Warning and escalation are two alert kinds in the
     same queue; there is no paging, SMS or e-mail channel, so a venue that does not watch the dashboard learns
     about a silent machine when someone next looks.
+38. **The Stage 12 load model is one process on one host.** The simulator runs one thread per simulated PC
+    inside one OS process sharing one clock and one CPU; it does not measure SCM service start, DPAPI
+    custody across separate users, or network contention between hosts.
+39. **Recovery cover is partial.** The server-kill and database-restart drills both passed without loss, but
+    a dropped TCP connection while the server stays healthy, a database failure during a maintenance sweep,
+    and a WebSocket reconnect during ticket redemption were not driven.
+40. **Soaks were short.** The mixed soak ran 10 minutes and the idle window 13.5 minutes; no multi-hour or
+    month-long stability run has been performed.
+41. **No real venue LAN or Wi-Fi load.** All Stage 12 figures are single-host loopback with distinct
+    loopback source addresses (`127.0.0.1 + i`); switches, Wi-Fi and firewalls are untested under load.
+42. **Dashboard and live-channel behaviour under fleet load was not re-measured.** The Stage 08 list and
+    Stage 07 socket figures remain single-client debug-build numbers; 1 024 tickets / 64 sockets were not
+    driven concurrently with simulated agents.
+43. **Idle CPU is marginally over budget in the short window.** The agent wakes every 250 ms and enumerates
+    devices each tick; 13.5 minutes measured 0.52 % of one core against a 0.5 % target, so the one-hour run
+    must be completed and the tick/enumeration cost reviewed if the figure holds.
 
 ---
 
-## 15. Open items carried forward
+## 16. Open items carried forward
 
 | Item | Severity | Target |
 | --- | --- | --- |
 | Venue CA custody and rotation procedure | High — the trust anchor for every agent | 13 |
 | `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — neither crate is in the built graph (§7.7) | 04 follow-up |
-| `chrono` unmaintained (RUSTSEC-2026-0543) | Low — no fixed release; migration needs its own decision | 12 |
-| Heartbeat latency investigation | Low (capacity is sufficient) | 12 |
-| Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated | 12 |
-| Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 12 |
-| Real-LAN transport measurement | Medium — loopback only so far | 13 |
+| `chrono` unmaintained (RUSTSEC-2026-0543) | Low — no fixed release; cargo-deny needs an explicit ignore or a migration decision | 13 |
+| `CDLA-Permissive-2.0` not on the `deny.toml` allow-list (`webpki-root-certs`, `webpki-roots` via `sqlx-core`) | Low — licence review, not a vulnerability | 13 |
+| Heartbeat latency investigation | Low (capacity is sufficient) | 13 |
+| Ingestion round trips per event | Medium — 16–508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | 13 |
+| Server-driven credential expiry | Low — agent-driven rotation covers the compliant case | 13 |
+| Real-LAN transport measurement | Medium — loopback only so far (100 simulated PCs at Stage 12) | 13 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
 | Static asset compression (`Content-Encoding`) | Medium — 583 KiB cold vs 173 KiB gzipped | 13 |
-| Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 12 |
-| `fleet.changed` delivery on a subscribed socket | Low — publish and parse are covered, the round trip is not | 12 |
-| Concurrent assignment of one asset (row lock not raced) | Low — `FOR UPDATE` is the mechanism, not a proven race | 12 |
-| Concurrent session start on one PC | Low — a partial unique index settles it; two simultaneous inserts were never driven | 12 |
+| Live channel caps under load (64 sockets, 1 024 tickets) | Low — bounds exist, not driven | 13 |
+| `fleet.changed` delivery on a subscribed socket | Low — publish and parse are covered, the round trip is not | 13 |
+| Concurrent assignment of one asset (row lock not raced) | Low — `FOR UPDATE` is the mechanism, not a proven race | 13 |
+| Concurrent session start on one PC | Low — a partial unique index settles it; two simultaneous inserts were never driven | 13 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
-| Assistive-technology pass (NVDA/TalkBack) | Medium — semantics built, not AT-verified | 12 |
-| Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 12 |
+| Assistive-technology pass (NVDA/TalkBack) | Medium — semantics built, not AT-verified | 14 |
+| Cross-browser verification (Firefox, WebKit) | Low — Chromium only so far | 13 |
 | `tamper_suspected` has a rule and no producer | Low — the row is inert until inventory rules exist | later |
-| Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 12 |
+| Alert engine measured on a debug build only | Low — 26 ms median is a floor, not a capacity claim | 13 |
 | Physical unplug, replug and port change on hardware | Medium — the software removal path is proven; only a cable is missing | 02 follow-up |
 | A desk check has never run against a physical PC | Medium — the fixture fleet supplied the devices; no real rental with a real unplug | 02/03 follow-up |
 | The heartbeat session notice has no consumer | Low — the wire contract is tested; no agent UI displays it | agent UI stage |
 | Sessions record no price, so there is no billing | Low — duration and end reason are recorded; invoices are not a feature | later |
 | Bluetooth identity resolution | Low | 03 follow-up |
-| One-hour idle CPU measurement | Low | 12 |
-| Outbox compaction or a documented high-water budget | Low | 12 |
+| One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low — budget open, tick/enumeration review if confirmed | 13 |
+| Outbox compaction (high-water budget documented: ~38 MiB at the 50 000-event cap) | Low — space is never returned | 13 |
 | CI on GitHub | Medium | as soon as credentials allow |
-| `cargo deny check` after dependency growth | Medium | next gate |
-| Export truncation beyond the disclosed cap | Low — the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | 12 |
-| Health history has no release-build or multi-reader measurement | Low — 124 ms worst sample on debug | 12 |
+| `cargo deny check` allow-list/advisory decision (wildcard path deps fixed in Stage 12; license and chrono findings remain) | Medium | next gate |
+| Export truncation beyond the disclosed cap | Low — the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | 13 |
+| Health history has no release-build or multi-reader measurement | Low — 124 ms worst sample on debug | 13 |
 | No agent on real hardware has sent a health sample | Medium — wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
+| Per-batch latency distribution under load | Medium — Stage 12 proved completion/loss only | 13 |
+| Dropped TCP while the server stays healthy; socket reconnect during ticket redemption | Medium — recovery drills covered process/DB restarts only | 13 |
+| Database failure during a maintenance sweep | Low — only active-ingestion restart was drilled | 13 |
+| Multi-hour soak (mixed and idle) | Low — 10 min mixed / 13.5 min idle in Stage 12 | 13 |
+| Dashboard list and live-channel latency under fleet load | Medium — Stage 12 load had no dashboard client | 13 |
 
 Closed by Stage 11: rate limiting on agent and operator routes (the token-bucket limiter) and request size
 limits on ingestion (the 512 KiB cap). Both were High/Medium in this table and are now enforced rather than
-planned; the residual limits of the in-process limiter are §14.8 and §14.9.
+planned; the residual limits of the in-process limiter are §15.8 and §15.9.
 
 ---
 
-## 16. Next recommended task
+## 17. Next recommended task
 
-**Stage 12 — Performance and Reliability (roadmap §15).** Stage 11 closed the cheap ways to hurt the server:
-every route states its access, every request class has a budget, every body a cap, and both lists are scanned
-by tests. What is still missing is the other half of the same question — whether the thing meets its budgets
-when a venue is actually busy, and what happens when a component fails underneath it.
+**Stage 13 — Installer and Deployment (roadmap §16).** Stage 12 put the real agent binary under load and
+proved the server and database recover without event loss; what is still missing is a way to install and
+run the product without a developer at the keyboard.
 
-Three things are ready, in this order.
+The roadmap's Stage 13 scope, in order:
 
-First, the **multi-agent load model**. The roadmap asks for 10/30/50/100 agents driven by the real agent
-binary against a mock device source. That harness answers three open items at once: the unmeasured event-batch
-latency (§14.20, 16–508 ms for an answered batch against ~2 300 events/s in Stage 04), the per-request
-latencies every stage so far measured with one client, and the limiter's behaviour when many addresses arrive
-at once (§13.7).
+1. **Windows agent installer** (MSI or WiX) that registers the service, writes the initial configuration,
+   and uninstalls cleanly — verified on a clean Windows machine.
+2. **Server deployment guide** covering PostgreSQL setup, service hosting and firewall rules, with ports
+   enumerated and verified.
+3. **Backup, restore and upgrade procedures**, verified by a real restore test.
+4. **LAN naming and certificate guidance** for `krida-server init`, the venue CA and agent enrolment.
 
-Second, the **failure drills**: a dropped agent connection mid-batch, a server restart between the outbox
-drain and the acknowledgement, a database restart during a sweep, and a socket that reconnects while a ticket
-is being redeemed. Each is an idempotency claim that has been asserted but never interrupted.
+Two carry-overs belong with the deployment work because they are operational rather than performance:
+the real-LAN transport measurement and the one-hour idle CPU measurement should be taken on the deployed
+installation once the service host exists. The supply-chain allow-list decision for `CDLA-Permissive-2.0`
+and the `chrono` advisory should be closed before packaging produces release artefacts.
 
-Third, the **soak**. The one-hour idle CPU measurement and the outbox's high-water budget are both open, and
-both need time rather than code: a service that runs for a month is characterised by a run measured in hours.
-
-Two carry-overs fit beside them. `cargo deny check` has never run against the grown tree and belongs in the
-next gate regardless of stage. CI stays blocked until a token with `workflow` scope exists, so the scans
-added in Stage 11 run only when the suite runs — worth fixing before more tests depend on it.
-
-The **assistive-technology and cross-browser pass** remains the one item that needs a person at a screen
-reader rather than a build, and it has now been deferred by six stages. It is not a good fit for a
-performance stage, but leaving it unassigned again would be a choice rather than an omission.
+The **assistive-technology and cross-browser pass** remains overdue and belongs with Stage 14's end-to-end
+demonstration rather than the installer.
 
 ---
-## 17. How this document is maintained
+## 18. How this document is maintained
 
 Updated at the end of every stage, before the stage report is written. A claim appears here only after
 the corresponding check has actually run. When a claim can no longer be reproduced, it is removed or

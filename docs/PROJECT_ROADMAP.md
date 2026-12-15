@@ -808,8 +808,12 @@ Prove the system meets its budgets at 100 agents and survives failure.
 - Resource measurements recorded with hardware and method.
 
 ### Completion criteria
-- [ ] Budgets in ARCHITECTURE §10 are met or the deviation is documented with a remediation plan.
-- [ ] Recovery drills pass without data loss.
+- [x] Budgets in ARCHITECTURE §10 are met or the deviation is documented with a remediation plan.
+- [x] Recovery drills pass without data loss.
+
+Evidence: [PERFORMANCE.md](PERFORMANCE.md), `PROJECT_STATUS.md` §14. Deviations recorded: one-hour idle CPU
+window still open (shorter Stage 12 window stated); all load on single-host loopback; outbox high-water budget
+documented without compaction.
 
 ### Git commit strategy
 `perf(server): …`, `test(soak): add stability harness`, `docs(performance): publish measured results`.

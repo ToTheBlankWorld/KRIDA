@@ -118,13 +118,37 @@ pulls a load generator into a release build:
 
 | Path | What it is |
 | --- | --- |
-| `scripts/perf-load/` | Standalone Rust load generator (own `[workspace]` table). See [TESTING_STRATEGY.md §5](TESTING_STRATEGY.md). |
+| `scripts/perf-load/` | Standalone Rust load generator (own `[workspace]` table). See [TESTING_STRATEGY.md §5](TESTING_STRATEGY.md). Superseded for fleet load by `krida-agent simulate` (D-055); kept for HTTP-only checks. |
+| `scripts/perf/` | Stage 12 load and reliability harness: token provisioning, load levels with resource sampling, recovery drills, and result collection around the real agent binary. See [PERFORMANCE.md](PERFORMANCE.md). |
 | `scripts/smoke/` | PowerShell scripts that drive a running server end to end, and the elevated hardware probe that changes one peripheral while the agent watches. |
 
 ```powershell
 cargo build --release --manifest-path scripts/perf-load/Cargo.toml --target-dir target/perf-load
 target\perf-load\release\krida-perf-load.exe --scenario healthz --requests 20000 --concurrency 16
 ```
+
+The Stage 12 load model is a subcommand of the agent itself. Build it in release mode, start a TLS server,
+provision one single-use enrolment token per simulated PC, then run a level:
+
+```powershell
+cargo build --release -p krida-agent --bin krida-agent -p krida-server --bin krida-server
+# Server: KRIDA_TLS_CERT, KRIDA_TLS_KEY, KRIDA_DATABASE_URL, KRIDA_BIND, KRIDA_COOKIE_SECURE=false
+# Tokens: owner credentials come from the environment; never from a file in the repository.
+$env:KRIDA_OWNER_EMAIL = 'owner@krida.local'
+$env:KRIDA_OWNER_PASSWORD = '<bootstrap password>'
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\perf\provision-tokens.ps1 `
+  -Base https://127.0.0.1:18443 -Agents 100 -Output C:\Temp\tokens100.txt -Insecure
+target\release\krida-agent.exe simulate --agents 100 --server https://127.0.0.1:18443 `
+  --ca C:\Temp\pki\venue-ca.pem --tokens-file C:\Temp\tokens100.txt `
+  --data-root C:\Temp\load100 --local-address-base 127.0.0.1 --duration-secs 30 `
+  --toggle-ms 1000 --summary-file C:\Temp\load100-summary.json
+```
+
+`-Insecure` is only for a throwaway loopback server whose certificate is not yet trusted by `curl.exe`. In a
+real venue the certificate is signed by the venue CA and the switch is omitted. Simulated agents get
+`127.0.0.1 + i` as source address, so the server's per-address limiter treats each simulated PC as a
+separate LAN address. `scripts/perf/run-load.ps1`, `recovery-drill.ps1` and the results in
+[PERFORMANCE.md](PERFORMANCE.md) automate the sampling and assertions around these commands.
 
 ---
 

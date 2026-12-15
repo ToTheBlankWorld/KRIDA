@@ -804,25 +804,29 @@ KRIDA is installed in a venue that is running a business. Downtime has a cost an
 
 ## 10. Capacity and performance targets
 
-Targets are **design budgets**. Rows marked *measured* have been verified; the rest remain targets.
+Targets are **design budgets**. Rows marked *measured* have been verified; the rest remain targets. Stage 12
+results, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md); each row below states its latest
+measurement and any caveat.
 
-| Dimension | Target | Stage 04 measurement |
+| Dimension | Target | Latest measurement |
 | --- | --- | --- |
-| Fleet size | 100 PCs per server without configuration changes | not yet measured end to end |
-| Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured:** 388 req/s, 55× headroom |
-| Event ingestion | 100 bursts/s peak | **measured:** 2 347 events/s of 50-event batches |
-| Alert latency | p95 < 2 s observation → dashboard | **server side measured (S06):** p95 42 ms ingestion → alert row (21–42 ms across two runs), debug build, loopback. The dashboard leg is unmeasurable until Stage 07 |
-| Dashboard list read | p95 < 250 ms at 100 PCs | **measured (S08):** 100 PCs, 198 devices, 100 assets, debug build, loopback, 9 samples per endpoint — `/pcs` median 31 ms (p90 40 ms), `/inventory` median 42 ms (p90 52 ms, worst 53 ms), `/alerts` median 23 ms, `/overview` median 5 ms. Session lookup, JSON serialisation and the whole HTTP round trip are included |
-| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **measured over 95 s:** 0.54 % of one core, 0.05 % of the machine (§6.6 of PROJECT_STATUS; a 1 h window is still open) |
-| Agent RAM | < 40 MiB working set | **measured:** 18.6 MiB working set, 7.8 MiB private after 3.5 min |
-| Server RAM | < 300 MiB steady state at 100 agents | not yet measured |
-| Server CPU | < 10 % of one core at 100 agents idle | not yet measured |
+| Fleet size | 100 PCs per server without configuration changes | **measured (S12, simulated loopback):** 100 simulated PCs, each a real agent runtime, 31.5 s mixed workload, 0 failures, 0 duplicates, 0 dropped, server peak WS 21.6 MiB. A real 100-PC LAN is **Not tested** |
+| Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured (S12):** 100 agents heartbeat-only accepted 200 heartbeats in 45.8 s including enrolment; mixed 100-agent run sustained 100.7 req/s (S04 HTTP-only: 388 req/s) |
+| Event ingestion | 100 bursts/s peak | **measured (S12):** 100 simulated agents toggling one device per second sustained 107.0 events/s for 31.5 s (3 373 events, 0 failures); (S04 HTTP-only: 2 347 events/s of 50-event batches) |
+| Alert latency | p95 < 2 s observation → dashboard | **server side measured (S06):** p95 42 ms ingestion → alert row (21–42 ms across two runs), debug build, loopback. Stage 07 p95 56 ms to socket frame; the dashboard leg under Stage 12 load was not re-measured |
+| Dashboard list read | p95 < 250 ms at 100 PCs | **measured (S08):** 100 PCs, 198 devices, 100 assets, debug build, loopback, 9 samples per endpoint — `/pcs` median 31 ms (p90 40 ms), `/inventory` median 42 ms (p90 52 ms, worst 53 ms), `/alerts` median 23 ms, `/overview` median 5 ms. Session lookup, JSON serialisation and the whole HTTP round trip are included. Not re-run under Stage 12 load |
+| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **partially measured (S12):** 0.52 % of one core (0.043 % of the machine) over 808.5 s (13.5 min), idle console agent, 4 devices, no server; the 1 h window is still open and the result is 0.02 points over budget |
+| Agent RAM | < 40 MiB working set | **measured (S12):** 19.23 MiB working set, 8.13 MiB private after 808.5 s idle (S03: 18.6 MiB / 7.8 MiB after 3.5 min) |
+| Server RAM | < 300 MiB steady state at 100 agents | **measured (S12):** 21.6 MiB peak WS (12.2 MiB private) at 100 simulated agents, mixed load; 18.7 MiB peak WS over the 10-minute 30-agent soak |
+| Server CPU | < 10 % of one core at 100 agents idle | **measured (S12):** 5.7 % of one core over the 45 s heartbeat-only 100-agent run including the enrolment burst; 27.7 % of one core at 107 events/s mixed load (2.3 % of 12 logical CPUs) |
 | Cold service start | < 2 s to first heartbeat attempt | **partially measured:** the service reaches `RUNNING` in ~0.8 s (S03); in console mode the first enrolment completes 402–422 ms after the agent logs its start, including the TLS handshake and the credential write (S05). Service-start-to-first-heartbeat is not measured |
 
-Method, hardware and caveats: [TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). The Stage 04 throughput
-measurements are single-machine loopback runs *without* TLS; they establish a floor for the server's own
-throughput, not a capacity claim for a deployed venue. The Stage 05 transport numbers (with TLS) are in
-`PROJECT_STATUS.md` §7.5 and are end-to-end call times, not a capacity figure.
+Method, hardware and caveats: [PERFORMANCE.md](PERFORMANCE.md) and
+[TESTING_STRATEGY.md §5.5](TESTING_STRATEGY.md). All Stage 12 load and recovery runs were single-host
+loopback (agents on `127.0.0.1 + i`, pinned TLS, release build); they establish a floor for the product's
+own cost, not a two-host venue network claim. The Stage 04 throughput measurements were loopback runs
+*without* TLS. The Stage 05 transport numbers (with TLS) are in `PROJECT_STATUS.md` §7.5 and are
+end-to-end call times, not a capacity figure.
 
 ---
 

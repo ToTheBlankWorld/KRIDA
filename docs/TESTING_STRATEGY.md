@@ -644,6 +644,33 @@ still measured in hundreds of nanoseconds, which is why no index structure was a
 **What it does not measure.** Contention on the limiter's mutex under real parallelism, or a request mix where
 every address is new (the eviction path). Both are correctness-tested; neither was timed.
 
+### 5.12 Fleet load, recovery and soak (Stage 12)
+
+**Method.** The load model in §5.4 is now executable as `krida-agent simulate` (D-055). It runs N real agent
+runtimes in one release binary, each with its own data directory, sealed credential, single-use token, machine
+name and loopback source address (`127.0.0.1 + i`), with the mock device source toggling one device per agent
+on a timer. `scripts/perf/run-load.ps1` samples the server and simulator processes every second for CPU
+(`TotalProcessorTime` delta), working set, private bytes and thread count. `scripts/perf/recovery-drill.ps1`
+kills the server process or stops the PostgreSQL Docker container mid-run and verifies database row deltas
+against the simulator summary. Full numbers, hardware, build profile and caveats are in
+[PERFORMANCE.md](PERFORMANCE.md).
+
+**Context.** 2026-12-15, Windows 11 x64, release profile (`opt-level = 3`, thin LTO), Intel Xeon E-2146G
+(6C/12T), 31.8 GiB RAM, PostgreSQL 16-alpine in Docker, TLS with the venue CA, loopback single host.
+
+| Run | Result |
+| --- | --- |
+| 10 / 30 / 50 / 100 agents, mixed events, 30 s each | 10.5 / 31.5 / 52.4 / 100.7 req/s sustained; server peak WS 15.9 → 21.6 MiB; server CPU 4.0 → 27.7 % of one core; 0 failures, 0 duplicates, 0 dropped |
+| 100 agents, heartbeats only, 45 s | 200 heartbeats accepted; 5.7 % of one core including 100 enrolments; 21.7 MiB peak WS |
+| Server process killed mid-run (20 agents) | 8.3 s outage, 42 failed calls retried, 1 182/1 182 events in DB, 0 unexplained loss |
+| PostgreSQL stopped mid-run (20 agents) | 10.3 s outage, 59 failed calls retried, 1 182/1 182 events in DB, 0 unexplained loss |
+| Lost acknowledgement (unit) | Outbox retains the batch, replay reports duplicates, batch settles |
+| Soak (30 agents, 600 s) | See PERFORMANCE.md §5; no growth or loss recorded in the run |
+
+**What it does not measure.** A real 100-PC LAN or Wi-Fi; a dropped TCP connection with the server healthy;
+a database outage during a maintenance sweep specifically; 1 024 tickets / 64 sockets under load; and a full
+one-hour idle CPU window (the Stage 12 idle window was shorter and is stated with its actual duration).
+
 ---
 
 ## 6. CI gates
