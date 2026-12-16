@@ -89,7 +89,9 @@ warning; dashboard cannot load.
 | Dashboard redirects to `/login` | No valid session or cookie rejected | Sign in; check browser allows cookies for the server origin and trusts the venue CA |
 | Cookie lost on server restart | Sessions are stored in PostgreSQL and survive restart; the cookie is `HttpOnly`, `SameSite=Strict`, `Secure` when `KRIDA_COOKIE_SECURE=true` | Confirm `KRIDA_COOKIE_SECURE` matches your scheme; keep HTTPS. Session TTL defaults 12 h |
 | Cross-site request refused | `SameSite=Strict` and origin protections | Use the dashboard same-origin; do not embed or script cross-site |
-| No password change/reset | Not implemented; bootstrap is first-run only | Use another owner account if available; otherwise account recovery is not a supported self-service path |
+| `400 invalid_current_password` on Change password | Wrong current password (or empty/over-long current password); the server rejects the change inline | Re-enter the exact current password. Repeated wrong attempts consume the per-email login throttle and then return `429 too_many_attempts` with `Retry-After`; wait before retrying |
+| `400 password_unchanged` / `weak_password` on Change password | New password equals the current password or is outside 12-256 characters | Choose a different password of 12-256 characters |
+| Forgot password / no reset | There is no administrative password reset or email recovery; bootstrap is first-run only. A signed-in operator changes their own password from the account menu | Use another owner account to create a replacement operator and deactivate the inaccessible account; if every owner credential is lost, recovery is not a supported self-service path |
 
 Check the server log for `login failed` / `login blocked by throttle` entries; passwords are never
 written to logs.
@@ -105,9 +107,11 @@ absent.
    `C:\ProgramData\KRIDA\logs\krida-agent.log.*`.
 2. Verify `agent.toml` `[server]` has `url` with `https://` for a non-loopback host, a valid `ca_cert`
    path to a readable `venue-ca.pem` from this venue, and a current `enrollment_token`.
-3. Confirm the token is pending: `GET /api/v1/enrollment-tokens` lists `pending`, `used` or `expired`.
+3. Confirm the token is pending in **Administration -> Enrolment tokens** or through
+   `GET /api/v1/enrollment-tokens`, which lists `pending`, `used` or `expired`.
    Tokens are single-use; an expired or used token needs a fresh one. Tokens default to 24 hours
-   (1-720 allowed).
+   (1-720 allowed). The plaintext token is shown only once at creation; a lost token cannot be
+   retrieved, so issue another.
 4. Confirm the PC can reach the server name/IP on the HTTPS port and the server firewall rule allows
    `LocalSubnet`; test from the PC:
    `curl.exe --ssl-no-revoke --cacert C:\ProgramData\KRIDA\venue-ca.pem https://krida.lan:8443/healthz`.

@@ -46,9 +46,12 @@ for the following as if they were working features:
   bookkeeping; the disconnection policy raises alerts and never restricts or ends a session.
 - **No external notification channels** (email, SMS, Telegram, push). Alerts appear in the dashboard and
   live WebSocket stream only. A venue that does not watch the dashboard is not paged.
-- **No dashboard user/token administration screens.** Accounts and enrolment tokens are managed through
-  the documented HTTP API and `krida-bootstrap.exe`. There is no self-service password reset; account
-  recovery from a lost owner credential is not a supported self-service operation.
+- **No administrative password reset, account reactivation, role editing or manual token revocation.**
+  Signed-in operators change their own password from the dashboard account menu (or
+  `POST /api/v1/auth/password`), and owners/managers/technicians manage accounts and enrolment tokens from
+  the dashboard **Administration** screen (or the same HTTP API). There is no email-based recovery or
+  administrative reset; recovery from a lost owner credential without another owner account is not a
+  supported self-service operation.
 - **No mobile application.** [MOBILE_ARCHITECTURE.md](MOBILE_ARCHITECTURE.md) is a design document only;
   no app is built, packaged or claimed.
 - **No automated venue CA rollover.** Leaf rotation via `rotate-server` keeps the CA; replacing the CA

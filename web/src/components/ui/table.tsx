@@ -10,10 +10,15 @@ import { cn } from "../../lib/cn";
  * narrow console the value that matters is often the rightmost one, and a
  * table that silently hides it is worse than one that scrolls. `scope="col"` is
  * set on every header so a screen reader can associate a cell with its column.
+ * The scroll container is a tab stop: a keyboard user on a narrow screen has
+ * no other way to reach the columns past the right edge.
  */
 export function Table({ className, ...props }: ComponentProps<"table">) {
   return (
-    <div className="w-full overflow-x-auto">
+    <div
+      tabIndex={0}
+      className="w-full overflow-x-auto rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    >
       <table
         className={cn("w-full border-collapse text-left text-sm", className)}
         {...props}

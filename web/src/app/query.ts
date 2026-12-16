@@ -34,6 +34,8 @@ export const queryKeys = {
   sessions: (filters: SessionFilters = {}) => ["sessions", filterKey(filters)] as const,
   session: (id: string) => ["session", id] as const,
   policy: ["policy"] as const,
+  users: ["users"] as const,
+  enrollmentTokens: ["enrollment-tokens"] as const,
 };
 
 /**

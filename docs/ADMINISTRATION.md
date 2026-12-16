@@ -54,9 +54,11 @@ The dashboard navigation is derived from your role:
 | Events | `/events` | Searchable event history with raw payload drawer and CSV export (role-gated) |
 | Audit | `/audit` | Audit trail with filters, date range and CSV export (manager/owner only) |
 | Settings | `/settings` | Disconnection policy and alert rules; editing owner-only |
+| Administration | `/administration` | Operator accounts (`manage_users`) and enrolment tokens (`manage_devices`); each card appears only for operators holding its permission |
 
 The top bar shows the live-channel badge (`Live`, `Reconnecting`, `Offline`, etc.). A new alert pushed
-over WebSocket appears on **Alerts** without reloading the page.
+over WebSocket appears on **Alerts** without reloading the page. **Change password** is in the account
+menu at the top right for every signed-in operator.
 
 Sessions are **not** accounts for customers. A session is a label typed by the desk (customer name,
 minutes, optional note) and the server derives the desk check from the asset register and fleet. No
@@ -65,11 +67,57 @@ critical alerts; it never ends a session and never restricts a PC.
 
 ---
 
-## 3. Managing operator accounts
+## 3. Managing operator accounts and your password
 
-Account management is available through the administration API, not yet through a dashboard screen.
-Use an owner session over HTTPS. The examples use `curl.exe` with the venue CA and a temporary cookie
-jar; do not put the password on a command line and delete the cookie jar afterwards.
+### 3.1 Dashboard workflow
+
+Open **Administration** in the sidebar. The navigation entry is visible when the signed-in role holds
+`manage_users` or `manage_devices`; the screen is split by permission, not by role name:
+
+| Card | Permission | Who sees it |
+| --- | --- | --- |
+| **Operator accounts** | `manage_users` | Owner |
+| **Enrolment tokens** | `manage_devices` | Owner, manager, technician |
+
+A viewer who reaches `/administration` directly is told the screen requires a permission. This is
+presentation only: the server re-checks the permission on every request and refuses an unauthorised call
+regardless of what the dashboard shows.
+
+**Create an operator** (owner): choose **New operator**, enter a display name (1-80 characters), email,
+role and initial password (12-256 characters). The role defaults to the least-privileged **Viewer**;
+the dialog describes what each role can do. The email is trimmed and stored lower-case. A duplicate email
+shows the server's refusal inside the dialog and leaves the form open. On success the account appears in
+the list and the change is recorded as `user.create`.
+
+**Deactivate an operator** (owner): choose **Deactivate** on an active row for any account other than
+your own, then confirm **Deactivate account**. Deactivation is immediate: every live session for that
+account is deleted server-side, so a stolen cookie stops working and a new sign-in is refused. The row
+stays in the list marked **Deactivated**, and its email remains reserved (it cannot be reused for a new
+account). Your own row shows **Current account** and has no deactivate button; the server also refuses
+self-deactivation with `409 self_deactivation`. Deactivation is recorded as `user.deactivate`.
+
+**Change your own password** (any signed-in operator): open the top-right account menu and choose
+**Change password**. Enter the current password, the new password (12-256 characters, different from the
+current one) and the confirmation. The current password is required even though you are already signed
+in, so a stolen session alone cannot take the account over. The server verifies the current password
+against Argon2id, updates the hash and deletes every other session for the account in one transaction
+while keeping the session that asked; the dialog stays open with an inline error on a wrong current
+password (`invalid_current_password`), a weak new password (`weak_password`) or an unchanged password
+(`password_unchanged`). On success the toast confirms the change and other devices are signed out. The
+change is recorded as `user.password_change` with the number of revoked sessions. Wrong current
+passwords consume the same per-email login throttle as sign-in and can return `429 too_many_attempts`
+with `Retry-After`.
+
+There is **no administrative password reset and no email recovery**. An operator who forgot a password
+cannot change it; an owner can create a replacement account and deactivate the inaccessible one. If
+every owner account is inaccessible, recovery is not a supported self-service path; `krida-bootstrap`
+is first-run only and refuses to run when any account exists.
+
+### 3.2 Administration API
+
+The dashboard uses these endpoints. They remain available for automation; use an owner session over
+HTTPS. The examples use `curl.exe` with the venue CA and a temporary cookie jar; do not put the password
+on a command line and delete the cookie jar afterwards.
 
 ```powershell
 $base = 'https://krida.lan:8443'
@@ -103,6 +151,15 @@ curl.exe --silent --show-error --fail --ssl-no-revoke --cacert $ca -b $jar `
   -X POST "$base/api/v1/users/<account-id>/deactivate"
 ```
 
+Change your own password (keeps the calling session, signs out every other session):
+
+```powershell
+@{ current_password = '<current-password>'; new_password = '<new-password>' } | ConvertTo-Json |
+  curl.exe --silent --show-error --fail --ssl-no-revoke --cacert $ca `
+    -b $jar -H 'Content-Type: application/json' --data-binary '@-' `
+    "$base/api/v1/auth/password"
+```
+
 Sign out and remove the cookie jar:
 
 ```powershell
@@ -112,13 +169,13 @@ Remove-Item -LiteralPath $jar -ErrorAction SilentlyContinue
 
 Administration notes:
 
-- There is **no dashboard UI** for creating/deactivating users or issuing enrolment tokens yet; the API
-  is the supported workflow.
-- There is **no self-service password reset or password-change endpoint**. Plan owner credentials
-  carefully; `krida-bootstrap` refuses to run when any account exists, and cannot reset a password.
-  Account recovery from a lost owner credential is not a supported self-service operation.
-- Every account creation and deactivation is written to the audit trail (`user.create`,
-  `user.deactivate`).
+- History: before post-1.0.0 dashboard administration, accounts and tokens were API-only. The API remains
+  the integration surface and enforces the same permissions as the dashboard.
+- There is still **no administrative password reset**, no account reactivation endpoint, no role-edit
+  screen and no manual token-revocation control; a token is single-use and expires, and deactivation is
+  one-way on the API.
+- Every account creation, deactivation and password change is written to the audit trail (`user.create`,
+  `user.deactivate`, `user.password_change`).
 - A deactivated account's active sessions are deleted server-side; a stolen cookie stops working.
 
 ---
@@ -126,9 +183,18 @@ Administration notes:
 ## 4. Enrolment tokens and PC credentials
 
 A PC row is created when an agent enrols with a single-use enrollment token. There is no separate
-"create PC" API. Manage tokens with an owner, manager or technician session (`manage_devices`).
+"create PC" API. Manage tokens from **Administration -> Enrolment tokens** in the dashboard or through
+the API with an owner, manager or technician session (`manage_devices`).
 
-Create a token (label 1-80 characters; lifetime 1-720 hours, default 24; plaintext returned **once**):
+**Dashboard workflow.** The **Enrolment tokens** card lists the 200 most recent tokens with label,
+state (`Pending`, `Used`, `Expired`), created, expires and used timestamps. Choose **New token**, enter a
+label (1-80 characters) and a lifetime (1-720 hours, default 24), then **Create token**. A one-time
+dialog shows the plaintext token with a **Copy token** button and a warning that it is shown only once.
+The server stores only a SHA-256 digest, so closing the dialog discards the only copy the browser will
+see; if it is lost, create another token. Creation is audited (`enrollment_token.create`).
+
+**API.** Create a token (label 1-80 characters; lifetime 1-720 hours, default 24; plaintext returned
+**once**):
 
 ```powershell
 @{ label = 'PC-03'; hours = 24 } | ConvertTo-Json |
@@ -152,7 +218,8 @@ Token properties:
 - Tokens are not agent credentials: they identify who may register once, not who the PC is.
 - After enrolment the PC's credential is generated by the server and sealed on the PC with DPAPI
   machine scope in `C:\ProgramData\KRIDA\credential.bin`.
-- Token creation is audited (`enrollment_token.create`).
+- Token creation is audited (`enrollment_token.create`). There is no manual token-revocation control;
+  a token is single-use and expires at its lifetime.
 
 ### Revoke a compromised PC credential
 
@@ -231,9 +298,10 @@ when a PC stopped reporting; health samples default to 90 days.
 ### 5.6 Audit trail
 
 **Audit** (managers/owners; `view_audit`) is the primary forensic record. `audit_log` rejects `UPDATE`
-and `DELETE` at the database level. Login, logout, operator creation/deactivation, token creation, PC
-revocation, inventory mutations, alert actions, rule/policy changes and exports are recorded with actor,
-target, metadata and timestamp (query strings are never logged). Audit export is audited too.
+and `DELETE` at the database level. Login, logout, operator creation/deactivation, password changes,
+token creation, PC revocation, inventory mutations, alert actions, rule/policy changes and exports are
+recorded with actor, target, metadata and timestamp (query strings are never logged). Audit export is
+audited too.
 
 ---
 

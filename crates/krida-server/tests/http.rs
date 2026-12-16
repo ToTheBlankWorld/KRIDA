@@ -572,6 +572,162 @@ async fn a_deactivated_operator_loses_access_immediately() {
 }
 
 #[tokio::test]
+async fn password_change_requires_the_current_password_and_revokes_other_sessions() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+
+    // Two live sessions for the same operator: the one that changes the
+    // password must survive, the other must be revoked in the same transaction.
+    let current = owner_cookie(&app).await;
+    let (status, _, second) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "owner@test.local", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let other_session = second.expect("second session cookie");
+
+    let new_password = "replacement-integration-password";
+
+    // Bounds are checked before the current password so a weak choice never
+    // reveals whether the supplied current password was correct.
+    for weak in ["too-short", &"x".repeat(257)] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            "/api/v1/auth/password",
+            Some(&current),
+            Some(json!({ "current_password": PASSWORD, "new_password": weak })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], "weak_password", "{body}");
+    }
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/password",
+        Some(&current),
+        Some(json!({ "current_password": "wrong-current-password", "new_password": new_password })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_current_password", "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/password",
+        Some(&current),
+        Some(json!({ "current_password": PASSWORD, "new_password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "password_unchanged", "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/password",
+        Some(&current),
+        Some(json!({ "current_password": PASSWORD, "new_password": new_password })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "ok");
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/auth/me", Some(&current), None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the session that changed the password must stay usable: {body}"
+    );
+    let (status, _, _) = send(&app, "GET", "/api/v1/auth/me", Some(&other_session), None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "every other session must be revoked"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "owner@test.local", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let (status, body, cookie) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": "owner@test.local", "password": new_password })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(cookie.is_some());
+
+    let audited: String = sqlx::query_scalar(
+        "SELECT metadata->>'revoked_sessions' FROM audit_log \
+         WHERE action = 'user.password_change' AND actor_kind = 'user'",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("password change audit row");
+    assert_eq!(audited, "1");
+}
+
+#[tokio::test]
+async fn password_change_is_throttled_like_login() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    // Five wrong current passwords spend the per-email failure budget. The
+    // sixth request is refused even when it carries the right password.
+    for attempt in 1..=5 {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            "/api/v1/auth/password",
+            Some(&cookie),
+            Some(json!({
+                "current_password": format!("wrong-current-password-{attempt}"),
+                "new_password": "replacement-integration-password",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/password",
+        Some(&cookie),
+        Some(json!({
+            "current_password": PASSWORD,
+            "new_password": "replacement-integration-password",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["code"], "too_many_attempts", "{body}");
+}
+
+#[tokio::test]
 async fn unknown_users_and_wrong_passwords_are_indistinguishable() {
     let Some(base) = require_database() else {
         return;
@@ -3667,7 +3823,16 @@ async fn every_route_enforces_the_access_the_catalogue_declares() {
     let Some(base) = require_database() else {
         return;
     };
-    let harness = Harness::new(&base).await;
+    let mut harness = Harness::new(&base).await;
+    // The matrix calls every login-class route (login and password change)
+    // once per role and once anonymously, on top of the four sign-ins above.
+    // Give this test enough login budget that the flood limiter does not turn
+    // an authorisation assertion into an incidental 429; the flood behaviour
+    // has its own test below.
+    harness.state.limiter = std::sync::Arc::new(RequestLimiter::new(Limits {
+        login: 64,
+        ..Limits::default()
+    }));
     let app = harness.router();
 
     let owner = owner_cookie(&app).await;

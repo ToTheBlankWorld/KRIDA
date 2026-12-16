@@ -48,6 +48,11 @@ const SessionsPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import("../routes/SettingsPage").then((module) => ({ default: module.SettingsPage })),
 );
+const AdministrationPage = lazy(() =>
+  import("../routes/AdministrationPage").then((module) => ({
+    default: module.AdministrationPage,
+  })),
+);
 const AuditPage = lazy(() =>
   import("../routes/AuditPage").then((module) => ({ default: module.AuditPage })),
 );
@@ -79,6 +84,7 @@ export function AppRoutes() {
           <Route path="/events" element={<EventsPage />} />
           <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/administration" element={<AdministrationPage />} />
           {/* Alert rules moved onto the settings screen; the old path stays as a
               redirect so a bookmarked link still lands on the content. */}
           <Route path="/rules" element={<Navigate to="/settings" replace />} />

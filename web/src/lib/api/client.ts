@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 
 import {
   alertDetailSchema,
@@ -21,13 +21,19 @@ import {
   wsTicketSchema,
   apiErrorSchema,
   alertRuleSchema,
+  createdEnrollmentTokenSchema,
+  createUserResultSchema,
   customerSessionSchema,
+  enrollmentTokensSchema,
+  statusResultSchema,
+  usersSchema,
 } from "./schemas";
 import type {
   AlertState,
   AssetState,
   DeviceCategory,
   HealthRange,
+  Role,
   Session,
   Severity,
 } from "./schemas";
@@ -345,10 +351,57 @@ export const api = {
     ),
 
   logout: (): Promise<{ status: string }> =>
-    request("/auth/logout", z.object({ status: z.string() }), { method: "POST" }),
+    request("/auth/logout", statusResultSchema, { method: "POST" }),
+
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<z.infer<typeof statusResultSchema>> =>
+    request("/auth/password", statusResultSchema, {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    }),
 
   wsTicket: (): Promise<z.infer<typeof wsTicketSchema>> =>
     request("/auth/ws-ticket", wsTicketSchema, { method: "POST" }),
+
+  users: (): Promise<z.infer<typeof usersSchema>> => request("/users", usersSchema),
+
+  createUser: (input: {
+    email: string;
+    displayName: string;
+    password: string;
+    role: Role;
+  }): Promise<z.infer<typeof createUserResultSchema>> =>
+    request("/users", createUserResultSchema, {
+      method: "POST",
+      body: JSON.stringify({
+        email: input.email,
+        display_name: input.displayName,
+        password: input.password,
+        role: input.role,
+      }),
+    }),
+
+  deactivateUser: (id: string): Promise<z.infer<typeof statusResultSchema>> =>
+    request(`/users/${encodeURIComponent(id)}/deactivate`, statusResultSchema, {
+      method: "POST",
+    }),
+
+  enrollmentTokens: (): Promise<z.infer<typeof enrollmentTokensSchema>> =>
+    request("/enrollment-tokens", enrollmentTokensSchema),
+
+  createEnrollmentToken: (input: {
+    label: string;
+    hours: number;
+  }): Promise<z.infer<typeof createdEnrollmentTokenSchema>> =>
+    request("/enrollment-tokens", createdEnrollmentTokenSchema, {
+      method: "POST",
+      body: JSON.stringify({ label: input.label, hours: input.hours }),
+    }),
 
   overview: (): Promise<z.infer<typeof overviewSchema>> =>
     request("/overview", overviewSchema),

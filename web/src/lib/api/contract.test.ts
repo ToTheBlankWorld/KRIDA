@@ -38,10 +38,47 @@ const CALLS: Call[] = [
   },
   { name: "logout", run: () => api.logout(), method: "POST", path: "/api/v1/auth/logout" },
   {
+    name: "changePassword",
+    run: () => api.changePassword("old password", "new password 123"),
+    method: "POST",
+    path: "/api/v1/auth/password",
+  },
+  {
     name: "wsTicket",
     run: () => api.wsTicket(),
     method: "POST",
     path: "/api/v1/auth/ws-ticket",
+  },
+  { name: "users", run: () => api.users(), method: "GET", path: "/api/v1/users" },
+  {
+    name: "createUser",
+    run: () =>
+      api.createUser({
+        email: "oper@venue.local",
+        displayName: "Operator",
+        password: "correct horse battery",
+        role: "viewer",
+      }),
+    method: "POST",
+    path: "/api/v1/users",
+  },
+  {
+    name: "deactivateUser",
+    run: () => api.deactivateUser(ID),
+    method: "POST",
+    path: `/api/v1/users/${ID}/deactivate`,
+  },
+  {
+    name: "enrollmentTokens",
+    run: () => api.enrollmentTokens(),
+    method: "GET",
+    path: "/api/v1/enrollment-tokens",
+  },
+  {
+    name: "createEnrollmentToken",
+    run: () => api.createEnrollmentToken({ label: "Floor 2 – PC-12", hours: 24 }),
+    method: "POST",
+    path: "/api/v1/enrollment-tokens",
   },
   { name: "overview", run: () => api.overview(), method: "GET", path: "/api/v1/overview" },
   { name: "alerts", run: () => api.alerts(), method: "GET", path: "/api/v1/alerts" },

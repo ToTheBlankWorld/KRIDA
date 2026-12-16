@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api, ApiRequestError } from "../../lib/api/client";
 import { createQueryClient } from "../../app/query";
 import { AppShell } from "./AppShell";
 import { TooltipProvider } from "../ui/tooltip";
@@ -11,7 +12,29 @@ import { TooltipProvider } from "../ui/tooltip";
 vi.mock("../../lib/api/client", () => ({
   api: {
     health: vi.fn().mockResolvedValue({ status: "ok", version: "1.0.0", protocol_version: 1 }),
+    changePassword: vi.fn().mockResolvedValue({ status: "ok" }),
   },
+  ApiRequestError: class ApiRequestError extends Error {
+    readonly status: number;
+    readonly code: string;
+    constructor(status: number, code: string, message: string) {
+      super(message);
+      this.name = "ApiRequestError";
+      this.status = status;
+      this.code = code;
+    }
+  },
+}));
+
+const authState = vi.hoisted(() => ({
+  permissions: [
+    "view_fleet",
+    "view_audit",
+    "manage_settings",
+    "manage_inventory",
+    "manage_users",
+    "manage_devices",
+  ] as string[],
 }));
 
 vi.mock("../../app/auth", () => ({
@@ -23,9 +46,9 @@ vi.mock("../../app/auth", () => ({
         display_name: "Venue Owner",
         role: "owner",
       },
-      permissions: ["view_fleet", "view_audit", "manage_settings", "manage_inventory"],
+      permissions: authState.permissions,
     },
-    can: () => true,
+    can: (permission: string) => authState.permissions.includes(permission),
     logout: vi.fn().mockResolvedValue(undefined),
   }),
 }));
@@ -54,6 +77,14 @@ function renderShell() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  authState.permissions = [
+    "view_fleet",
+    "view_audit",
+    "manage_settings",
+    "manage_inventory",
+    "manage_users",
+    "manage_devices",
+  ];
 });
 
 describe("AppShell mobile navigation", () => {
@@ -107,5 +138,64 @@ describe("AppShell mobile navigation", () => {
     await waitFor(() => {
       expect(trigger).toHaveFocus();
     });
+  });
+});
+
+describe("AppShell account menu", () => {
+  it("changes the signed-in operator's password from the account menu", async () => {
+    const user = userEvent.setup();
+    renderShell();
+
+    await user.click(screen.getByRole("button", { name: /Account menu/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Change password/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Change password" });
+    await user.type(within(dialog).getByLabelText("Current password"), "old-password-123");
+    await user.type(within(dialog).getByLabelText("New password"), "new-password-456");
+    await user.type(within(dialog).getByLabelText("Confirm new password"), "new-password-456");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+
+    await waitFor(() => {
+      expect(api.changePassword).toHaveBeenCalledWith("old-password-123", "new-password-456");
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Change password" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("shows administration to an operator who can manage users or devices", () => {
+    renderShell();
+
+    expect(screen.getAllByRole("link", { name: "Administration" }).length).toBeGreaterThan(0);
+  });
+
+  it("hides administration when the operator holds neither administration permission", async () => {
+    authState.permissions = ["view_fleet", "view_audit"];
+    const user = userEvent.setup();
+    renderShell();
+
+    expect(screen.queryAllByRole("link", { name: "Administration" })).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: /Account menu/ }));
+    expect(await screen.findByRole("menuitem", { name: /Change password/ })).toBeInTheDocument();
+  });
+
+  it("shows the server's refusal when the change-password request fails", async () => {
+    vi.mocked(api.changePassword).mockRejectedValueOnce(
+      new ApiRequestError(400, "invalid_current_password", "The current password is not correct."),
+    );
+    const user = userEvent.setup();
+    renderShell();
+
+    await user.click(screen.getByRole("button", { name: /Account menu/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Change password/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Change password" });
+    await user.type(within(dialog).getByLabelText("Current password"), "wrong-password-123");
+    await user.type(within(dialog).getByLabelText("New password"), "new-password-456");
+    await user.type(within(dialog).getByLabelText("Confirm new password"), "new-password-456");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The current password is not correct.",
+    );
   });
 });

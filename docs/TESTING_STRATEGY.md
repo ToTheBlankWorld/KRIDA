@@ -786,6 +786,34 @@ repository.
 available; Firefox/WebKit and screen readers (NVDA/TalkBack) remain **Not tested**. axe-core catches
 only a subset of WCAG failures, so these results do not replace manual assistive-technology testing.
 
+### 6.2 Dashboard administration and password-change browser check (post-1.0.0)
+
+**Method.** Build the dashboard (`pnpm build`), bootstrap an owner on a fresh scratch PostgreSQL database,
+start `target/debug/krida-server.exe` with the scratch venue PKI and `KRIDA_WEB_DIR=web/dist` on loopback
+TLS, then drive headless Chrome over CDP with a scratch Node script outside the repository. The script
+exercises the real UI against the real server: operator creation with an upper-case email, duplicate-email
+refusal, deactivation confirmation and live-session revocation, one-time enrolment-token reveal and DOM
+discard, password change with a wrong current password and then a valid one, verification that the old
+password stops working, the new one signs in, another session is revoked while the calling session
+remains valid, and the audit trail contains `user.create`, `user.deactivate`,
+`enrollment_token.create` and `user.password_change`. It runs axe-core on each new page/dialog state and
+the mobile 390 × 844 layout, records CSP `securitypolicyviolation` events, and fails on unexpected
+console/runtime errors.
+
+**Result (2026-12-16).** 35 of 35 checks passed. axe-core reported 0 violations with 1-2 incomplete
+manual-review items on each of 6 new states (administration desktop, new operator dialog, new enrolment
+token dialog, token reveal dialog, change password dialog, administration mobile); 0 CSP violations and
+0 unexpected runtime/console/log errors (the deliberate duplicate-email `409` and wrong-current-password
+`400` refusals, plus the unauthenticated `/api/v1/auth/me` probe, are classified as expected). A separate
+no-axe CSP probe checked `/administration`, its dialogs, `/settings` and `/inventory` with 0
+`securitypolicyviolation` events after Zod was set `jitless`. Evidence is summarised in
+`PROJECT_STATUS.md` §24; the scratch script and report remain outside the repository.
+
+**Limitations.** Chromium only; the harness is manual and not checked in; the server under test was the
+debug build serving the production dashboard bundle. A wrong-current-password attempt was tested once and
+verified; the full `429` lockout path is covered by server tests, not by repeatedly timing out the browser
+harness.
+
 ---
 
 ## 7. Test data

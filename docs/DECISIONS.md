@@ -1883,3 +1883,68 @@ inside `security_headers` so every defensive header remains outermost, and `towe
 - *Tested:* unit predicate test plus an integration test that decodes gzip with `flate2`, checks
   identity negotiation for absent, `identity` and `br`, checks the shell and asset headers, and asserts
   fonts, tiny files, `/healthz` and missing-asset 404s stay unencoded.
+
+## D-068: Dashboard administration and password change stay server-authoritative, and Zod runs jitless under the strict CSP
+
+**Status:** Accepted · **Post-1.0.0** (2026-12-16)
+
+**Context.** The §20 daily-operation gap left operator accounts and enrolment tokens API-only and gave an
+operator no way to change their own password. Closing it touches three sensitive areas: account
+administration (a place where a UI could be tempted to decide access), session lifecycle (a password
+change must not leave a stolen session alive), and password verification cost (Argon2id is deliberately
+expensive and must not become an unthrottled oracle for a stolen session). Separately, browser
+verification during this scope found that Zod 4 probes `new Function` once at schema parse time to enable
+its JIT; under `script-src 'self'` the probe is caught and falls back to the interpreter, but the browser
+still reports a CSP violation for it, so a clean CSP console was impossible without a change.
+
+**Decision.**
+
+- Add `POST /api/v1/auth/password` with `Access::Session` and body `{current_password, new_password}`.
+  The new password is validated to 12-256 characters before any expensive work and must differ from the
+  current one (`password_unchanged`). The current password is required even with a valid session, is
+  verified against Argon2id, and failures use the same per-email login throttle as sign-in so a stolen
+  session cannot guess faster than a login attack. Success updates the hash and deletes every other
+  session for that account in one transaction while keeping the calling session, then writes
+  `user.password_change` with `{revoked_sessions}`. Both fields are redacted in `Debug`. The route is
+  classified `RateClass::Login`, sharing the per-address login CPU budget.
+- Add the lazy-loaded `/administration` screen, split by permission rather than role name: the
+  **Operator accounts** card requires `manage_users`, the **Enrolment tokens** card requires
+  `manage_devices`, and the sidebar entry is shown when either is held. The server enforces every
+  endpoint; the UI only avoids showing controls the caller cannot use. Self and inactive rows have no
+  deactivate control (the server also refuses self-deactivation), operator email is trimmed and
+  lower-cased before sending, and a new token is shown once in a reveal dialog whose plaintext is
+  discarded from React state on close. **Change password** is in the account menu for every signed-in
+  operator.
+- Configure `z.config({ jitless: true })` before any schema parse in `web/src/lib/api/schemas.ts` so
+  Zod never probes `new Function`. The CSP is unchanged (`script-src 'self'`, no `unsafe-eval`).
+- The shared table scroll wrapper becomes a keyboard tab stop (`tabIndex={0}` with a focus ring) so a
+  keyboard user on a narrow screen can reach columns past the right edge; axe flagged the scrollable
+  region otherwise.
+- In the HTTP authorisation matrix test, give the harness a larger login budget for that test only:
+  the matrix probes every login-class route per role and anonymously on top of its four sign-ins, and
+  the assertion is about authorisation, not the flood limiter (which has its own test).
+
+**Consequences.**
+
+- *Positive:* accounts, enrolment tokens and self-service password change are operable in the dashboard
+  without weakening server authority; deactivation and password change revoke other sessions
+  immediately; a stolen session alone cannot change the password.
+- *Positive:* the dashboard and its dialogs run under the unchanged strict CSP with zero CSP reports;
+  schema responses are still validated through the same Zod schemas, only the JIT fast path is
+  disabled, which is immaterial at dashboard response sizes.
+- *Negative:* there is still no administrative password reset, email recovery, account reactivation,
+  role-edit screen or manual token revocation; deactivation is one-way through the API, and a
+  deactivated account keeps its email reserved. These are listed as known limitations rather than
+  hidden.
+- *Negative:* password change adds another Argon2id path; it shares the per-email login throttle and
+  per-address login budget, so a shared-NAT venue with heavy failed password changes can hit the same
+  10-per-minute login class as sign-in.
+- *Tested:* server unit tests (`ChangePasswordBody` redaction, rate-limit classification), HTTP
+  integration tests for password change (wrong current password, unchanged password, weak password,
+  session revocation keeping the caller, audit entry) and the full role/route matrix; web Vitest suite
+  15 files / 149 tests; headless Chrome CDP harness 35/35 checks covering operator create, duplicate
+  refusal, deactivation and live-session revocation, one-time token reveal discarded from DOM, password
+  change error and success, other-session revocation, audit entries and 390 px mobile layout; axe-core
+  0 violations on the six new states (23 states across audits); separate CSP probe 0 violations on
+  `/administration` and its dialogs, `/settings` and `/inventory`. Bundle: JS 207.6 KiB (budget 210),
+  CSS 9.7 KiB (budget 20), entry 166.0 KiB (budget 180).

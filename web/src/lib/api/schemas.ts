@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+// The dashboard is served under `script-src 'self'` with no `unsafe-eval`.
+// Zod's default JIT mode probes `new Function` at first parse; the probe is
+// caught and falls back, but the browser still reports a CSP violation for it.
+// Disabling JIT up front keeps the console and CSP reports clean.
+z.config({ jitless: true });
+
 /**
  * The wire contract.
  *
@@ -524,3 +530,66 @@ export const policySchema = z.object({
 });
 
 export type VenuePolicy = z.infer<typeof policySchema>;
+
+// --- Administration -------------------------------------------------------
+
+/** A dashboard operator as the administration screen lists it. */
+export const userSummarySchema = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  display_name: z.string(),
+  role: roleSchema,
+  is_active: z.boolean(),
+  created_at: z.string(),
+  last_login_at: z.string().nullable(),
+});
+
+export type UserSummary = z.infer<typeof userSummarySchema>;
+
+export const usersSchema = z.object({
+  users: z.array(userSummarySchema),
+});
+
+export type Users = z.infer<typeof usersSchema>;
+
+export const createUserResultSchema = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  role: roleSchema,
+});
+
+export type CreateUserResult = z.infer<typeof createUserResultSchema>;
+
+export const enrollmentTokenStateSchema = z.enum(["pending", "used", "expired"]);
+export type EnrollmentTokenState = z.infer<typeof enrollmentTokenStateSchema>;
+
+export const enrollmentTokenSchema = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  expires_at: z.string(),
+  used_at: z.string().nullable(),
+  created_at: z.string(),
+  state: enrollmentTokenStateSchema,
+});
+
+export type EnrollmentToken = z.infer<typeof enrollmentTokenSchema>;
+
+export const enrollmentTokensSchema = z.object({
+  tokens: z.array(enrollmentTokenSchema),
+});
+
+export type EnrollmentTokens = z.infer<typeof enrollmentTokensSchema>;
+
+/** A freshly minted token. The plaintext `token` appears once and is never listed. */
+export const createdEnrollmentTokenSchema = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  token: z.string(),
+  expires_at: z.string(),
+});
+
+export type CreatedEnrollmentToken = z.infer<typeof createdEnrollmentTokenSchema>;
+
+export const statusResultSchema = z.object({
+  status: z.string(),
+});

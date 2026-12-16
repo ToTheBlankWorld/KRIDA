@@ -2434,10 +2434,10 @@ next work is the highest-impact open items in §19, in this order:
 3. **Real venue validation:** deploy on a multi-machine LAN with DNS/TLS name checks, exercise a
    physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, one-hour idle
    CPU, multi-hour soak and dashboard/live-channel under load.
-4. **Product gaps that affect daily operation:** add dashboard user/token/password administration
-   (replacing API-only workflows), add server-driven credential expiry and outbox compaction, and close
-   the concurrency/measurement gaps listed in §19. (Static asset compression was completed post-1.0.0 —
-   D-067, §23.)
+4. **Product gaps that affect daily operation:** dashboard user/token administration and self-service
+   password change were completed post-1.0.0 (D-068, §24); remaining gaps are server-driven credential
+   expiry, outbox compaction, and the concurrency/measurement gaps listed in §19. (Static asset
+   compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2562,3 +2562,78 @@ database migration, route permission or CSP rule changed. Decision record: D-067
   Wi-Fi or first-paint claim; physical multi-machine LAN timing remains **Not tested**.
 - `cargo audit` remains triaged-failing on the previously documented advisories; no new dependency
   entered the built graph (only a dev-dependency lockfile edge), and `cargo deny check` passes.
+
+---
+
+## 24. Post-1.0.0 dashboard administration and self-service password change (2026-12-16)
+
+*Not a new stage: closes the daily-operation administration gap in §20 item 4. The server gains one
+session-authenticated route and a transactional password/session update; the dashboard gains the
+permission-split `/administration` screen and a password-change dialog in the account menu. No database
+migration, CSP relaxation or client-side authorisation control was added. Decision record: D-068.*
+
+### What changed
+
+- **Server.** `POST /api/v1/auth/password` (`Access::Session`) added in
+  `crates/krida-server/src/routes/account.rs` with a redacted `ChangePasswordBody`: new password
+  12-256 characters and different from the current one, current password verified with Argon2id under
+  the existing per-email login throttle, hash updated and every other session for the account deleted
+  in one transaction (`store::update_password_and_revoke_other_sessions`) while keeping the calling
+  session; audited `user.password_change` with `{revoked_sessions}`. The route is registered in the
+  route catalogue and classified `RateClass::Login` in `ratelimit.rs` so it shares the per-address
+  login CPU budget.
+- **Dashboard API layer.** Zod schemas for users, enrolment tokens and status results;
+  `changePassword`, `users`, `createUser`, `deactivateUser`, `enrollmentTokens` and
+  `createEnrollmentToken` in `web/src/lib/api/client.ts`; `users` and `enrollmentTokens` query keys.
+  Zod now runs `jitless: true` in `schemas.ts` so parsing never probes `new Function` under the strict
+  `script-src 'self'` CSP (the probe was caught by the browser but still reported a CSP violation,
+  found during browser verification of this scope).
+- **Dashboard UI.** Lazy-loaded `/administration` (`web/src/routes/AdministrationPage.tsx`): operator
+  accounts card (`manage_users`) and enrolment tokens card (`manage_devices`), create operator dialog
+  (lower-cased trimmed email, least-privileged default role), deactivate confirmation, one-time token
+  reveal trimmed from state on close, loading/error/empty states, self and inactive rows protected
+  from deactivation. `AppShell` navigation uses multi-permission entries, adds **Administration** and
+  the account-menu **Change password** item, and mounts `ChangePasswordDialog`. The shared table scroll
+  wrapper is now a keyboard tab stop with a visible focus ring.
+- **Tests.** Server: `ChangePasswordBody` redaction/validation unit tests; HTTP integration tests for
+  wrong current password, weak/unchanged password, session revocation keeping the caller, and audit;
+  the HTTP authorisation matrix test gets a larger login budget for that test only because it probes
+  both login-class routes per role plus anonymously. Web: 7 administration page tests, AppShell
+  account-menu/nav tests, API contract/client/schema tests.
+- **Docs.** `ADMINISTRATION.md`, `TROUBLESHOOTING.md`, `SUPPORT.md`, `SECURITY.md`,
+  `ARCHITECTURE.md`, `TESTING_STRATEGY.md`, `DECISIONS.md` (D-068) and `README.md` updated.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean after formatting `account.rs` |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 398 passed, 0 failed, 3 ignored | 113 agent (1 ignored), 124 core, 90 server unit (2 ignored), 18 engine, 47 http, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | `pnpm` gate against final tree |
+| Browser administration/password harness | **Passed** — 35 of 35 checks | Headless Chrome 159 over CDP against debug server + production `web/dist` over loopback TLS with fresh scratch DB; operator create/duplicate refusal/deactivate + live session revocation, token one-time reveal + DOM discard, password wrong-current error + success, old password refused, new password signs in, other session revoked while caller stays valid, audit entries, 390 × 844 mobile layout |
+| axe-core 4.14.1 on new states | **Passed** — 0 violations on 6 new states (23 total across audits), 1-2 incomplete per state | Administration desktop, new operator, new token, token reveal, change password, administration mobile; WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice tags |
+| Browser CSP and runtime cleanliness | **Passed** | 0 `securitypolicyviolation` events outside the axe audit; separate no-axe probe 0 violations on `/administration`, its dialogs, `/settings` and `/inventory`; 0 unexpected console/runtime/log errors (deliberate 409/400 refusals and the unauthenticated `/api/v1/auth/me` probe classified as expected) |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs decode cleanly |
+| Assistive technology (NVDA/TalkBack), Firefox/WebKit | **Not tested** | Not available on the reference host |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- There is no administrative password reset, no email recovery, no account reactivation, no role-edit
+  screen and no manual enrolment-token revocation. A deactivated account keeps its email reserved and
+  cannot be reactivated through the API or dashboard; if every owner credential is lost, recovery is not
+  supported. An operator who forgot their password needs another owner to create a replacement account
+  and deactivate the old one.
+- Password change requires the current password and shares the per-email login throttle and per-address
+  login budget with sign-in; repeated wrong current-password attempts can lock both paths for the same
+  account/address until `Retry-After`.
+- The browser harness is manual scratch tooling outside the repository; Chromium only, debug server
+  build serving the production bundle. The 35-check run is evidence for the exercised flows, not a
+  checked-in E2E suite.
+- The three pre-existing ignored tests and the triaged `cargo audit` advisories are unchanged by this
+  scope.

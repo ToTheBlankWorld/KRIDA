@@ -169,6 +169,11 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: Method::POST,
+        path: "/api/v1/auth/password",
+        access: Access::Session,
+    },
+    Route {
+        method: Method::POST,
         path: "/api/v1/auth/ws-ticket",
         access: Access::Session,
     },

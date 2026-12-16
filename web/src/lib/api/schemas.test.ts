@@ -4,11 +4,13 @@ import { segments } from "../healthChart";
 import {
   auditSchema,
   customerSessionSchema,
+  enrollmentTokensSchema,
   eventsSchema,
   healthSeriesSchema,
   policySchema,
   sessionDetailSchema,
   sessionsSchema,
+  usersSchema,
 } from "./schemas";
 
 /**
@@ -267,5 +269,80 @@ describe("session contract", () => {
 
     expect(parsed.enabled).toBe(false);
     expect(parsed.escalate_after_secs).toBe(420);
+  });
+});
+
+describe("administration contracts", () => {
+  it("parses a listed operator with no sign-in yet", () => {
+    const parsed = usersSchema.parse({
+      users: [
+        {
+          id: "018f0000-0000-7000-8000-000000000001",
+          email: "desk@venue.local",
+          display_name: "Desk Tech",
+          role: "technician",
+          is_active: true,
+          created_at: "2026-02-01T10:00:00Z",
+          last_login_at: null,
+        },
+      ],
+    });
+
+    expect(parsed.users[0]?.last_login_at).toBeNull();
+    expect(parsed.users[0]?.is_active).toBe(true);
+  });
+
+  it("refuses an operator whose role is unknown", () => {
+    expect(() =>
+      usersSchema.parse({
+        users: [
+          {
+            id: "018f0000-0000-7000-8000-000000000001",
+            email: "x@venue.local",
+            display_name: "X",
+            role: "superuser",
+            is_active: true,
+            created_at: "2026-02-01T10:00:00Z",
+            last_login_at: null,
+          },
+        ],
+      }),
+    ).toThrow();
+  });
+
+  it("parses every token state the server can report", () => {
+    const base = {
+      id: "018f0000-0000-7000-8000-000000000003",
+      label: "Floor 2 – PC-12",
+      expires_at: "2026-12-17T10:00:00Z",
+      used_at: null,
+      created_at: "2026-12-16T10:00:00Z",
+    };
+    const parsed = enrollmentTokensSchema.parse({
+      tokens: [
+        { ...base, state: "pending" },
+        { ...base, state: "used", used_at: "2026-12-16T11:00:00Z" },
+        { ...base, state: "expired" },
+      ],
+    });
+
+    expect(parsed.tokens.map((token) => token.state)).toEqual(["pending", "used", "expired"]);
+  });
+
+  it("refuses a token state the UI could not render honestly", () => {
+    expect(() =>
+      enrollmentTokensSchema.parse({
+        tokens: [
+          {
+            id: "018f0000-0000-7000-8000-000000000003",
+            label: "Floor 2 – PC-12",
+            expires_at: "2026-12-17T10:00:00Z",
+            used_at: null,
+            created_at: "2026-12-16T10:00:00Z",
+            state: "revoked",
+          },
+        ],
+      }),
+    ).toThrow();
   });
 });

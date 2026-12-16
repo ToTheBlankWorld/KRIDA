@@ -1,5 +1,6 @@
 import {
   Activity,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu as MenuIcon,
@@ -12,6 +13,7 @@ import {
   SlidersHorizontal,
   Sun,
   Timer,
+  Users,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +29,7 @@ import { useAuth } from "../../app/auth";
 import { queryKeys } from "../../app/query";
 import { useTheme } from "../../app/theme";
 import { useLive } from "../../app/live";
+import { ChangePasswordDialog } from "../administration/ChangePasswordDialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../ui/menu";
@@ -36,7 +39,8 @@ interface NavEntry {
   to: string;
   label: string;
   icon: typeof LayoutDashboard;
-  permission: Permission;
+  /** The entry is shown when the operator holds at least one of these. */
+  permissions: readonly Permission[];
   end?: boolean;
 }
 
@@ -49,24 +53,41 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Monitor",
     entries: [
-      { to: "/", label: "Overview", icon: LayoutDashboard, permission: "view_fleet", end: true },
-      { to: "/alerts", label: "Alerts", icon: ShieldAlert, permission: "view_fleet" },
-      { to: "/sessions", label: "Sessions", icon: Timer, permission: "view_fleet" },
-      { to: "/pcs", label: "Fleet", icon: Monitor, permission: "view_fleet" },
+      {
+        to: "/",
+        label: "Overview",
+        icon: LayoutDashboard,
+        permissions: ["view_fleet"],
+        end: true,
+      },
+      { to: "/alerts", label: "Alerts", icon: ShieldAlert, permissions: ["view_fleet"] },
+      { to: "/sessions", label: "Sessions", icon: Timer, permissions: ["view_fleet"] },
+      { to: "/pcs", label: "Fleet", icon: Monitor, permissions: ["view_fleet"] },
     ],
   },
   {
     label: "Records",
     entries: [
-      { to: "/inventory", label: "Inventory", icon: Package, permission: "view_fleet" },
-      { to: "/events", label: "Events", icon: Activity, permission: "view_fleet" },
-      { to: "/audit", label: "Audit", icon: ScrollText, permission: "view_audit" },
+      { to: "/inventory", label: "Inventory", icon: Package, permissions: ["view_fleet"] },
+      { to: "/events", label: "Events", icon: Activity, permissions: ["view_fleet"] },
+      { to: "/audit", label: "Audit", icon: ScrollText, permissions: ["view_audit"] },
     ],
   },
   {
     label: "Configure",
     entries: [
-      { to: "/settings", label: "Settings", icon: SlidersHorizontal, permission: "view_fleet" },
+      {
+        to: "/settings",
+        label: "Settings",
+        icon: SlidersHorizontal,
+        permissions: ["view_fleet"],
+      },
+      {
+        to: "/administration",
+        label: "Administration",
+        icon: Users,
+        permissions: ["manage_users", "manage_devices"],
+      },
     ],
   },
 ];
@@ -78,6 +99,7 @@ const CRUMB_LABELS: Record<string, string> = {
   inventory: "Inventory",
   events: "Events",
   settings: "Settings",
+  administration: "Administration",
   audit: "Audit",
 };
 
@@ -122,6 +144,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const drawerClose = useRef<HTMLButtonElement>(null);
@@ -180,7 +203,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const live = LIVE_COPY[liveState];
   const groups = NAV_GROUPS.map((group) => ({
     ...group,
-    entries: group.entries.filter((entry) => can(entry.permission)),
+    entries: group.entries.filter((entry) =>
+      entry.permissions.some((permission) => can(permission)),
+    ),
   })).filter((group) => group.entries.length > 0);
   const serverHealthy = health.data?.status === "ok";
 
@@ -424,6 +449,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </div>
                   <MenuLabel>{session.user.role}</MenuLabel>
                   <MenuSeparator />
+                  <MenuItem onSelect={() => setPasswordOpen(true)}>
+                    <KeyRound className="size-3.5" aria-hidden="true" />
+                    Change password
+                  </MenuItem>
+                  <MenuSeparator />
                   <MenuItem
                     danger
                     onSelect={() => {
@@ -446,6 +476,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+
+      {passwordOpen && (
+        <ChangePasswordDialog
+          onOpenChange={(open) => {
+            if (!open) setPasswordOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

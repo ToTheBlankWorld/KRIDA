@@ -148,17 +148,17 @@ control-room** identity while preserving the business rules of every screen.
 
 | Check | Result | Method |
 | --- | --- | --- |
-| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
-| Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
-| Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; 4 unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope) | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
+| Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation; post-1.0.0: administration, new operator / new token / token reveal / change password dialogs, administration mobile | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
+| Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected, as are the deliberate duplicate-operator 409 and wrong-current-password 400 refusals in the administration harness |
 | Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
-| Keyboard, landmarks and focus behaviour | **Passed** — 18 of 18 checks | Headless Chrome CDP keyboard run: skip link, theme toggle, account menu, dialog focus return, focus rings, reduced motion, modal drawer focus trap/Escape, login landmark |
+| Keyboard, landmarks and focus behaviour | **Passed** — 18 of 18 checks, plus 35 of 35 administration checks | Headless Chrome CDP keyboard run: skip link, theme toggle, account menu, dialog focus return, focus rings, reduced motion, modal drawer focus trap/Escape, login landmark; administration run: operator/token/password flows, dialog focus, mobile layout, CSP and runtime cleanliness |
 | Assistive technology (NVDA/TalkBack) | **Not tested** | Screen-reader pass remains a documented open item |
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
-Static UI test suite: **14 files, 124 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check`: JavaScript **203.7 KiB** (budget 210 KiB), CSS
-**9.7 KiB** (budget 20 KiB), entry chunk **162.3 KiB** (budget 180 KiB).
+Static UI test suite: **15 files, 149 tests passed** (`pnpm test`). Production build
+budgets measured by `pnpm bundle:check`: JavaScript **207.6 KiB** (budget 210 KiB), CSS
+**9.7 KiB** (budget 20 KiB), entry chunk **166.0 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
 
@@ -177,9 +177,17 @@ budgets measured by `pnpm bundle:check`: JavaScript **203.7 KiB** (budget 210 Ki
   `Vary: Accept-Encoding`) when the browser offers it; API responses, fonts, images and
   assets under 256 bytes remain unencoded.
 - Added unit tests for dialog focus restoration and the mobile navigation drawer; the
-  suite is 14 files and 124 tests.
-- No new product capability, hidden monitoring or client-side authorisation was added;
-  every route, alert, session and setting remains server-authoritative.
+  suite grew to 14 files and 124 tests in the refresh scope.
+- Added dashboard **Administration** (`/administration`): permission-split operator accounts
+  (`manage_users`) and enrolment tokens (`manage_devices`), with create, deactivate, one-time
+  token reveal and audit entries. Added self-service **Change password** in the account menu
+  (`POST /api/v1/auth/password`), requiring the current password and revoking every other
+  session while keeping the caller's. The server remains the authorisation boundary.
+- Made Zod run `jitless` so schema parsing never probes `new Function` under the strict
+  `script-src 'self'` CSP, and made the horizontal table scroll wrapper keyboard focusable.
+- The refresh itself added no product capability, hidden monitoring or client-side
+  authorisation; the separate administration scope is the only new capability and is fully
+  server-authoritative. Static suite is now 15 files and 149 tests.
 
 ---
 

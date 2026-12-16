@@ -254,7 +254,9 @@ one actually stands, so that a reader does not have to infer it.
 | A filter parameter is never silently ignored | **Implemented** (S06) | `GET /alerts?state=…` and `GET /events?kind=…` return `400 invalid_state` / `400 invalid_kind` for an unknown code instead of returning the unfiltered set |
 | The live socket needs a ticket, not a session cookie | **Implemented** (S07) | `POST /auth/ws-ticket` without a session is `401`; a ticket opens exactly one socket and a second attempt fails; an invented ticket fails. Test `a_live_ticket_is_required_and_single_use` |
 | The socket grant is digest-only and bounded | **Implemented** (S07) | The hub keys tickets by SHA-256 digest, deletes on redemption before the clock check, caps outstanding tickets at 1 024 and open sockets at 64, and releases the permit on close |
-| The SPA policy follows the content type | **Implemented** (S07) | Test `the_dashboard_is_served_from_the_same_origin_with_a_working_policy`: the shell gets `script-src 'self'` with no `unsafe-eval` and `no-store`; an asset gets `immutable`; a missing asset is a JSON 404, not the shell; an unknown API path stays JSON; a `POST /` is `405` |
+| The SPA policy follows the content type | **Implemented** (S07) | Test `the_dashboard_is_served_from_the_same_origin_with_a_working_policy`: the shell gets `script-src 'self'` with no `unsafe-eval` and `no-store`; an asset gets `immutable`; a missing asset is a JSON 404, not the shell; an unknown API path stays JSON; a `POST /` is `405`. Zod runs with `jitless: true` so schema parsing never probes `new Function` under this policy (post-1.0.0), verified by a browser CSP probe with 0 violations |
+| Password change requires the current password and revokes other sessions | **Implemented** (post-1.0.0) | `POST /api/v1/auth/password` (`Access::Session`) validates the new password (12-256, different), verifies the current password with Argon2id under the per-email login throttle, updates the hash and deletes every other session in one transaction while keeping the caller's session, and audits `user.password_change` with `revoked_sessions`. Request bodies redact both passwords in `Debug`. Integration and browser tests assert wrong-current refusal, session revocation, and old-password refusal |
+| Dashboard administration is permission-split and server-authoritative | **Implemented** (post-1.0.0) | `/administration` shows the accounts card only with `manage_users` and the tokens card only with `manage_devices`; the server re-enforces the same permissions on every endpoint. Self-deactivation is hidden and refused with `409 self_deactivation`; deactivation revokes all live sessions. Browser test verifies operator creation, duplicate refusal, deactivation and session revocation, one-time token reveal and DOM discard, and audit entries |
 | Static path traversal is refused | **Implemented** (S07) | `safe_relative` rejects absolute paths, `..`, prefix siblings and a doubled leading slash; unit test `traversal_is_refused_in_every_form` |
 | Client-side role checks are not a control | **Implemented** (S07) | Every endpoint is re-authorised on the server; an E2E probe with the browser's cookies cleared returned `401` from `/pcs`, `/overview`, `/audit` and `/auth/ws-ticket`, and the client redirected to `/login` |
 | The session token never reaches script or storage | **Implemented** (S07) | The token is an `HttpOnly` cookie; the client holds only the user object from `/auth/me`, and nothing sensitive is written to `localStorage` (only the theme choice). No `dangerouslySetInnerHTML` exists in `web/src` |
@@ -299,7 +301,12 @@ one actually stands, so that a reader does not have to infer it.
 | **Revocation** | Immediate; `revoked_at` is set and the digest is replaced with one whose secret was discarded. The next request returns `401`, the agent deletes its sealed file, logs that enrolment is required, and stops calling. The PC stays in the fleet, marked revoked, with its history intact |
 | **Compromise** | Revoke, re-enrol, review the audit trail and the affected PC's event history |
 
-User credentials follow the same discipline: password change invalidates all other sessions; role change invalidates sessions so the new permissions apply immediately.
+User credentials follow the same discipline: a signed-in operator changes their own password through
+`POST /api/v1/auth/password` (requires the current password, shares the per-email login throttle, keeps
+the calling session and transactionally deletes every other session for the account, and is audited as
+`user.password_change`); deactivating an account deletes all of its sessions; role change invalidates
+sessions so the new permissions apply immediately. There is no administrative password reset or email
+recovery.
 
 ---
 

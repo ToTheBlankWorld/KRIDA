@@ -15,9 +15,10 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use crate::auth::{AuthUser, SESSION_COOKIE, generate_secret, verify_password};
+use crate::auth::{AuthUser, SESSION_COOKIE, generate_secret, hash_password, verify_password};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{ClientAddr, JsonBody};
+use crate::routes::admin::{MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH};
 use crate::state::AppState;
 use crate::store::{self, Actor, AuditTarget};
 
@@ -33,6 +34,7 @@ const MAX_PASSWORD: usize = 256;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
+        .route("/auth/password", post(change_password))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
 }
@@ -68,6 +70,127 @@ impl LoginBody {
     }
 }
 
+/// A self-service password change.
+///
+/// Like [`LoginBody`], `Debug` is hand-written so neither value can reach a log
+/// line through an accidental debug print in a test or a tracing call.
+#[derive(Deserialize)]
+struct ChangePasswordBody {
+    current_password: String,
+    new_password: String,
+}
+
+impl std::fmt::Debug for ChangePasswordBody {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ChangePasswordBody")
+            .field("current_password", &"<redacted>")
+            .field("new_password", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Changes the signed-in operator's password.
+///
+/// The current password is required even though the caller already holds a
+/// session: that turns a stolen session alone into an inconvenience rather than
+/// a permanent account takeover. A successful change updates the hash and
+/// deletes every other session in one transaction, keeping only the session
+/// that asked, so other tabs and devices are signed out at once.
+async fn change_password(
+    State(state): State<AppState>,
+    ClientAddr(addr): ClientAddr,
+    user: AuthUser,
+    JsonBody(body): JsonBody<ChangePasswordBody>,
+) -> ApiResult<Response> {
+    if body.new_password.len() < MIN_PASSWORD_LENGTH
+        || body.new_password.len() > MAX_PASSWORD_LENGTH
+    {
+        return Err(ApiError::invalid(
+            "weak_password",
+            format!(
+                "The password must be between {MIN_PASSWORD_LENGTH} and {MAX_PASSWORD_LENGTH} characters."
+            ),
+        ));
+    }
+
+    // Same per-email budget as login, so a stolen session cannot spend Argon2
+    // guessing the account's current password faster than a login attack could.
+    if let Some(wait) = state.throttle.blocked_for(&user.email) {
+        warn!(email = %user.email, "password change blocked by throttle");
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, wait.as_secs().to_string())],
+            Json(json!({
+                "code": "too_many_attempts",
+                "message": "Too many failed attempts. Try again later."
+            })),
+        )
+            .into_response());
+    }
+
+    if body.current_password.is_empty() || body.current_password.len() > MAX_PASSWORD {
+        state.throttle.record_failure(&user.email);
+        return Err(ApiError::invalid(
+            "invalid_current_password",
+            "The current password is incorrect.",
+        ));
+    }
+
+    let record = store::find_user_by_email(&state.db, &user.email)
+        .await
+        .map_err(ApiError::Internal)?
+        .ok_or(ApiError::Unauthorized)?;
+    if !record.is_active || record.id != user.id {
+        return Err(ApiError::Unauthorized);
+    }
+
+    if !verify_password(&body.current_password, &record.password_hash) {
+        state.throttle.record_failure(&user.email);
+        info!(email = %user.email, "password change refused");
+        return Err(ApiError::invalid(
+            "invalid_current_password",
+            "The current password is incorrect.",
+        ));
+    }
+    state.throttle.clear(&user.email);
+
+    if body.new_password == body.current_password {
+        return Err(ApiError::invalid(
+            "password_unchanged",
+            "The new password must be different from the current password.",
+        ));
+    }
+
+    let hash = hash_password(&body.new_password).map_err(ApiError::Internal)?;
+    let revoked = store::update_password_and_revoke_other_sessions(
+        &state.db,
+        user.id,
+        &hash,
+        user.session_id,
+    )
+    .await
+    .map_err(ApiError::Internal)?;
+
+    store::record_audit(
+        &state.db,
+        Actor::User(user.id),
+        "user.password_change",
+        Some(AuditTarget {
+            kind: "user",
+            id: &user.id.to_string(),
+        }),
+        &json!({ "revoked_sessions": revoked }),
+        Some(&client_ip(addr)),
+    )
+    .await
+    .map_err(ApiError::Internal)?;
+
+    info!(user_id = %user.id, revoked_sessions = revoked, "operator password changed");
+
+    Ok(Json(json!({ "status": "ok" })).into_response())
+}
+
 /// Verifies a password against a throwaway hash when the account does not
 /// exist.
 ///
@@ -75,9 +198,7 @@ impl LoginBody {
 /// takes the full Argon2 cost, and the timing alone enumerates accounts.
 fn dummy_hash() -> &'static str {
     static HASH: OnceLock<String> = OnceLock::new();
-    HASH.get_or_init(|| {
-        crate::auth::hash_password("krida-timing-equaliser").unwrap_or_else(|_| String::new())
-    })
+    HASH.get_or_init(|| hash_password("krida-timing-equaliser").unwrap_or_else(|_| String::new()))
 }
 
 fn client_ip(addr: IpAddr) -> String {
@@ -291,5 +412,16 @@ mod tests {
             !rendered.contains("hunter2-correct-horse"),
             "password reached Debug output: {rendered}"
         );
+    }
+
+    #[test]
+    fn a_password_change_body_never_debugs_either_password() {
+        let body = ChangePasswordBody {
+            current_password: "current-correct-horse".to_owned(),
+            new_password: "replacement-battery-staple".to_owned(),
+        };
+        let rendered = format!("{body:?}");
+        assert!(!rendered.contains("current-correct-horse"));
+        assert!(!rendered.contains("replacement-battery-staple"));
     }
 }

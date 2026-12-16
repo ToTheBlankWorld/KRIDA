@@ -321,15 +321,16 @@ as the `system` actor with the fact that justified them.
 
 ### 3.4 `web` — the owner dashboard
 
-**Introduced: Stage 07.** React 19 + TypeScript SPA, built with Vite, styled with Tailwind 4, built on Radix UI primitives with a local component library. Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the other seven.
+**Introduced: Stage 07.** React 19 + TypeScript SPA, built with Vite, styled with Tailwind 4, built on Radix UI primitives with a local component library. Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the others. Zod is configured `jitless: true` so parsing never probes `new Function` under the `script-src 'self'` CSP (D-068).
 
 - Served by the Rust server from the same origin as the API. Same-origin avoids CORS entirely and lets the session cookie be `SameSite=Strict` with no cross-site exceptions. The server reads the build from `KRIDA_WEB_DIR` (default `web/dist`); an absent build is a `503`, never a blank page (D-040).
+- **Administration** (`/administration`, post-1.0.0) is lazy-loaded and split by permission: operator accounts (`manage_users`) and enrolment tokens (`manage_devices`). The account menu exposes self-service password change to every signed-in operator. The UI hides unusable controls but the server enforces every endpoint.
 - Marked text assets of at least 256 bytes are gzip-compressed when the client negotiates gzip, with `Vary: Accept-Encoding`; API responses, fonts, images and tiny assets remain unencoded (D-067).
 - No client-side authorisation decisions. The UI hides controls it knows the user cannot use, but every request is authorised again on the server.
 - Live updates via the WebSocket hub; HTTP is used for all mutations and for initial page loads. A socket message is a *hint to refetch*, never data to render (D-039).
 - No fabricated data. Empty states are explicit; a component that has no backend data shows an empty state, never a plausible-looking placeholder.
 - Theme is a stored choice, else `prefers-color-scheme`, else dark. Both palettes are checked for contrast by a unit test rather than by eye.
-- The bundle size is a gate, not an aspiration: `pnpm bundle:check` fails the build above 200 KiB gzip JavaScript, 20 KiB CSS, or 180 KiB for the entry chunk (D-042).
+- The bundle size is a gate, not an aspiration: `pnpm bundle:check` fails the build above 210 KiB gzip JavaScript, 20 KiB CSS, or 180 KiB for the entry chunk (D-042, D-051).
 - Toolchain pins are deliberate and recorded in D-041: TypeScript `~5.9` and ESLint 9 because the type-aware lint stack does not yet support newer majors.
 
 ---
@@ -617,6 +618,12 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 | POST | `/api/v1/sessions/{id}/end` | `{reason, note?}`; reason is `customer_left` or `operator_ended`, 409 `session_ended`, `manage_sessions` |
 | GET | `/api/v1/settings/policy` | The venue's disconnection policy with the escalation threshold derived from its parts, `view_fleet` |
 | PATCH | `/api/v1/settings/policy` | Owner only; `{enabled, warning_after_secs, grace_secs}`; audited as `settings.policy` with the previous values |
+| GET | `/api/v1/users` | Operator accounts (owner, `manage_users`), without password hashes |
+| POST | `/api/v1/users` | Create an operator; owner (`manage_users`); lower-cased unique email, password 12-256, role from the fixed set; audited `user.create` |
+| POST | `/api/v1/users/{id}/deactivate` | Deactivate an operator; owner (`manage_users`); refuses self with `409 self_deactivation`; deletes all of the account's sessions; audited `user.deactivate` |
+| GET | `/api/v1/enrollment-tokens` | The 200 most recent enrolment tokens with derived state (`pending`/`used`/`expired`); `manage_devices` |
+| POST | `/api/v1/enrollment-tokens` | Create a single-use token; `{label, hours?}` (1-80 chars, 1-720 hours, default 24); returns the plaintext once; `manage_devices`; audited `enrollment_token.create` |
+| POST | `/api/v1/auth/password` | Self-service password change; `{current_password, new_password}`; `Access::Session`; new password 12-256 and different, current password verified with Argon2id under the login throttle, hash updated and every other session deleted in one transaction, calling session kept; audited `user.password_change` with `revoked_sessions` |
 | POST | `/api/v1/auth/ws-ticket` | Issues a single-use socket ticket; needs a normal session |
 | GET | `/api/v1/ws?ticket=` | WebSocket upgrade; the ticket is consumed on redemption, used or not |
 

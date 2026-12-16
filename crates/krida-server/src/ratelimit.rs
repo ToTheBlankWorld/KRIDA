@@ -11,8 +11,8 @@
 //! The design is deliberately boring:
 //!
 //! * **Per address, not per account.** The limiter runs before authentication,
-//!   so it cannot know an identity. It is a flood bound â€” a fairness and
-//!   availability control â€” while the login throttle remains the per-account
+//!   so it cannot know an identity. It is a flood bound — a fairness and
+//!   availability control — while the login throttle remains the per-account
 //!   control. Neither replaces the other.
 //! * **Three classes, three budgets.** A WebSocket handshake and a login are not
 //!   the same traffic as a heartbeat or an export. Classification is by path,
@@ -77,7 +77,11 @@ pub const MAX_TRACKED: usize = 4096;
 /// Which budget a request is counted against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RateClass {
-    /// `/api/v1/auth/login`.
+    /// `/api/v1/auth/login` and `/api/v1/auth/password`.
+    ///
+    /// Password change shares the login budget because it verifies the current
+    /// password with Argon2 on every call: a flood against it costs the server
+    /// the same CPU as a login flood.
     Login,
     /// `/api/v1/agent/*`.
     Agent,
@@ -281,7 +285,7 @@ fn make_room(buckets: &mut HashMap<(RateClass, IpAddr), Bucket>, max_tracked: us
 #[must_use]
 pub fn classify(path: &str) -> Option<RateClass> {
     let api = path.strip_prefix("/api/v1")?;
-    if api == "/auth/login" {
+    if api == "/auth/login" || api == "/auth/password" {
         return Some(RateClass::Login);
     }
     if api.starts_with("/agent/") {
@@ -474,6 +478,7 @@ mod tests {
     #[test]
     fn paths_are_classified_by_what_they_cost() {
         assert_eq!(classify("/api/v1/auth/login"), Some(RateClass::Login));
+        assert_eq!(classify("/api/v1/auth/password"), Some(RateClass::Login));
         assert_eq!(classify("/api/v1/agent/heartbeat"), Some(RateClass::Agent));
         assert_eq!(classify("/api/v1/agent/events"), Some(RateClass::Agent));
         assert_eq!(classify("/api/v1/pcs"), Some(RateClass::Api));

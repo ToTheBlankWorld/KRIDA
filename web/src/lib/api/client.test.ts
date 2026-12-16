@@ -100,4 +100,68 @@ describe("api client", () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.credentials).toBe("same-origin");
   });
+
+  it("sends the password change with both passwords", async () => {
+    const fetchMock = stubFetch(() => respond(200, { status: "ok" }));
+    await api.changePassword("current-one-123", "next-password-456");
+    const [input, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(input).toBe("/api/v1/auth/password");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      current_password: "current-one-123",
+      new_password: "next-password-456",
+    });
+  });
+
+  it("sends the snake_case operator fields the server expects", async () => {
+    const fetchMock = stubFetch(() =>
+      respond(200, {
+        id: "018f0000-0000-7000-8000-000000000004",
+        email: "new@venue.local",
+        role: "manager",
+      }),
+    );
+    await api.createUser({
+      email: "new@venue.local",
+      displayName: "New Person",
+      password: "a-long-initial-password",
+      role: "manager",
+    });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      email: "new@venue.local",
+      display_name: "New Person",
+      password: "a-long-initial-password",
+      role: "manager",
+    });
+  });
+
+  it("sends the enrolment token label and lifetime", async () => {
+    const fetchMock = stubFetch(() =>
+      respond(200, {
+        id: "018f0000-0000-7000-8000-000000000005",
+        label: "Floor 2 – PC-12",
+        token: "secret",
+        expires_at: "2026-12-17T10:00:00Z",
+      }),
+    );
+    await api.createEnrollmentToken({ label: "Floor 2 – PC-12", hours: 48 });
+    const [input, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(input).toBe("/api/v1/enrollment-tokens");
+    expect(JSON.parse(init.body as string)).toEqual({ label: "Floor 2 – PC-12", hours: 48 });
+  });
+
+  it("reports a taken email as the server's refusal", async () => {
+    stubFetch(() =>
+      respond(409, { code: "email_taken", message: "An account with that email already exists." }),
+    );
+    await expect(
+      api.createUser({
+        email: "owner@venue.local",
+        displayName: "Duplicate",
+        password: "a-long-initial-password",
+        role: "viewer",
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "email_taken" });
+  });
 });

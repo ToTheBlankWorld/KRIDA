@@ -1859,6 +1859,36 @@ pub async fn list_users(pool: &PgPool) -> anyhow::Result<Vec<UserSummary>> {
         .collect())
 }
 
+/// Replaces an operator's password hash and revokes every other session.
+///
+/// The password update and session deletion share one transaction: a password
+/// change must not leave a stolen session alive if the second statement fails,
+/// and a failed update must not sign the operator out of their other tabs for
+/// nothing. The session that made the change is kept so the operator is not
+/// immediately thrown back to the login screen.
+///
+/// Returns how many other sessions were removed.
+pub async fn update_password_and_revoke_other_sessions(
+    pool: &PgPool,
+    user_id: UserId,
+    password_hash: &str,
+    keep_session: SessionId,
+) -> anyhow::Result<u64> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
+        .bind(user_id.as_uuid())
+        .bind(password_hash)
+        .execute(&mut *transaction)
+        .await?;
+    let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2")
+        .bind(user_id.as_uuid())
+        .bind(keep_session.as_uuid())
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(revoked.rows_affected())
+}
+
 /// Activates or deactivates an operator.
 ///
 /// Deactivation also revokes every live session, so an operator who is disabled
