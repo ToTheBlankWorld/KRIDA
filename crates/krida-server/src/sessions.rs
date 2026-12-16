@@ -139,12 +139,13 @@ async fn raise_shortfall(
         session.id,
         if boundary == "start" { "start" } else { "end" }
     );
+    let severity = rule.severity_for(true);
     let created = store::create_session_alert(
         &state.db,
         session.pc_id,
         session.id,
         kind.code(),
-        &rule.severity,
+        severity,
         &detail,
         &dedupe,
     )
@@ -162,7 +163,7 @@ async fn raise_shortfall(
             }),
             &json!({
                 "kind": kind.code(),
-                "severity": rule.severity,
+                "severity": severity,
                 "pc_id": session.pc_id,
                 "session_id": session.id,
                 "missing": missing,
@@ -562,13 +563,14 @@ pub async fn reconcile_policy(state: &AppState) -> anyhow::Result<()> {
                 record.pc_name, record.customer
             ),
         };
+        let severity = rule.severity_for(true);
         let dedupe = format!("session:{}:{}", record.id, kind.code());
         let created = store::create_session_alert(
             &state.db,
             record.pc_id,
             record.id,
             kind.code(),
-            &rule.severity,
+            severity,
             &detail,
             &dedupe,
         )
@@ -585,7 +587,7 @@ pub async fn reconcile_policy(state: &AppState) -> anyhow::Result<()> {
                 }),
                 &json!({
                     "kind": kind.code(),
-                    "severity": rule.severity,
+                    "severity": severity,
                     "pc_id": record.pc_id,
                     "session_id": record.id,
                     "silence_secs": silence_secs,

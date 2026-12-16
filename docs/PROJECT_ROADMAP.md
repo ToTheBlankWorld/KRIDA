@@ -434,9 +434,13 @@ roadmap's planned `alerts/*`, `events/*` and `liveness.rs` modules were not need
 not clarity.
 
 ### Functional tests
-- Registered mouse removal in session produces a high-severity alert. — **blocked**: there is no session
-  domain, so "in session" cannot be evaluated. A removal produces the severity the venue's rule says.
-- Removal outside a session produces a lower-severity alert. — **blocked** for the same reason.
+- Registered mouse removal in session produces a high-severity alert. — **passed post-1.0.0** (D-077,
+  `PROJECT_STATUS.md` §33): the session domain arrived in Stage 10, rules carry `session_severity`, and
+  `severity_follows_whether_a_customer_session_is_live_and_links_the_alert` asserts a removal during a
+  live session raises `critical` and links the session. It was blocked at Stage 06 for want of a
+  session domain.
+- Removal outside a session produces a lower-severity alert. — **passed post-1.0.0** (D-077): the same
+  engine test detaches a mouse on an idle PC and asserts `warning` with no linked session.
 - Reinsertion inside the correlation window produces no alert. — **passed**: the window is server-side and
   rule-driven, verified by `a_device_that_returns_before_the_window_raises_nothing`.
 - Hub removal produces one alert, not one per child. — **passed**:

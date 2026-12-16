@@ -156,8 +156,8 @@ control-room** identity while preserving the business rules of every screen.
 | Assistive technology (NVDA/TalkBack) | **Not tested** | Screen-reader pass remains a documented open item |
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
-Static UI test suite: **15 files, 149 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check`: JavaScript **207.6 KiB** (budget 210 KiB), CSS
+Static UI test suite: **16 files, 155 tests passed** (`pnpm test`). Production build
+budgets measured by `pnpm bundle:check`: JavaScript **207.8 KiB** (budget 210 KiB), CSS
 **9.7 KiB** (budget 20 KiB), entry chunk **166.0 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
@@ -185,9 +185,12 @@ budgets measured by `pnpm bundle:check`: JavaScript **207.6 KiB** (budget 210 Ki
   session while keeping the caller's. The server remains the authorisation boundary.
 - Made Zod run `jitless` so schema parsing never probes `new Function` under the strict
   `script-src 'self'` CSP, and made the horizontal table scroll wrapper keyboard focusable.
+- Alert rules now have separate severities for outside and during a customer session
+  (D-077): the settings table shows both columns and the rule dialog edits both, while the
+  server chooses from the PC's live session and records it on the alert.
 - The refresh itself added no product capability, hidden monitoring or client-side
   authorisation; the separate administration scope is the only new capability and is fully
-  server-authoritative. Static suite is now 15 files and 149 tests.
+  server-authoritative. Static suite is now 16 files and 155 tests.
 
 ---
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { segments } from "../healthChart";
 import {
+  alertRuleSchema,
   auditSchema,
   customerSessionSchema,
   enrollmentTokensSchema,
@@ -269,6 +270,27 @@ describe("session contract", () => {
 
     expect(parsed.enabled).toBe(false);
     expect(parsed.escalate_after_secs).toBe(420);
+  });
+
+  it("requires both session contexts on an alert rule", () => {
+    const rule = {
+      kind: "peripheral_removed",
+      title: "Peripheral removed",
+      severity: "warning",
+      session_severity: "critical",
+      default_severity: "warning",
+      default_session_severity: "critical",
+      verification_secs: 20,
+      cooldown_secs: 300,
+      enabled: true,
+      updated_at: "2026-12-16T10:00:00Z",
+    };
+    const parsed = alertRuleSchema.parse(rule);
+    expect(parsed.severity).toBe("warning");
+    expect(parsed.session_severity).toBe("critical");
+    const withoutSession: Partial<typeof rule> = { ...rule };
+    delete withoutSession.session_severity;
+    expect(() => alertRuleSchema.parse(withoutSession)).toThrow();
   });
 });
 

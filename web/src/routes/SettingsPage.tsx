@@ -91,7 +91,7 @@ export function SettingsPage() {
         <Card>
           <CardHeader
             title="Alert rules"
-            description="Each kind's severity, how long the condition must hold, and how long the engine stays quiet after it resolves. Changing a rule does not rewrite alerts already raised."
+            description="Each kind's severity outside and during a customer session, how long the condition must hold, and how long the engine stays quiet after it resolves. Changing a rule does not rewrite alerts already raised."
           />
           {rules.isPending ? (
             <div className="p-5">
@@ -113,7 +113,8 @@ export function SettingsPage() {
               <Thead>
                 <tr>
                   <Th>Alert kind</Th>
-                  <Th className="w-32">Severity</Th>
+                  <Th className="w-32">Outside session</Th>
+                  <Th className="w-32">During session</Th>
                   <Th className="w-32">Verify</Th>
                   <Th className="w-32">Cooldown</Th>
                   <Th className="w-28">State</Th>
@@ -135,6 +136,9 @@ export function SettingsPage() {
                     </Td>
                     <Td>
                       <SeverityBadge severity={rule.severity} />
+                    </Td>
+                    <Td>
+                      <SeverityBadge severity={rule.session_severity} />
                     </Td>
                     <Td>
                       <span className="text-xs text-muted">

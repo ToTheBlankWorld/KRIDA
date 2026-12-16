@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-16 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22 and static asset compression in §23 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, and the post-1.0.0 open-item programme through session-scoped alert severity in §33 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -42,11 +42,11 @@ as the server half — the half that can be verified without an agent.
 
 | Component | State |
 | --- | --- |
-| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. 124 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. 88 unit tests, 18 engine, 44 HTTP and 5 security integration tests |
-| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 113 unit tests, 1 ignored |
-| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. 119 unit tests across 12 files; gated typecheck, lint, build and bundle budget |
-| Database | Eight migrations apply cleanly from empty to a working schema |
+| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). 125 unit tests |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). 88 unit tests, 19 engine, 58 HTTP, 5 security and 1 migration integration test |
+| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
+| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077). 155 unit tests across 16 files; gated typecheck, lint, build and bundle budget |
+| Database | Nine migrations apply cleanly from empty to a working schema |
 | Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
 | Deployment | `docs/INSTALLATION.md`, `docs/ADMINISTRATION.md`, `docs/TROUBLESHOOTING.md`, `docs/DEPLOYMENT.md`; `deploy/windows/agent/KridaAgent.wxs` + `scripts/package/build-agent-msi.ps1` (WiX 3.14 MSI, unsigned); `scripts/deploy/` install/uninstall server, deployment test, port/firewall verifier, database backup/restore. Development compose remains for local work |
 | Release | `scripts/release/build-release.ps1` (deterministic bundle/zip/manifest/SHA256SUMS/`.sha256`), `verify-release.ps1` (bundle/zip verification), `test-release-scripts.ps1` (positive/determinism/negative suite); `docs/RELEASES.md`, `docs/releases/v1.0.0.md`, `docs/VERSIONING.md`, `docs/DEMO_ENVIRONMENT.md`, `docs/SUPPORT.md`, `docs/MOBILE_ARCHITECTURE.md` (design only); `/dist/` git-ignored, bundles attached to the `v1.0.0` tag/release |
@@ -790,11 +790,12 @@ measurement is **not tested**; what was measured is the server-side path up to t
 
 ### 8.7 Not tested or blocked in this stage
 
-- **Session-scoped severity is not implemented.** The roadmap asks for "removal in session" to be a
-  high-severity alert and "outside a session" a lower one. There is no gaming-session domain in the
-  product yet — no session entity, no start/end, no attribution to a customer — so there is nothing to
-  compare an event against. Implementing it now would mean inventing a session model inside the alert
-  engine, which is the wrong place for it and cannot be verified. It is recorded as blocked, not faked.
+- **Session-scoped severity was not implemented at this stage (resolved post-1.0.0, D-077, §33).**
+  The roadmap asked for "removal in session" to be a high-severity alert and "outside a session" a
+  lower one. At Stage 06 there was no gaming-session domain — no session entity, no start/end, no
+  attribution to a customer — so there was nothing to compare an event against; it was recorded as
+  blocked rather than faked. Stage 10 added customer sessions, and post-1.0.0 every rule gained an
+  in-session severity chosen from the PC's live session.
 - **`cargo audit` still fails the gate** for the two advisories described in §7.7. Neither is reachable
   from this stage's code, and neither is waived.
 - **The 200-event burst is single-threaded.** It proves deduplication under repetition, not throughput;
@@ -2189,9 +2190,11 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
    operation and table semantics are built and reviewed, but no screen-reader pass (NVDA or TalkBack) has
    been run against the screens (§9.7).
 3. **Heartbeat latency floor unexplained** (~5 ms; §4.3).
-4. **Session-scoped severity is not implemented.** "In session" versus "outside session" is one of the
-   roadmap's severity inputs, but the product has no gaming-session domain to compare an event against
-   (§8.7). Severity is currently per rule, per venue.
+4. **Session-scoped severity is implemented (resolved post-1.0.0).** The roadmap's "in session"
+   versus "outside session" severity input arrived with customer sessions; each rule now stores both
+   values, and the engine chooses from the PC's live session and links that session on the alert
+   (D-077, §33). Operator-calibrated rules keep their old value in both contexts until each is changed,
+   and an untouched venue adopts the new lower outside-session default for removals.
 5. **Static assets are compressed (resolved post-1.0.0).** The Stage 07 baseline moved 583 KiB where the
    gzipped bundle was 173 KiB because the server did not negotiate `Content-Encoding` (D-040). Marked
    dashboard text assets now use gzip when offered and keep `Vary: Accept-Encoding`; API responses,
@@ -2389,7 +2392,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
 | Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
-| Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
@@ -2449,7 +2451,9 @@ with a healthy server, concurrent redemption of one live ticket and the dashboar
 reconnect guard were removed and verified in §31 (D-075); a release-binary fleet dropped-TCP drill remains
 **Not tested**. Export truncation at the 20 000-row cap was removed and verified in §32 (D-076): the file
 carries a final `# TRUNCATED` marker row and both endpoints are tested at 20 001 matching rows. Export
-latency at the cap under load remains **Not tested**. The dashboard refresh and accessibility audit are
+latency at the cap under load remains **Not tested**. Session-scoped alert severity was removed and
+verified in §33 (D-077): rules carry separate outside-session and in-session values, the engine chooses
+from the live session and records it on the alert. The dashboard refresh and accessibility audit are
 recorded in §22.
 
 ---
@@ -2475,7 +2479,8 @@ next work is the highest-impact open items in §19, in this order:
    live-channel ticket and socket caps are verified at their bounds (§29, D-073), the two-operator
    session-end race is verified (§30, D-074), dropped TCP with a healthy server and the live-ticket
    reconnect race are covered at the protocol boundary (§31, D-075), capped exports mark a shortened file
-   and are tested at 20 001 rows (§32, D-076), and the remaining gaps are the measurement gaps listed in
+   and are tested at 20 001 rows (§32, D-076), session-scoped alert severity is implemented and tested
+   (§33, D-077), and the remaining gaps are the measurement gaps listed in
    §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
@@ -3189,3 +3194,82 @@ schema, route permission, filter or dependency changed. Decision record: D-076.*
   latency under load.
 - No new dependency, migration or protocol frame was added; `Cargo.lock` is unchanged and the
   pre-existing ignored tests and triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 33. Post-1.0.0 session-scoped alert severity (2026-12-16)
+
+*Not a new stage: closes the §19 "Session-scoped alert severity" item and the Stage 06 functional
+criteria blocked for want of a session domain. Rules now carry separate outside-session and in-session
+severities; alert creation chooses from the PC's live session and records the session on the alert.
+Schema migration 0009, the rule API and the settings UI changed. Decision record: D-077.*
+
+### What changed
+
+- **Schema and migration.** `crates/krida-server/migrations/0009_session_alert_severity.sql` adds
+  `alert_rules.session_severity`, updates untouched seeded rows (`updated_by IS NULL` and unchanged
+  from the old seed value) to the new built-in defaults, copies the existing severity for every other
+  row, makes the column `NOT NULL` and adds a `CHECK` constraint. Operator-calibrated rules keep their
+  value in both contexts until each is changed separately.
+- **Core defaults.** `krida-core/src/alert.rs` lowers `peripheral_removed` and `repeated_removals` to
+  `warning` outside a session and adds `AlertKind::default_session_severity`: the five theft/offline
+  kinds above are `critical` during a session, while `session_interrupted`, `session_disconnected`,
+  `session_equipment_missing` and `tamper_suspected` keep their existing values in both contexts.
+- **Engine and session layer.** `alerts::raise` reads the PC's live session after the cooldown check,
+  selects `AlertRuleRecord::severity_for(in_session)`, stores `alerts.session_id`, and audits both the
+  chosen severity and the session id. `sessions::raise_shortfall` and `sessions::reconcile_policy` use
+  the in-session severity and their existing session link. Existing alerts are never re-severitied.
+- **Rule API and dashboard.** `GET /api/v1/alert-rules` returns `session_severity` and
+  `default_session_severity`; `PATCH /api/v1/alert-rules/{kind}` accepts and validates
+  `session_severity` alone or with the other fields and audits it. The settings table shows both
+  severities, `RuleDialog` edits both and the Zod/client contract requires the new fields.
+- **Tests.** Core default tests; `tests/migrations.rs` migration-backfill test over a legacy-shaped
+  table in an isolated schema; `severity_follows_whether_a_customer_session_is_live_and_links_the_alert`
+  in `tests/engine.rs` detaching mice on a rented and an idle PC under the seeded rule; the HTTP rule
+  test extended for both fields/defaults/audit; `session_alerts_use_the_in_session_severity` in
+  `tests/http.rs`; schema/client tests and `RuleDialog.test.tsx`.
+- **Docs.** `DECISIONS.md` (D-077), `ARCHITECTURE.md` (§3.3 and endpoint table), `SECURITY.md`
+  (Stage 06 policy rows), `TESTING_STRATEGY.md` (§6.10), `PROJECT_ROADMAP.md` (Stage 06 functional
+  criteria), `README.md` and this status document (§2, §8.7, §18, §19, §20, §33). The §19 row was
+  removed.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Core default tests | **Passed** | `cargo test -p krida-core alert`; 7 tests passed |
+| Targeted migration test | **Passed** | `cargo test -p krida-server --features integration --test migrations` with `KRIDA_TEST_DATABASE_URL`; 0.20 s |
+| Targeted engine context test | **Passed** | `cargo test -p krida-server --features integration --test engine severity_follows` with `KRIDA_TEST_DATABASE_URL`; 0.87 s |
+| Targeted HTTP session-alert test | **Passed** | `cargo test -p krida-server --features integration --test http session_alerts_use` with `KRIDA_TEST_DATABASE_URL` in the workspace run below; the rule test also passed there |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 423 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 125 core (up from 124), 94 server unit (2 ignored), 19 engine (up from 18), 58 http (up from 57), 1 migration, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0, 1 m 26 s |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 16 files, 155 tests; JS 207.8 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | Schema/client/dialog tests added; gate run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors; all changed UTF-8 files decoded cleanly with no replacement character or mojibake sequence |
+| Migration applied to a full populated production-sized database | **Not tested** | 0009 is applied on every fresh integration schema and tested against a legacy-shaped `alert_rules` table; no pre-existing venue dump exists on this host |
+| Browser-level check of the widened settings table and dialog | **Not tested** | Contract and `RuleDialog` tests run in jsdom with a mocked API client; no browser run was driven for this scope |
+| Physical session/removal timing race at the boundary | **Not tested** | The engine test uses a real PostgreSQL sweep; a session starting or ending between the condition observation and insert was not driven |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- An untouched venue upgrading through 0009 adopts the new lower outside-session default for
+  `peripheral_removed` and `repeated_removals`; an operator relying on the old always-critical default
+  must set `severity` to `critical` explicitly. Operator-calibrated rules keep their existing value in
+  both contexts until each is changed.
+- The context is chosen when an alert is created from the session row at that moment; existing open
+  alerts are not re-severitied when a session starts or ends, and a session boundary race was not
+  driven.
+- The session lookup adds one query to alert creation after cooldown suppression; no latency
+  measurement was made for this scope.
+- The migration test applies 0009 to a minimal legacy-shaped table in an isolated schema rather than a
+  populated production dump; existing-venue upgrade behaviour is therefore verified at the SQL
+  transformation level only.
+- The UI tests run in jsdom against a mocked API and do not replace a browser/assistive-technology pass
+  of the widened settings table.
+- No new dependency or protocol frame was added; `Cargo.lock` is unchanged and the pre-existing ignored
+  tests and triaged `cargo audit` advisories are unchanged by this scope.

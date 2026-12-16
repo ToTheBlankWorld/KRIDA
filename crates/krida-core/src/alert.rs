@@ -86,15 +86,38 @@ impl AlertKind {
         Self::SessionEquipmentMissing,
     ];
 
-    /// The severity this kind of alert is raised at.
+    /// The severity this kind of alert is raised at outside a customer session.
     #[must_use]
     pub const fn default_severity(self) -> Severity {
         match self {
-            Self::PeripheralRemoved => Severity::Critical,
-            Self::RepeatedRemovals => Severity::Critical,
+            Self::PeripheralRemoved => Severity::Warning,
+            Self::RepeatedRemovals => Severity::Warning,
             Self::UnknownDevice => Severity::Warning,
             Self::PcOffline => Severity::Warning,
             Self::PeripheralMoved => Severity::Warning,
+            Self::TamperSuspected => Severity::Critical,
+            Self::SessionInterrupted => Severity::Warning,
+            Self::SessionDisconnected => Severity::Critical,
+            Self::SessionEquipmentMissing => Severity::Warning,
+        }
+    }
+
+    /// The severity this kind of alert is raised at while a customer session is
+    /// live on the PC.
+    ///
+    /// A missing peripheral or an offline machine during a paid rental is more
+    /// urgent than the same observation on an idle bench, so those kinds default
+    /// higher inside a session while the outside default stays lower (D-077).
+    /// The session's own alerts already happen inside one and keep their
+    /// existing severity.
+    #[must_use]
+    pub const fn default_session_severity(self) -> Severity {
+        match self {
+            Self::PeripheralRemoved => Severity::Critical,
+            Self::RepeatedRemovals => Severity::Critical,
+            Self::UnknownDevice => Severity::Critical,
+            Self::PcOffline => Severity::Critical,
+            Self::PeripheralMoved => Severity::Critical,
             Self::TamperSuspected => Severity::Critical,
             Self::SessionInterrupted => Severity::Warning,
             Self::SessionDisconnected => Severity::Critical,
@@ -236,14 +259,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn theft_class_alerts_are_critical() {
+    fn theft_class_alerts_are_critical_in_session_and_lower_outside() {
         assert_eq!(
             AlertKind::PeripheralRemoved.default_severity(),
+            Severity::Warning
+        );
+        assert_eq!(
+            AlertKind::PeripheralRemoved.default_session_severity(),
             Severity::Critical
         );
         assert_eq!(
             AlertKind::UnknownDevice.default_severity(),
             Severity::Warning
+        );
+        assert_eq!(
+            AlertKind::UnknownDevice.default_session_severity(),
+            Severity::Critical
         );
         // Losing a customer's machine is an interruption first and a
         // disconnection only once the grace period has passed.
@@ -252,9 +283,23 @@ mod tests {
             Severity::Warning
         );
         assert_eq!(
+            AlertKind::SessionInterrupted.default_session_severity(),
+            Severity::Warning
+        );
+        assert_eq!(
             AlertKind::SessionDisconnected.default_severity(),
             Severity::Critical
         );
+    }
+
+    #[test]
+    fn every_kind_has_an_in_session_default() {
+        for kind in AlertKind::ALL {
+            // Both values must be valid severity codes, so the settings screen
+            // can always show a default beside the live value.
+            assert!(Severity::from_code(kind.default_severity().code()).is_some());
+            assert!(Severity::from_code(kind.default_session_severity().code()).is_some());
+        }
     }
 
     #[test]

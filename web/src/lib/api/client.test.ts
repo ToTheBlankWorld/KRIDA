@@ -151,6 +151,40 @@ describe("api client", () => {
     expect(JSON.parse(init.body as string)).toEqual({ label: "Floor 2 – PC-12", hours: 48 });
   });
 
+  it("sends both session contexts when updating an alert rule", async () => {
+    const fetchMock = stubFetch(() =>
+      respond(200, {
+        kind: "peripheral_removed",
+        title: "Peripheral removed",
+        severity: "info",
+        session_severity: "warning",
+        default_severity: "warning",
+        default_session_severity: "critical",
+        verification_secs: 5,
+        cooldown_secs: 60,
+        enabled: true,
+        updated_at: "2026-12-16T10:00:00Z",
+      }),
+    );
+    await api.updateAlertRule("peripheral_removed", {
+      severity: "info",
+      sessionSeverity: "warning",
+      verificationSecs: 5,
+      cooldownSecs: 60,
+      enabled: true,
+    });
+    const [input, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(input).toBe("/api/v1/alert-rules/peripheral_removed");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body as string)).toEqual({
+      severity: "info",
+      session_severity: "warning",
+      verification_secs: 5,
+      cooldown_secs: 60,
+      enabled: true,
+    });
+  });
+
   it("reports a taken email as the server's refusal", async () => {
     stubFetch(() =>
       respond(409, { code: "email_taken", message: "An account with that email already exists." }),

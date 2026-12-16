@@ -207,6 +207,7 @@ async fn set_rule(db: &Db, kind: AlertKind, severity: &str, verification: i32, c
         kind.code(),
         store::AlertRuleUpdate {
             severity: Some(severity),
+            session_severity: None,
             verification_secs: Some(verification),
             cooldown_secs: Some(cooldown),
             enabled: Some(true),
@@ -432,6 +433,7 @@ async fn acknowledgement_records_actor_and_reason_and_cannot_repeat() {
         &db.pool,
         pc,
         Some(device),
+        None,
         AlertKind::PeripheralRemoved.code(),
         "critical",
         "gone",
@@ -682,6 +684,86 @@ async fn severity_comes_from_the_rule_not_the_agent_payload() {
             .await
             .expect("severity");
     assert_eq!(severity, "warning");
+}
+
+#[tokio::test]
+async fn severity_follows_whether_a_customer_session_is_live_and_links_the_alert() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let db = Db::new(&base).await;
+    let rented = enrol(&db.pool, "PC-RENTED").await;
+    let idle = enrol(&db.pool, "PC-IDLE").await;
+    let rented_mouse = snapshot("serial:MS-RENT", DeviceCategory::Mouse, "Rented Mouse");
+    let idle_mouse = snapshot("serial:MS-IDLE", DeviceCategory::Mouse, "Idle Mouse");
+    let rented_device = attach(&db.pool, rented, &rented_mouse).await;
+    let idle_device = attach(&db.pool, idle, &idle_mouse).await;
+
+    let session = store::create_customer_session(&db.pool, rented, "Table 7", None, None, &[])
+        .await
+        .expect("session")
+        .expect("no conflict on a free PC");
+
+    // Compress only the verification window; both severity values stay at
+    // the seeded defaults so the test exercises the real out-of-the-box rule.
+    store::update_alert_rule(
+        &db.pool,
+        AlertKind::PeripheralRemoved.code(),
+        store::AlertRuleUpdate {
+            verification_secs: Some(0),
+            cooldown_secs: Some(0),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("rule");
+
+    detach(&db.pool, rented_device).await;
+    detach(&db.pool, idle_device).await;
+    engine::sweep(&db.state).await.expect("sweep");
+
+    let rented_alert: (String, Option<String>) = sqlx::query_as(
+        "SELECT severity, session_id::text FROM alerts \
+         WHERE pc_id = $1 AND kind = 'peripheral_removed'",
+    )
+    .bind(rented.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("rented alert");
+    assert_eq!(
+        rented_alert.0, "critical",
+        "a removal during a paid session uses the in-session rule"
+    );
+    assert_eq!(
+        rented_alert.1,
+        Some(session.id.to_string()),
+        "the alert records which session was live"
+    );
+
+    let idle_alert: (String, Option<String>) = sqlx::query_as(
+        "SELECT severity, session_id::text FROM alerts \
+         WHERE pc_id = $1 AND kind = 'peripheral_removed'",
+    )
+    .bind(idle.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("idle alert");
+    assert_eq!(
+        idle_alert.0, "warning",
+        "the same removal on an idle PC uses the lower default"
+    );
+    assert_eq!(idle_alert.1, None, "no session was live on the idle PC");
+
+    let audited: (String, Option<String>) = sqlx::query_as(
+        "SELECT metadata->>'severity', metadata->>'session_id' FROM audit_log \
+         WHERE action = 'alert.created' AND metadata->>'pc_id' = $1",
+    )
+    .bind(rented.to_string())
+    .fetch_one(&db.pool)
+    .await
+    .expect("alert audit");
+    assert_eq!(audited.0, "critical");
+    assert_eq!(audited.1, Some(session.id.to_string()));
 }
 
 #[tokio::test]

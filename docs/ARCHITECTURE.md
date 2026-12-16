@@ -301,6 +301,16 @@ entry points and one policy source:
 - `alerts::reconcile` is called by the sweep for the rules that need time rather than an event.
 - Every severity, verification window and cooldown is read from `alert_rules` (D-035). The agent never
   sends a severity and the server never derives one from a payload.
+- Each rule stores two severities (D-077): `severity` when no customer session is live on the PC and
+  `session_severity` when one is. When an alert is raised the engine reads the PC's live session, picks
+  the matching severity, and records that session id on the alert and in its audit metadata. Changing
+  a rule or starting/ending a session never rewrites alerts that already exist.
+
+Built-in severities outside / during a session: `peripheral_removed`, `repeated_removals`,
+`unknown_device`, `pc_offline` and `peripheral_moved` are `warning` / `critical`; `tamper_suspected`
+and `session_disconnected` are `critical` in both; `session_interrupted` and
+`session_equipment_missing` are `warning` in both. An operator-calibrated rule keeps its value in both
+contexts until each is changed separately.
 
 | Rule | Trigger | Window / cooldown | Dedupe |
 | --- | --- | --- | --- |
@@ -616,8 +626,8 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 | POST | `/api/v1/inventory/{id}/unassign` | Back to stock |
 | POST | `/api/v1/inventory/{id}/retire` | Requires the unit to be unassigned (`asset_assigned`); never deletes |
 | POST | `/api/v1/inventory/{id}/restore` | Retired → in stock |
-| GET | `/api/v1/alert-rules` | Every rule with its live value and the built-in default |
-| PATCH | `/api/v1/alert-rules/{kind}` | Owner only; validated against the same bounds as the `CHECK` constraints; audited |
+| GET | `/api/v1/alert-rules` | Every rule with both live values (`severity`, `session_severity`) and both built-in defaults |
+| PATCH | `/api/v1/alert-rules/{kind}` | Owner only; validates both severity fields and the window bounds against the same `CHECK` constraints; audited with both values |
 | GET | `/api/v1/events` | `pc_id`, `kind`, `q`, `since`, `until`, `cursor`, `limit`; keyset-paged, with the retention envelope |
 | GET | `/api/v1/events/export` | The same filters, with paging ignored; CSV, capped at 20 000 rows, `export_data` |
 | GET | `/api/v1/pcs/{id}/health` | `range` from a fixed allow-list; the series bucketed server-side, 404 for an unknown PC |

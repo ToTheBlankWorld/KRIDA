@@ -2344,3 +2344,71 @@ truncated one.
   `PROJECT_STATUS.md` §32 record the gate.
 - *Revisit if:* the export cap changes, an endpoint gains a different column count, or streaming
   exports replace the cap.
+
+---
+
+## D-077: Alert rules carry separate severities outside and during a customer session
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** Stage 06 left session-scoped severity blocked because no customer-session domain existed.
+Stage 10 added sessions and linked them to its own alerts, but every event-driven rule still used one
+`severity` per kind. The same peripheral removal therefore looked equally urgent on an idle bench and
+during a paid rental, and an operator could not distinguish "went quiet overnight" from "went quiet
+mid-rental" without changing the rule for everyone. `AlertKind::default_severity()` had kept the old
+shipped values, including `critical` for `peripheral_removed` and `repeated_removals`.
+
+**Decision.**
+
+- Each `alert_rules` row carries two severities: `severity` (no live customer session on the PC) and
+  `session_severity` (a customer session with `ended_at IS NULL` exists on that PC). Migration
+  `0009_session_alert_severity.sql` adds the column, updates untouched seeded rows (`updated_by IS NULL`
+  and still carrying the old seed severity) to the new defaults, copies the existing severity for every
+  remaining row, then makes the column `NOT NULL` with a `CHECK` constraint. Operator-calibrated rules
+  keep their value in both contexts unless the operator changes each context separately; an untouched
+  row whose updating operator was later deleted also keeps a non-seed severity.
+- New built-in defaults: `peripheral_removed`, `repeated_removals`, `unknown_device`, `pc_offline` and
+  `peripheral_moved` are `warning` outside a session and `critical` inside one. `session_interrupted`
+  stays `warning`, `session_disconnected` stays `critical`, `session_equipment_missing` stays
+  `warning`, and `tamper_suspected` stays `critical` in both contexts.
+- `alerts::raise` asks `store::active_session_for_pc` after its cooldown check, picks
+  `AlertRuleRecord::severity_for(in_session)`, records the live session id in `alerts.session_id`, and
+  includes `session_id` in the `alert.created` audit metadata. An alert created with the same dedupe key
+  before a session started stays open and keeps the severity it was created with, matching the rule
+  that changing policy never rewrites existing alerts. The session layer's own shortfall and policy
+  alerts use the in-session severity and remain linked to their session.
+- `GET /api/v1/alert-rules` returns `severity` and `session_severity` with `default_severity` and
+  `default_session_severity`. `PATCH /api/v1/alert-rules/{kind}` accepts `session_severity`, validates
+  both severities against the same values, audits both values and accepts `session_severity` alone.
+- The dashboard settings table shows both columns, and `RuleDialog` edits both contexts; the dialog
+  description states the built-in pair. Zod schemas and the API client require the two new fields.
+- Tests cover the core defaults, migration backfill and constraint (isolated schema with legacy rows),
+  engine behaviour for the same removal on a rented and an idle PC plus the linked session and audit
+  fields, HTTP rule persistence/validation/audit, the session-equipment shortfall using the in-session
+  severity, the schema boundary and the rule dialog.
+
+**Consequences.**
+
+- *Positive:* a removal or offline PC during a live rental pages as `critical` by default while the same
+  event outside a session stays `warning`, without duplicating rules or asking the agent for context.
+- *Positive:* every alert now records the session that was live when it was raised, and the rule API
+  and UI expose both contexts with their built-in defaults.
+- *Negative:* an untouched venue upgrading through 0009 adopts the lower outside-session default for
+  `peripheral_removed` and `repeated_removals`; an operator that relied on the old always-critical
+  behavior must set `severity` back to `critical` explicitly. This is a deliberate default change, not a
+  silent per-kind override. The session lookup adds one database query only to alert creation, after
+  cooldown suppression.
+- *Negative:* a session that ends between the alert's condition being observed and the alert being
+  raised is treated according to the row state at creation time; the engine does not retroactively
+  re-severity an alert when a session starts or ends.
+- *Tested:* `theft_class_alerts_are_critical_in_session_and_lower_outside`,
+  `every_kind_has_an_in_session_default`,
+  `session_severity_migration_updates_untouched_seeds_and_keeps_calibrated_rules`,
+  `severity_follows_whether_a_customer_session_is_live_and_links_the_alert`,
+  `session_alerts_use_the_in_session_severity`,
+  `alert_rules_are_data_and_changing_one_needs_settings_permission`,
+  `requires_both_session_contexts_on_an_alert_rule`,
+  `sends both session contexts when updating an alert rule`, and the `RuleDialog` tests;
+  `TESTING_STRATEGY.md` section 6.10 and `PROJECT_STATUS.md` section 33 record the gate.
+- *Revisit if:* a venue needs more than two session contexts, rules gain a per-rule time window, or a
+  schema change makes the untouched-seed predicate unreliable for a fresh migration.

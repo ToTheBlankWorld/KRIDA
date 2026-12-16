@@ -316,6 +316,7 @@ async fn list_rules(
 #[derive(Debug, Deserialize)]
 struct RuleUpdate {
     severity: Option<String>,
+    session_severity: Option<String>,
     verification_secs: Option<i32>,
     cooldown_secs: Option<i32>,
     enabled: Option<bool>,
@@ -333,22 +334,26 @@ async fn update_rule(
         return Err(ApiError::NotFound);
     }
     if body.severity.is_none()
+        && body.session_severity.is_none()
         && body.verification_secs.is_none()
         && body.cooldown_secs.is_none()
         && body.enabled.is_none()
     {
         return Err(ApiError::invalid(
             "nothing_to_change",
-            "Send at least one of severity, verification_secs, cooldown_secs or enabled.",
+            "Send at least one of severity, session_severity, verification_secs, cooldown_secs or enabled.",
         ));
     }
-    if let Some(code) = &body.severity
-        && Severity::from_code(code).is_none()
+    for code in [&body.severity, &body.session_severity]
+        .into_iter()
+        .flatten()
     {
-        return Err(ApiError::invalid(
-            "invalid_severity",
-            "Severity must be info, warning or critical.",
-        ));
+        if Severity::from_code(code).is_none() {
+            return Err(ApiError::invalid(
+                "invalid_severity",
+                "Severity must be info, warning or critical.",
+            ));
+        }
     }
     // The bounds mirror the CHECK constraints in migration 0004. Rejecting here
     // gives the operator a message instead of a constraint violation.
@@ -376,6 +381,7 @@ async fn update_rule(
         &kind,
         store::AlertRuleUpdate {
             severity: body.severity.as_deref(),
+            session_severity: body.session_severity.as_deref(),
             verification_secs: body.verification_secs,
             cooldown_secs: body.cooldown_secs,
             enabled: body.enabled,
@@ -396,6 +402,7 @@ async fn update_rule(
         }),
         &json!({
             "severity": updated.severity,
+            "session_severity": updated.session_severity,
             "verification_secs": updated.verification_secs,
             "cooldown_secs": updated.cooldown_secs,
             "enabled": updated.enabled,
@@ -408,14 +415,16 @@ async fn update_rule(
     Ok(Json(rule_json(&updated)))
 }
 
-/// Renders a rule for the wire, with the built-in default beside the value in
+/// Renders a rule for the wire, with the built-in defaults beside the values in
 /// force so an operator can see what they changed.
 fn rule_json(rule: &store::AlertRuleRecord) -> serde_json::Value {
     json!({
         "kind": rule.kind,
         "title": AlertKind::from_code(&rule.kind).map(AlertKind::title),
         "severity": rule.severity,
+        "session_severity": rule.session_severity,
         "default_severity": AlertKind::from_code(&rule.kind).map(|kind| kind.default_severity().code()),
+        "default_session_severity": AlertKind::from_code(&rule.kind).map(|kind| kind.default_session_severity().code()),
         "verification_secs": rule.verification_secs,
         "cooldown_secs": rule.cooldown_secs,
         "enabled": rule.enabled,

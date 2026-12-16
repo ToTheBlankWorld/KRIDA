@@ -1109,6 +1109,7 @@ async fn seed_alert(harness: &Harness, pc_id: &str, key: &str) -> String {
         &harness.pool,
         pc_id.parse().expect("pc id"),
         None,
+        None,
         "peripheral_removed",
         "critical",
         "Test Keyboard was disconnected and has not returned",
@@ -1286,8 +1287,10 @@ async fn alert_rules_are_data_and_changing_one_needs_settings_permission() {
         .iter()
         .find(|rule| rule["kind"] == "peripheral_removed")
         .expect("removal rule");
-    assert_eq!(removal["severity"], "critical");
-    assert_eq!(removal["default_severity"], "critical");
+    assert_eq!(removal["severity"], "warning");
+    assert_eq!(removal["session_severity"], "critical");
+    assert_eq!(removal["default_severity"], "warning");
+    assert_eq!(removal["default_session_severity"], "critical");
 
     // A technician may acknowledge alerts but not change venue policy.
     let hash = hash_password(PASSWORD).expect("hash");
@@ -1324,16 +1327,23 @@ async fn alert_rules_are_data_and_changing_one_needs_settings_permission() {
         "PATCH",
         "/api/v1/alert-rules/peripheral_removed",
         Some(&cookie),
-        Some(json!({ "severity": "info", "verification_secs": 5, "cooldown_secs": 60 })),
+        Some(json!({
+            "severity": "info",
+            "session_severity": "warning",
+            "verification_secs": 5,
+            "cooldown_secs": 60
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["severity"], "info");
+    assert_eq!(body["session_severity"], "warning");
     assert_eq!(body["verification_secs"], 5);
 
     // Invalid values are refused with a message, not a constraint violation.
     for (body, code) in [
         (json!({ "severity": "urgent" }), "invalid_severity"),
+        (json!({ "session_severity": "urgent" }), "invalid_severity"),
         (json!({ "verification_secs": 7200 }), "invalid_verification"),
         (json!({ "cooldown_secs": -1 }), "invalid_cooldown"),
         (json!({}), "nothing_to_change"),
@@ -1349,6 +1359,18 @@ async fn alert_rules_are_data_and_changing_one_needs_settings_permission() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
         assert_eq!(response["code"], code);
     }
+
+    let (status, body, _) = send(&app, "GET", "/api/v1/alert-rules", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved = body["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .find(|rule| rule["kind"] == "peripheral_removed")
+        .expect("saved rule");
+    assert_eq!(saved["severity"], "info");
+    assert_eq!(saved["session_severity"], "warning");
+    assert_eq!(saved["verification_secs"], 5);
 
     let (status, _, _) = send(
         &app,
@@ -1366,6 +1388,14 @@ async fn alert_rules_are_data_and_changing_one_needs_settings_permission() {
             .await
             .expect("audit");
     assert_eq!(audited, 1);
+    let metadata: Value = sqlx::query_scalar(
+        "SELECT metadata FROM audit_log WHERE action = 'alert_rule.updated' LIMIT 1",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("audit metadata");
+    assert_eq!(metadata["severity"], "info");
+    assert_eq!(metadata["session_severity"], "warning");
 }
 
 #[tokio::test]
@@ -2467,6 +2497,7 @@ async fn seed_typed_alert(
     store::create_alert_with_evidence(
         &harness.pool,
         pc_id.parse().expect("pc id"),
+        None,
         None,
         kind,
         severity,
@@ -4541,6 +4572,70 @@ async fn ending_a_session_reconciles_the_desk_and_raises_the_shortfall_alert() {
             .contains("KB-02"),
         "the alert names the missing unit: {body}"
     );
+}
+
+#[tokio::test]
+async fn session_alerts_use_the_in_session_severity() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-02B").await;
+
+    register_asset(&app, &owner, &pc_id, "KB-01", "KB-01-SN").await;
+    let keyboard = attach_device(&harness, &pc_id, "KB-01-SN").await;
+
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/alert-rules/session_equipment_missing",
+        Some(&owner),
+        Some(json!({ "session_severity": "critical" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["severity"], "warning", "outside-session default stays");
+    assert_eq!(body["session_severity"], "critical", "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 8 - Cy" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session_id = body["id"].as_str().expect("session id").to_owned();
+
+    store::set_device_presence(&harness.pool, keyboard, false)
+        .await
+        .expect("absence");
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/sessions/{session_id}/end"),
+        Some(&owner),
+        Some(json!({ "reason": "operator_ended" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/sessions/{session_id}"),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let alerts = body["alerts"].as_array().expect("alerts");
+    assert_eq!(alerts.len(), 1, "{body}");
+    assert_eq!(alerts[0]["kind"], "session_equipment_missing");
+    assert_eq!(alerts[0]["severity"], "critical", "{body}");
 }
 
 #[tokio::test]

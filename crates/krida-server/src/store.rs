@@ -1969,8 +1969,10 @@ pub fn evidence_tier(code: &str) -> IdentityTier {
 pub struct AlertRuleRecord {
     /// Rule kind, matching [`krida_core::alert::AlertKind::code`].
     pub kind: String,
-    /// Severity code applied when the rule fires.
+    /// Severity code applied when the rule fires outside a customer session.
     pub severity: String,
+    /// Severity code applied when the rule fires during a live customer session.
+    pub session_severity: String,
     /// Seconds a removal must persist before its alert is raised.
     pub verification_secs: i32,
     /// Seconds after the previous alert in which the same cause is not re-raised.
@@ -1981,11 +1983,27 @@ pub struct AlertRuleRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+impl AlertRuleRecord {
+    /// The severity this rule applies in the given session context.
+    ///
+    /// Every alert creation path goes through this choice so the severity and
+    /// the `session_id` linked to the alert can never disagree about context.
+    #[must_use]
+    pub fn severity_for(&self, in_session: bool) -> &str {
+        if in_session {
+            &self.session_severity
+        } else {
+            &self.severity
+        }
+    }
+}
+
 /// Parses a rule row.
 fn alert_rule_from_row(row: &PgRow) -> AlertRuleRecord {
     AlertRuleRecord {
         kind: row.get("kind"),
         severity: row.get("severity"),
+        session_severity: row.get("session_severity"),
         verification_secs: row.get("verification_secs"),
         cooldown_secs: row.get("cooldown_secs"),
         enabled: row.get("enabled"),
@@ -1996,8 +2014,8 @@ fn alert_rule_from_row(row: &PgRow) -> AlertRuleRecord {
 /// Lists every rule, in a stable order.
 pub async fn list_alert_rules(pool: &PgPool) -> anyhow::Result<Vec<AlertRuleRecord>> {
     let rows = sqlx::query(
-        "SELECT kind, severity, verification_secs, cooldown_secs, enabled, updated_at \
-         FROM alert_rules ORDER BY kind ASC",
+        "SELECT kind, severity, session_severity, verification_secs, cooldown_secs, enabled, \
+                updated_at FROM alert_rules ORDER BY kind ASC",
     )
     .fetch_all(pool)
     .await?;
@@ -2007,8 +2025,8 @@ pub async fn list_alert_rules(pool: &PgPool) -> anyhow::Result<Vec<AlertRuleReco
 /// Fetches one rule.
 pub async fn alert_rule(pool: &PgPool, kind: &str) -> anyhow::Result<Option<AlertRuleRecord>> {
     let row = sqlx::query(
-        "SELECT kind, severity, verification_secs, cooldown_secs, enabled, updated_at \
-         FROM alert_rules WHERE kind = $1",
+        "SELECT kind, severity, session_severity, verification_secs, cooldown_secs, enabled, \
+                updated_at FROM alert_rules WHERE kind = $1",
     )
     .bind(kind)
     .fetch_optional(pool)
@@ -2019,8 +2037,10 @@ pub async fn alert_rule(pool: &PgPool, kind: &str) -> anyhow::Result<Option<Aler
 /// A partial change to a rule. `None` leaves the stored value alone.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AlertRuleUpdate<'a> {
-    /// New severity code.
+    /// New severity code outside a customer session.
     pub severity: Option<&'a str>,
+    /// New severity code during a live customer session.
+    pub session_severity: Option<&'a str>,
     /// New verification window.
     pub verification_secs: Option<i32>,
     /// New cooldown.
@@ -2040,16 +2060,19 @@ pub async fn update_alert_rule(
     let row = sqlx::query(
         "UPDATE alert_rules SET \
              severity = COALESCE($2::text, severity), \
-             verification_secs = COALESCE($3::int, verification_secs), \
-             cooldown_secs = COALESCE($4::int, cooldown_secs), \
-             enabled = COALESCE($5::boolean, enabled), \
+             session_severity = COALESCE($3::text, session_severity), \
+             verification_secs = COALESCE($4::int, verification_secs), \
+             cooldown_secs = COALESCE($5::int, cooldown_secs), \
+             enabled = COALESCE($6::boolean, enabled), \
              updated_at = now(), \
-             updated_by = $6 \
+             updated_by = $7 \
          WHERE kind = $1 \
-         RETURNING kind, severity, verification_secs, cooldown_secs, enabled, updated_at",
+         RETURNING kind, severity, session_severity, verification_secs, cooldown_secs, enabled, \
+                   updated_at",
     )
     .bind(kind)
     .bind(update.severity)
+    .bind(update.session_severity)
     .bind(update.verification_secs)
     .bind(update.cooldown_secs)
     .bind(update.enabled)
@@ -2146,6 +2169,7 @@ pub async fn create_alert_with_evidence(
     pool: &PgPool,
     pc_id: PcId,
     device_id: Option<DeviceId>,
+    session_id: Option<CustomerSessionId>,
     kind: &str,
     severity: &str,
     detail: &str,
@@ -2153,14 +2177,16 @@ pub async fn create_alert_with_evidence(
     event_id: Option<EventId>,
 ) -> anyhow::Result<Option<AlertId>> {
     let row = sqlx::query(
-        "INSERT INTO alerts (id, pc_id, device_id, kind, severity, state, detail, dedupe_key, event_id) \
-         VALUES ($1, $2, $3, $4, $5, 'open', $6, $7, $8) \
+        "INSERT INTO alerts \
+             (id, pc_id, device_id, session_id, kind, severity, state, detail, dedupe_key, event_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9) \
          ON CONFLICT (dedupe_key) WHERE state <> 'resolved' AND dedupe_key IS NOT NULL DO NOTHING \
          RETURNING id",
     )
     .bind(AlertId::new().as_uuid())
     .bind(pc_id.as_uuid())
     .bind(device_id.map(DeviceId::as_uuid))
+    .bind(session_id.map(CustomerSessionId::as_uuid))
     .bind(kind)
     .bind(severity)
     .bind(detail)
@@ -2173,10 +2199,10 @@ pub async fn create_alert_with_evidence(
 
 /// Raises an alert that records the customer session it happened during.
 ///
-/// A separate function from [`create_alert_with_evidence`] rather than another
-/// argument on it: the session columns only apply to the three alert kinds the
-/// session layer raises, and every other call site would otherwise pass a
-/// meaningless `None` in a nine-argument list.
+/// Unlike [`create_alert_with_evidence`], this path links no device event: the
+/// session layer's alerts are justified by the desk check or the policy sweep,
+/// not by a single stored event. The caller chooses the session-scoped severity
+/// before calling so the rule read and the alert row agree.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_session_alert(
     pool: &PgPool,

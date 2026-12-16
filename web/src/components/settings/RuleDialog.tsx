@@ -43,6 +43,7 @@ export function RuleDialog({
 }) {
   const queryClient = useQueryClient();
   const [severity, setSeverity] = useState<Severity>(rule.severity);
+  const [sessionSeverity, setSessionSeverity] = useState<Severity>(rule.session_severity);
   const [verification, setVerification] = useState(String(rule.verification_secs));
   const [cooldown, setCooldown] = useState(String(rule.cooldown_secs));
   const [enabled, setEnabled] = useState(rule.enabled);
@@ -55,6 +56,7 @@ export function RuleDialog({
     mutationFn: () =>
       api.updateAlertRule(rule.kind, {
         severity,
+        sessionSeverity,
         verificationSecs: verificationSecs ?? rule.verification_secs,
         cooldownSecs: cooldownSecs ?? rule.cooldown_secs,
         enabled,
@@ -81,9 +83,9 @@ export function RuleDialog({
       }}
       title={`${rule.title ?? rule.kind} rule`}
       description={
-        rule.default_severity === null
+        rule.default_severity === null || rule.default_session_severity === null
           ? "How this alert kind behaves at this venue."
-          : `The built-in severity for this kind is ${rule.default_severity}.`
+          : `Built-in severity: ${rule.default_severity} outside a session, ${rule.default_session_severity} during one.`
       }
       footer={
         <>
@@ -112,16 +114,37 @@ export function RuleDialog({
           }
         }}
       >
-        <Field label="Severity" description="The severity a new alert of this kind is created with.">
+        <Field
+          label="Severity outside a session"
+          description="The severity a new alert of this kind is created with when no customer session is running on the PC."
+        >
           {({ id, describedBy }) => (
             <Select
               id={id}
               describedBy={describedBy}
-              label="Severity"
+              label="Severity outside a session"
               size="md"
               className="w-full"
               value={severity}
               onChange={setSeverity}
+              options={SEVERITIES}
+            />
+          )}
+        </Field>
+
+        <Field
+          label="Severity during a session"
+          description="The severity a new alert of this kind is created with while a customer session is live on the PC."
+        >
+          {({ id, describedBy }) => (
+            <Select
+              id={id}
+              describedBy={describedBy}
+              label="Severity during a session"
+              size="md"
+              className="w-full"
+              value={sessionSeverity}
+              onChange={setSessionSeverity}
               options={SEVERITIES}
             />
           )}

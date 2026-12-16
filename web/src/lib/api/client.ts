@@ -589,6 +589,7 @@ export const api = {
     kind: string,
     input: {
       severity?: string;
+      sessionSeverity?: string;
       verificationSecs?: number;
       cooldownSecs?: number;
       enabled?: boolean;
@@ -598,6 +599,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({
         severity: input.severity,
+        session_severity: input.sessionSeverity,
         verification_secs: input.verificationSecs,
         cooldown_secs: input.cooldownSecs,
         enabled: input.enabled,

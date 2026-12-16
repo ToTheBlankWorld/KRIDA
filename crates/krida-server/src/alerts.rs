@@ -390,12 +390,21 @@ async fn raise(
         return Ok(None);
     }
 
+    // A live customer session changes which severity row applies and is recorded
+    // on the alert, so "who was sitting there" survives even for event-driven
+    // alerts rather than only the session layer's own three kinds.
+    let active_session = store::active_session_for_pc(&state.db, pc_id).await?;
+    let in_session = active_session.is_some();
+    let severity = rule.severity_for(in_session);
+    let session_id = active_session.as_ref().map(|session| session.id);
+
     let created = store::create_alert_with_evidence(
         &state.db,
         pc_id,
         device_id,
+        session_id,
         kind.code(),
-        &rule.severity,
+        severity,
         detail,
         Some(dedupe_key),
         event_id,
@@ -413,9 +422,10 @@ async fn raise(
             }),
             &json!({
                 "kind": kind.code(),
-                "severity": rule.severity,
+                "severity": severity,
                 "pc_id": pc_id,
                 "device_id": device_id,
+                "session_id": session_id,
                 "dedupe_key": dedupe_key,
                 "event_id": event_id,
             }),
@@ -426,7 +436,8 @@ async fn raise(
         debug!(
             %alert_id,
             kind = kind.code(),
-            severity = rule.severity,
+            severity = %severity,
+            in_session,
             "alert raised"
         );
     }

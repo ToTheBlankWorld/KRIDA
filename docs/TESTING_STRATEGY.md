@@ -1024,6 +1024,41 @@ rows; latency at the 20 000-row cap under concurrent load was not measured (the 
 export was 231 ms on debug). It proves the server-side CSV; no browser download of a truncated file was
 driven.
 
+### 6.10 Session-scoped alert severity protocol (post-1.0.0)
+
+**Method.** Four layers, using the real rule rows and schema where the boundary matters:
+
+1. **Core defaults.** `krida-core` unit tests `theft_class_alerts_are_critical_in_session_and_lower_outside`
+   and `every_kind_has_an_in_session_default` pin that `peripheral_removed` is `warning` outside a
+   session and `critical` during one, that the remaining kinds have both defaults, and that both codes
+   parse back to a severity.
+2. **Migration backfill.** `session_severity_migration_updates_untouched_seeds_and_keeps_calibrated_rules`
+   in `crates/krida-server/tests/migrations.rs` creates an isolated schema with the pre-0009
+   `alert_rules` shape, inserts untouched seeds plus an operator-calibrated rule and a non-seed value
+   with `updated_by` NULL, applies `migrations/0009_session_alert_severity.sql` with `raw_sql`, and
+   asserts the new defaults, the preserved calibrated values and that the `CHECK` constraint rejects
+   an invalid severity.
+3. **Engine context and linked session.** `severity_follows_whether_a_customer_session_is_live_and_links_the_alert`
+   in `crates/krida-server/tests/engine.rs` enrols a rented PC and an idle PC, starts a live session on
+   one, detaches both mice and runs a real sweep. It asserts the rented PC's alert is `critical` with
+   `session_id` set to the live session, the idle PC's alert is `warning` with `session_id` NULL, and
+   the `alert.created` audit metadata records the chosen severity and session. The rule's verification
+   and cooldown are shortened through the store while both severities remain at the seeded defaults.
+4. **Session layer, HTTP and dashboard contract.**
+   `session_alerts_use_the_in_session_severity` in `crates/krida-server/tests/http.rs` changes
+   `session_equipment_missing` to a different in-session severity through `PATCH /alert-rules`, runs a
+   real session start/end with missing equipment and asserts the shortfall alert uses the in-session
+   value. `alert_rules_are_data_and_changing_one_needs_settings_permission` asserts both fields,
+   default values, persistence, rejection of an invalid `session_severity` and both audit fields. On
+   the dashboard, `schemas.test.ts`, `client.test.ts` and `RuleDialog.test.tsx` assert the required
+   fields, the PATCH body and the dialog showing/editing both contexts.
+
+**Limitations.** The engine test uses the debug build, loopback and real PostgreSQL through the
+in-process sweep; it does not exercise a physical PC or a session boundary race (a session starting or
+ending between the condition check and alert insertion). The migration test applies 0009 to a minimal
+legacy table, not to a populated production-sized dump. The dialog test uses a mocked API client; no
+browser was driven to check the widened settings table.
+
 ---
 
 ## 7. Test data
