@@ -43,7 +43,7 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). 125 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). 88 unit tests, 19 engine, 58 HTTP, 5 security and 1 migration integration test |
+| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). 104 unit tests (2 ignored), 19 engine, 58 HTTP, 5 security and 1 migration integration test |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077). 155 unit tests across 16 files; gated typecheck, lint, build and bundle budget |
 | Database | Nine migrations apply cleanly from empty to a working schema |
@@ -2238,9 +2238,9 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     property; the CLI reports `outbox_unavailable` rather than an empty queue.
 19. **The venue CA is a manual, single-host secret.** `krida-server init` writes the CA key beside the
     certificate, tightens its ACL to Administrators, SYSTEM and owner rights, and applies no passphrase;
-    no rotation procedure beyond re-enrolment is built. A venue CA key is the trust anchor for every
-    agent in the venue, so custody of the host is a deployment obligation that the product does not yet
-    help with (D-032).
+    custody of the host is a deployment obligation that the product does not yet help with (D-032).
+    Post-1.0.0 `rotate-ca`/`retire-ca` replace the CA without fleet re-enrolment (D-078, §34), but
+    distributing the new `venue-ca.pem` and restarting agents/browsers remain manual operator steps.
 20. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the Stage 05 smoke run
     against ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5).
     The Stage 12 load runs under 100 simulated PCs completed with zero failures and zero loss, but no
@@ -2323,9 +2323,9 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     loopback with `localhost`/`127.0.0.1` SANs; DNS/hosts naming, a second machine, switches/firewalls,
     hostname-mismatch and expired-certificate refusal were not driven on a LAN. The Stage 12 transport
     figures remain loopback.
-48. **The server service host is Windows-only and `rotate-server` is unit-tested only.** No Linux service
-    unit exists; the installed-CLI rotation path and its `LocalService` ACL regrant were not run end to
-    end. `server.env` is rewritten by each install.
+48. **The server service host is Windows-only and rotation is unit-tested only.** No Linux service
+    unit exists; the installed-CLI `rotate-server`/`rotate-ca`/`retire-ca` path, service restart and its
+    `LocalService` ACL regrant were not run end to end elevated. `server.env` is rewritten by each install.
 49. **Elevated deployment verification is manual.** The scripts require UAC and a clean machine; they are
     not part of CI, and no unattended path exists.
 50. **`chrono` remains unmaintained under a reviewed ignore.** `cargo audit` still reports the triaged
@@ -2374,6 +2374,12 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     applies unless separately agreed; several venue-requested capabilities (external notifications,
     dashboard user/password administration, mobile app, signing) are explicitly not in v1.0.0 (D-064,
     `SUPPORT.md`).
+63. **CA rollover is operator-driven and has no overlap deadline or fleet inventory.** `rotate-ca` opens
+    a cross-signed overlap and `retire-ca` closes it; the server refuses a second `rotate-ca` until
+    retirement, but nothing tracks which gaming PCs still pin the old root. A PC missed during
+    distribution works until retirement and then fails TLS until it receives the new `venue-ca.pem` and
+    restarts. The loopback handshake tests use the debug build; multi-machine LAN, browser trust-store
+    distribution and the elevated service ACL regrant were not exercised (§34).
 
 ---
 
@@ -2386,7 +2392,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 
 | Item | Severity | Target |
 | --- | --- | --- |
-| Automated venue CA rollover (custody, `rotate-server` and agent re-enrolment documented in `DEPLOYMENT.md` §6) | Medium — replacing the CA still requires fleet re-enrolment | later |
 | `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — neither crate is in the built graph (§7.7) | 04 follow-up |
 | `chrono` migration to clear RUSTSEC-2026-0543 | Low — currently a reviewed `deny.toml` ignore (D-059); no fixed release | later |
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
@@ -2422,8 +2427,9 @@ planned; the residual limits of the in-process limiter are §18.8 and §18.9.
 
 Closed by Stage 13: the dependency-policy decision (`CDLA-Permissive-2.0` allow-listed, `RUSTSEC-2026-0543`
 reviewed ignore, `cargo deny check` passes — D-059) and venue CA custody/leaf-rotation guidance with the
-`rotate-server` command (`DEPLOYMENT.md` §6); automated CA rollover remains open. The remaining items
-originally listed for Stage 13 were outside the installer scope and are carried to Stage 14/15.
+`rotate-server` command (`DEPLOYMENT.md` §6); automated CA rollover remained open at that point and
+was closed post-1.0.0 (§34). The remaining items originally listed for Stage 13 were outside the
+installer scope and are carried to Stage 14/15.
 
 Closed by Stage 14: the reproducible acceptance harness now exists (`scripts/e2e/`) and executed steps 1-13
 with timestamped evidence on the release server, five separate agent runtimes and Edge/Chrome browsers
@@ -2453,8 +2459,10 @@ reconnect guard were removed and verified in §31 (D-075); a release-binary flee
 carries a final `# TRUNCATED` marker row and both endpoints are tested at 20 001 matching rows. Export
 latency at the cap under load remains **Not tested**. Session-scoped alert severity was removed and
 verified in §33 (D-077): rules carry separate outside-session and in-session values, the engine chooses
-from the live session and records it on the alert. The dashboard refresh and accessibility audit are
-recorded in §22.
+from the live session and records it on the alert. Post-1.0.0 venue CA rollover was removed and verified
+in §34 (D-078): `rotate-ca` opens a cross-signed overlap so old- and new-root-pinned agents both
+validate, and `retire-ca` ends old-root trust without re-enrolling the fleet. The dashboard refresh and
+accessibility audit are recorded in §22.
 
 ---
 
@@ -2480,7 +2488,8 @@ next work is the highest-impact open items in §19, in this order:
    session-end race is verified (§30, D-074), dropped TCP with a healthy server and the live-ticket
    reconnect race are covered at the protocol boundary (§31, D-075), capped exports mark a shortened file
    and are tested at 20 001 rows (§32, D-076), session-scoped alert severity is implemented and tested
-   (§33, D-077), and the remaining gaps are the measurement gaps listed in
+   (§33, D-077), venue CA rollover uses a cross-signed overlap with `rotate-ca`/`retire-ca` (§34, D-078),
+   and the remaining gaps are the measurement gaps listed in
    §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
@@ -3273,3 +3282,82 @@ Schema migration 0009, the rule API and the settings UI changed. Decision record
   of the widened settings table.
 - No new dependency or protocol frame was added; `Cargo.lock` is unchanged and the pre-existing ignored
   tests and triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 34. Post-1.0.0 cross-signed venue CA rollover (2026-12-16)
+
+*Not a new stage: closes the §19 "Automated venue CA rollover" item. `rotate-ca` opens a cross-signed
+overlap so agents pinned to the old root and agents given the new root both validate the server;
+`retire-ca` validates the rollover state and ends old-root trust. No database migration, HTTP route or
+dashboard change. Decision record: D-078.*
+
+### What changed
+
+- **PKI commands (`crates/krida-server/src/pki.rs`, `main.rs`).** `rotate_ca`/`rotate-ca` generates a
+  new CA with a distinct random subject (`KRIDA Venue CA <16-hex suffix>`), cross-signs the new CA
+  certificate with the old CA into `venue-ca-cross.pem`, replaces `venue-ca.pem` and `venue-ca.key`
+  with the new root and key, issues a new leaf under the new CA and writes `server.pem` as the leaf
+  followed by the cross-signed CA. It prints old and new CA fingerprints and refuses to run while a
+  rollover exists or when the CA key does not match its certificate. `retire_ca`/`retire-ca` validates
+  the current root, the cross-signed certificate and the server leaf/chain, rewrites `server.pem`
+  leaf-only and removes `venue-ca-cross.pem`; an already-leaf-only chain is accepted so a partial
+  retirement can be re-run. `rotate_server` preserves the cross-signed CA in `server.pem` during an
+  overlap.
+- **Safe replacement.** Every replaced file is staged in the same directory via
+  `write_private`/`write_public`, existing targets are renamed to per-target backups, staged files
+  are renamed into place, failures roll back the backups and temporary files, and backups are deleted
+  only after every target is installed. Rewritten private keys keep the ACL-tightened-before-write
+  discipline and still require the `LocalService` read grant or `install-server.ps1`.
+- **Dependencies.** `x509-parser` with certificate verification became a direct server dependency for
+  rollover structural checks; `reqwest` with rustls blocking support became a server test dependency for
+  pinned-root loopback handshakes. `Cargo.lock` is updated.
+- **Tests.** `pki::tests` now has 17 unit tests, including real `axum_server`/rustls loopback handshakes
+  using `reqwest` clients pinned to one root. They prove old-root and new-root validation during the
+  overlap, unrelated-root rejection, leaf renewal during the overlap, retirement ending old-root trust,
+  leaf-only recovery, refusal of a second rotation, CA-key mismatch refusal, malformed/mismatched
+  rollover state refusal, unknown-intermediate chain refusal, missing-state refusal and staging-failure
+  cleanup.
+- **Docs.** `DECISIONS.md` (D-078), `ARCHITECTURE.md` (§5.3), `SECURITY.md` (§6.2, §12.1),
+  `DEPLOYMENT.md` (§6 runbook, PKI table, custody/backup), `ADMINISTRATION.md` (§8.3 PKI and rollover
+  runbook), `TESTING_STRATEGY.md` (§6.11), `TROUBLESHOOTING.md` (§2, §11), `INSTALLATION.md`,
+  `DEVELOPMENT.md`, `SUPPORT.md`, `VERSIONING.md`, `README.md` and this status document (§2, §18, §19,
+  §20, §34). The §19 row was removed.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0 after fixing one `needless_borrows_for_generic_args` warning in `pki.rs` |
+| `pki::tests` targeted run | **Passed** — 17 passed | `cargo test -p krida-server --lib pki::tests` |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 433 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 125 core, 104 server unit (2 ignored; up from 94), 19 engine, 58 HTTP, 1 migration, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0, 1 m 18 s |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from the added dependencies |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 16 files, 155 tests | No web source changed; gate run against the final tree |
+| CLI smoke (`init` → `rotate-ca` → second `rotate-ca` refused → `retire-ca` → second `retire-ca` refused) | **Passed** | Debug binary in a temporary directory; files after rotate included `venue-ca-cross.pem`, after retire removed it; refusals exited non-zero as expected |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors; all changed UTF-8 files decoded cleanly with no replacement character or mojibake sequence |
+| Performance measurement | **Not applicable** | Startup/administrative PKI command; no request hot path changed and no performance budget applies |
+| Installed-service `rotate-ca`/`retire-ca` flow and `LocalService` ACL regrant | **Blocked** | Unprivileged shell cannot reinstall/restart `KRIDAServer`; the same elevated path is already recorded as blocked in §18.48 and §18.57 |
+| Real multi-machine venue LAN, browser trust-store distribution and physical agent restart after retirement | **Not tested** | Loopback TLS handshakes prove the chain protocol; no second machine, real agent deployment or browser trust-store update was driven in this session |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The rollover is operator-driven: there is no automatic fleet distribution of the new `venue-ca.pem`,
+  no overlap deadline and no inventory of which agents still pin the old root. Operators must back up
+  `pki` before rotation because `venue-ca.key` is replaced; recovery from a mistaken rotation relies on
+  that backup.
+- A second `rotate-ca` is refused until `retire-ca`; multiple concurrent generations and multi-level
+  cross-signing are not supported. A gaming PC missed during distribution fails TLS after retirement
+  until it receives the new root and restarts, without re-enrolling.
+- Rewritten keys/certificates still need the `LocalService` read grant (`install-server.ps1` or manual
+  ACL grant) and the server restart after retirement. That installed-service elevated path was not run
+  here.
+- The handshake tests run on the debug build over loopback with synthetic keys/certificates; they prove
+  rustls/webpki chain validation and structural refusals, not multi-machine LAN, physical hardware or
+  browser trust-store behaviour.
+- `cargo audit` still reports the two pre-existing triaged advisories and the `chrono` warning; the new
+  direct dependencies add no advisory, and `cargo deny check` passes.

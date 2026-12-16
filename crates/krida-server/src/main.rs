@@ -5,6 +5,8 @@
 //! - no arguments — run in the foreground (console/development)
 //! - `init [directory]` — generate the venue CA and server certificate
 //! - `rotate-server [directory]` — issue a new server certificate under the existing venue CA
+//! - `rotate-ca [directory]` — replace the venue CA with a cross-signed overlap
+//! - `retire-ca [directory]` — finish a CA rollover and remove old-root trust
 //! - `service install|uninstall|start|stop|status` — Windows service control
 //! - `service run` — service entry point invoked by the Service Control Manager
 //!
@@ -35,6 +37,8 @@ fn main() -> ExitCode {
         None => run_console(),
         Some("init") => init_venue(arguments.get(1)),
         Some("rotate-server") => rotate_venue_server(arguments.get(1)),
+        Some("rotate-ca") => rotate_venue_ca(arguments.get(1)),
+        Some("retire-ca") => retire_venue_ca(arguments.get(1)),
         Some("service") => handle_service(&arguments[1..]),
         Some(other) => Err(anyhow::anyhow!("unknown command: {other}")),
     };
@@ -280,6 +284,89 @@ fn rotate_venue_server(directory_argument: Option<&String>) -> anyhow::Result<()
     println!("  CA fingerprint : {}", material.ca_fingerprint);
     println!("Names in the certificate: {}", names.join(", "));
     println!("Restart the KRIDA server so it loads the new certificate.");
+    Ok(())
+}
+
+/// Replaces the venue CA with a new root cross-signed by the old one.
+///
+/// The new root is distributed as `venue-ca.pem`; the old root keeps trusting
+/// the server through the cross-signed certificate until `retire-ca` runs.
+#[allow(clippy::print_stdout)]
+fn rotate_venue_ca(directory_argument: Option<&String>) -> anyhow::Result<()> {
+    let directory = directory_argument
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("KRIDA_PKI_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("pki"));
+
+    let names: Vec<String> = match std::env::var("KRIDA_TLS_NAMES") {
+        Ok(raw) => raw
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .collect(),
+        Err(_) => vec!["localhost".to_owned()],
+    };
+
+    let rotation = krida_server::pki::rotate_ca(&directory, &names)?;
+
+    println!("venue CA rotated in {}", rotation.directory.display());
+    println!("  new CA cert         : {}", rotation.ca_path.display());
+    println!("  rollover cert       : {}", rotation.cross_path.display());
+    println!(
+        "  server cert         : {}",
+        rotation.server_cert_path.display()
+    );
+    println!(
+        "  server key          : {}",
+        rotation.server_key_path.display()
+    );
+    println!("  old CA fingerprint  : {}", rotation.old_ca_fingerprint);
+    println!("  new CA fingerprint  : {}", rotation.new_ca_fingerprint);
+    println!("Names in the certificate: {}", names.join(", "));
+    println!();
+    println!(
+        "The server now presents the new leaf followed by the cross-signed CA; agents pinned to either root trust it."
+    );
+    println!(
+        "Distribute the new CA certificate to every gaming PC and owner trust store, replacing the old venue-ca.pem."
+    );
+    println!(
+        "Re-grant LocalService read access to server.pem and server.key (or re-run install-server.ps1), then restart the KRIDA server."
+    );
+    println!(
+        "Run `krida-server retire-ca` once every agent and browser trusts the new CA; agents still pinned to the old root will stop being trusted."
+    );
+    Ok(())
+}
+
+/// Ends a CA rollover by removing the cross-signed certificate and old-root trust.
+#[allow(clippy::print_stdout)]
+fn retire_venue_ca(directory_argument: Option<&String>) -> anyhow::Result<()> {
+    let directory = directory_argument
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("KRIDA_PKI_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("pki"));
+
+    let retirement = krida_server::pki::retire_ca(&directory)?;
+
+    println!(
+        "venue CA rollover retired in {}",
+        retirement.directory.display()
+    );
+    println!("  CA certificate      : {}", retirement.ca_path.display());
+    println!(
+        "  removed rollover cert: {}",
+        retirement.removed_cross_path.display()
+    );
+    println!("  CA fingerprint      : {}", retirement.ca_fingerprint);
+    println!();
+    println!(
+        "server.pem now presents the leaf only; restart the KRIDA server so old-root trust ends, then agents still pinned to the old root fail the handshake until given the new venue-ca.pem."
+    );
+    println!(
+        "Re-grant LocalService read access to server.pem if it was rewritten (or re-run install-server.ps1)."
+    );
     Ok(())
 }
 

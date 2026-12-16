@@ -304,8 +304,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$bundle\scripts\deploy\back
 Remove-Item Env:\PGPASSWORD
 ```
 
-The restore procedure, CA rotation, operator management, retention settings and upgrade runbooks are in
-[ADMINISTRATION.md](ADMINISTRATION.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+The restore procedure, server leaf and CA rotation runbooks, operator management, retention settings
+and upgrade procedures are in [ADMINISTRATION.md](ADMINISTRATION.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 

@@ -42,8 +42,10 @@ does not answer.
    and create objects in its database (migrations run at every start and a failure stops startup). Check
    `pg_hba.conf` uses `scram-sha-256` for loopback and the password in the URL matches.
 5. Confirm the TLS files exist and `LocalService` can read `server.pem` and `server.key`. If
-   `rotate-server` was just run, its new key ACL does not include `LocalService`; re-grant read or re-run
-   `install-server.ps1`, then restart. Check `venue-ca.pem`/`venue-ca.key` were not deleted.
+   `rotate-server`, `rotate-ca` or `retire-ca` was just run, its rewritten key or certificate ACL may not
+   include `LocalService`; re-grant read or re-run `install-server.ps1`, then restart. Check
+   `venue-ca.pem`/`venue-ca.key` were not deleted and that `venue-ca-cross.pem` exists only during a
+   rollover.
 6. Confirm the bind port is free: another process listening on 8443 prevents startup. Check with
    `Get-NetTCPConnection -LocalPort 8443 -State Listen`. Stop the conflicting process or choose another
    port and update the firewall rule via `install-server.ps1`.
@@ -74,6 +76,13 @@ warning; dashboard cannot load.
   KRIDA does not run mDNS.
 - **Certificate expired:** server leaf is valid 2 years and CA 10 years. Inspect with
   `certutil -dump server.pem`; renew the leaf via `rotate-server` without changing the CA.
+- **CA rollover in progress or agents fail after `retire-ca`:** `venue-ca-cross.pem` means `rotate-ca`
+  ran and `retire-ca` has not completed. Old-root-pinned agents continue to validate through the
+  cross-signed CA until retirement; after `retire-ca` and a server restart they fail TLS until the new
+  `venue-ca.pem` is copied to `C:\ProgramData\KRIDA\venue-ca.pem` and `KRIDAAgent` is restarted. Do not
+  re-enrol; do not copy `venue-ca.key` or `server.key` to agents. If `rotate-ca` refuses, it reports a
+  CA/key mismatch, an existing rollover (`run retire-ca first`) or invalid rollover state; stop and
+  diagnose rather than deleting files, and restore the pre-rotation `pki` backup if reverting.
 - **Plaintext HTTP fails:** expected. The server refuses plaintext on a routable bind. Use HTTPS.
 
 ---
@@ -271,13 +280,13 @@ dumps.
   `install-server.ps1`, and restoring the pre-upgrade database backup. Migrations are forward-only;
   do not run old binaries against a database already migrated by a newer version without restoring the
   matching backup.
-- **Agents do not reconnect after server upgrade:** within the same major/protocol version they continue
-  using their credential and pinned CA; no re-enrolment is needed. A credential older than the server's
-  `KRIDA_CREDENTIAL_MAX_AGE_HOURS` ceiling is rotated automatically on the first poll (`401
+- **Agents do not reconnect after server upgrade or CA rotation:** within the same major/protocol version
+  they continue using their credential and pinned CA; no re-enrolment is needed. A credential older than
+  the server's `KRIDA_CREDENTIAL_MAX_AGE_HOURS` ceiling is rotated automatically on the first poll (`401
   credential_expired` → rotation), so a server deployed with a stricter ceiling does not require fleet
-  re-enrolment. If the CA was replaced, agents pin the
-  old CA and will fail TLS; that requires fleet CA redistribution/re-enrolment (not automated). Check
-  certificate SANs and expiry after `rotate-server`.
+  re-enrolment. During a `rotate-ca` overlap, old-root-pinned agents keep working through the cross-signed
+  CA. If agents fail after `retire-ca`, they were not given the new `venue-ca.pem` or not restarted;
+  distribute the new root and restart the agent. Check certificate SANs and expiry after `rotate-server`.
 - **Agent MSI upgrade:** `MajorUpgrade` replaces binary and service; `agent.toml` and `credential.bin`
   are preserved. Verify MSI sidecar before installing. The in-place MSI major-upgrade run has not been
   executed on the reference host (known limitation); test on one PC before rolling out.

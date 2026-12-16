@@ -286,11 +286,14 @@ launch arguments are `service run`, with restart actions at 5 s, 30 s and 60 s a
 enables daily rolling log files via `tracing-appender`; startup failures before logging is initialised are
 appended to `logs\startup-error.log`. `pki.rs` computes the reported SHA-256 fingerprint over the CA
 certificate DER and exposes `rotate_server`, reached via `krida-server rotate-server`, which signs a new
-server leaf and key under the existing CA without touching the CA files. `scripts/deploy/install-server.ps1`
-copies binaries and the dashboard, creates or reuses the venue PKI, applies ACLs, writes `server.env`,
-creates a `LocalSubnet`-scoped firewall rule naming the executable and registers/starts the service;
-`uninstall-server.ps1` reverses it while preserving data unless `-RemoveData` is passed; `verify-ports.ps1`
-asserts the live socket and firewall contract. See [DEPLOYMENT.md](DEPLOYMENT.md).
+server leaf and key under the existing CA without touching the CA files. Post-1.0.0 `rotate_ca` and
+`retire_ca` (`rotate-ca`/`retire-ca`) add a cross-signed overlap: a new root is issued, cross-signed by
+the old CA into `venue-ca-cross.pem`, and presented with the new leaf in `server.pem` until retirement
+removes old-root trust (D-078). `scripts/deploy/install-server.ps1` copies binaries and the dashboard,
+creates or reuses the venue PKI, applies ACLs, writes `server.env`, creates a `LocalSubnet`-scoped
+firewall rule naming the executable and registers/starts the service; `uninstall-server.ps1` reverses it
+while preserving data unless `-RemoveData` is passed; `verify-ports.ps1` asserts the live socket and
+firewall contract. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
 **The alert engine** (`alerts.rs`, driven by `engine.rs`) is not a separate service. There are two
 entry points and one policy source:
@@ -443,8 +446,16 @@ KRIDA runs a small local PKI so that encrypted transport does not depend on inte
   DER so it can be compared with the `venue-ca.pem` delivered to agents.
 - `krida-server rotate-server` (**implemented, unit-tested**) signs a new server leaf and key under the
   existing CA with a new SAN list without touching the CA files or its fingerprint. Enrolled agents keep
-  trusting the same CA; operators must regrant `LocalService` read on the new `server.key` (documented in
-  `DEPLOYMENT.md` §6) or re-run the installer, which reapplies ACLs while reusing the PKI.
+  trusting the same CA; during a CA rollover it preserves the cross-signed CA in `server.pem`. Operators
+  must regrant `LocalService` read on the new `server.key` (documented in `DEPLOYMENT.md` §6) or re-run
+  the installer, which reapplies ACLs while reusing the PKI.
+- `krida-server rotate-ca` and `retire-ca` (**implemented, unit-tested**, post-1.0.0, D-078) replace the
+  venue CA without re-enrolling the fleet. `rotate-ca` generates a new CA with a distinct subject,
+  cross-signs its certificate with the old CA (`venue-ca-cross.pem`), replaces `venue-ca.pem`/`venue-ca.key`
+  with the new root/key and writes `server.pem` as the new leaf plus the cross-signed CA, so old-root and
+  new-root pinned agents both validate the server. `retire-ca` validates the rollover state, rewrites
+  `server.pem` leaf-only and removes the cross file, ending old-root trust. Every replacement is staged
+  with rollback on failure; see [DEPLOYMENT.md](DEPLOYMENT.md) §6 for the two-step runbook.
 - The root CA private key is written only to the server host. `init` creates it empty, tightens its ACL
   to Administrators, SYSTEM and owner rights, and only then writes the key, so it never exists under an
   inherited read permission. It is not passphrase-protected. The deployed `KRIDAServer` service runs as
@@ -461,7 +472,9 @@ KRIDA runs a small local PKI so that encrypted transport does not depend on inte
 - Plain HTTP is available only on loopback.
 - The venue CA publishes no CRL or OCSP responder, so Windows Schannel `curl.exe` needs `--ssl-no-revoke`
   together with `--cacert venue-ca.pem`. Agent revocation is server-side credential revocation, not
-  certificate revocation; replacing the CA re-enrols the fleet.
+  certificate revocation. Replacing the CA uses the cross-signed `rotate-ca`/`retire-ca` overlap so the
+  fleet does not need re-enrolment, only distribution of the new `venue-ca.pem` and an agent restart
+  (D-078).
 
 Rationale and rejected alternatives are recorded in [DECISIONS.md](DECISIONS.md#d-005-tls-with-a-venue-local-ca-instead-of-plain-http-on-the-lan).
 

@@ -435,20 +435,26 @@ The venue PKI lives in `C:\ProgramData\KRIDA-Server\pki`:
 | --- | --- | --- |
 | `venue-ca.pem` | Venue root CA certificate (10-year) | Public; copy only this to agents and owner trust store |
 | `venue-ca.key` | CA private key (no passphrase) | Server host only; Administrators/SYSTEM and owner rights (the provisioning account); not `LocalService`. Back up separately offline |
-| `server.pem` | Server leaf certificate (2-year), signed by venue CA | Public |
+| `venue-ca-cross.pem` | New CA certificate cross-signed by the old CA (present only during a CA rollover) | Server host only; no private key; never copied to agents |
+| `server.pem` | Server certificate chain (2-year leaf, signed by venue CA; followed by the cross-signed CA during a rollover) | Public |
 | `server.key` | Server private key | Server host; readable by owning admins and `LocalService` after install |
 
 - Losing `venue-ca.pem` prevents trust; losing `venue-ca.key` prevents renewing leaves under the CA.
-  Back up the whole `pki` directory encrypted/offline, separate from database backups, with restricted ACL.
+  Back up the whole `pki` directory encrypted/offline (including `venue-ca-cross.pem` during a rollover),
+  separate from database backups, with restricted ACL.
 - Renewing the server leaf or changing SANs without re-enrolling agents: run elevated
   `krida-server.exe rotate-server C:\ProgramData\KRIDA-Server\pki` with `KRIDA_TLS_NAMES` set, then
   re-grant `LocalService` read on `server.pem` and `server.key` (or re-run `install-server.ps1`, which
   reuses the existing PKI and reapplies ACLs) and restart the service. The CA fingerprint stays the same.
-- Replacing the venue CA is **not** automated: every agent pins `venue-ca.pem`, so a new CA requires
-  distributing the new CA certificate and re-enrolling/reconfiguring the whole fleet. Do not delete
-  `venue-ca.key` as a "renewal".
-- Host compromise is CA compromise. Isolate the host, preserve evidence, replace the CA and re-enrol the
-  fleet; revoke affected agent credentials.
+- Replacing the venue CA without re-enrolling the fleet: back up `pki`, then run elevated
+  `krida-server.exe rotate-ca C:\ProgramData\KRIDA-Server\pki` with the full `KRIDA_TLS_NAMES`, reapply
+  `LocalService` read ACLs and restart the service. The new root is in `venue-ca.pem`; old-root-pinned
+  agents keep validating through `venue-ca-cross.pem` while you distribute the new `venue-ca.pem` and
+  restart agents/browsers. Then run `krida-server.exe retire-ca C:\ProgramData\KRIDA-Server\pki`, reapply
+  ACLs and restart the service to end old-root trust. The full runbook, refusal conditions and recovery
+  notes are in [DEPLOYMENT.md](DEPLOYMENT.md) §6; never delete `venue-ca.key` as a "renewal".
+- Host compromise is CA compromise. Isolate the host, preserve evidence, replace the CA and re-pin or
+  re-enrol the fleet; revoke affected agent credentials.
 
 ---
 
@@ -459,8 +465,9 @@ space and that the latest backup exists with its sidecar; review audit trail for
 account/token/revocation/settings changes.
 
 **Monthly:** test a restore to a scratch database; check certificate expiry dates (leaf 2 years, CA 10
-years); confirm `verify-ports.ps1` still passes after firewall or network changes; review operator list
-and remove dormant accounts by deactivation; export/archive required reporting CSVs.
+years) and confirm no rollover is left half-finished (`venue-ca-cross.pem` present) after the fleet has
+moved to the new root; confirm `verify-ports.ps1` still passes after firewall or network changes; review
+operator list and remove dormant accounts by deactivation; export/archive required reporting CSVs.
 
 **Before every upgrade:** read [VERSIONING.md](VERSIONING.md); back up the database and PKI; verify the
 new release zip and checksums; keep the previous release bundle and backup until the new build has run

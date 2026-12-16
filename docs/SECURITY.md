@@ -210,7 +210,7 @@ this is recorded as an accepted risk with a named exit rather than silently igno
 
 | Purpose | Primitive | Implemented parameters | Status |
 | --- | --- | --- | --- |
-| Transport | TLS 1.3 (rustls) | Venue CA issued by `rcgen` (10-year CA, 1-year leaf, SANs from `KRIDA_TLS_NAMES`, default `localhost`); rustls defaults for cipher suites; agent trusts only the venue CA (`tls_certs_only`) and requires HTTPS off loopback | **Implemented** (S05) |
+| Transport | TLS 1.3 (rustls) | Venue CA issued by `rcgen` (10-year CA, 2-year leaf, SANs from `KRIDA_TLS_NAMES`, default `localhost`); CA rollover uses a cross-signed new CA during the overlap; rustls defaults for cipher suites; agent trusts only the venue CA (`tls_certs_only`) and requires HTTPS off loopback | **Implemented** (S05; CA rollover post-1.0.0, D-078) |
 | Password hashing | Argon2id | `argon2` crate defaults: version 0x13, `m = 19 456 KiB`, `t = 2`, `p = 1`, per-user random salt, PHC string encoding. OWASP's current floor at S04; not re-checked since | **Implemented** |
 | Agent credential | 256-bit CSPRNG | Stored as raw SHA-256 digest, unique-indexed; resolved by a single indexed lookup rather than a comparison loop, so no timing signal exists to compare against | **Implemented** |
 | Enrolment token | 256-bit CSPRNG | Stored as SHA-256 digest, single-use, 24 h default TTL (1 h – 30 d) | **Implemented** |
@@ -243,6 +243,7 @@ one actually stands, so that a reader does not have to infer it.
 | Session cookies `HttpOnly` + `SameSite` | **Implemented** | `Secure` defaults true and must be explicitly disabled for loopback HTTP |
 | Security headers | **Implemented** (S07) | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` on every response, plus a CSP chosen by content type: `text/html` gets the application policy (`default-src 'self'`, `connect-src 'self'`, `style-src 'unsafe-inline'`, `frame-ancestors 'none'`), everything else keeps `default-src 'none'`. Tests assert both and that no response gets the wrong one |
 | TLS | **Implemented** (S05) | `krida-server init` generates the venue CA and leaf; `bind_rustls` terminates TLS; `ensure_listener_is_safe` refuses a plaintext bind on a non-loopback address (unit-tested). The system store rejects the venue certificate (`SEC_E_UNTRUSTED_ROOT`) and the venue CA validates it — measured with `curl` |
+| CA rollover without fleet re-enrolment | **Implemented** (post-1.0.0, D-078) | `rotate-ca` generates a new CA with a distinct subject, cross-signs its certificate with the old CA, writes the new root and leaf chain through staged temp files, and refuses a second rotation until `retire-ca`; `rotate-server` keeps the cross-signed CA during overlap; `retire-ca` validates the chain, strips the intermediate and removes `venue-ca-cross.pem`. CA/key consistency, malformed rollover state, staged-write failure, old-root/new-root/unrelated-root handshakes and post-retirement refusal are tested (`PROJECT_STATUS.md` §34) |
 | Server identity pinning in the agent | **Implemented** (S05) | `Transport` builds its client from `server.ca_cert` only. Smoke phase 6: an agent pinned to an unrelated CA fails the handshake, writes no credential and enrols no PC |
 | Agent credential sealed at rest | **Implemented** (S05) | DPAPI machine scope (`CRYPTPROTECT_LOCAL_MACHINE`); unit tests for round-trip and for a tampered ciphertext. Smoke phase 1: `credential.bin` is not JSON on disk and its ACL is non-inherited, holding only SYSTEM, Administrators and LOCAL SERVICE |
 | Credential rotation | **Implemented** (S05) | Agent rotates when the sealed file is older than `server.rotate_after_hours`; the server replaces the digest and the old copy stops authenticating. Smoke phase 3: aged file rotated, `credential_rotated_at` recorded, restored old file rejected and deleted |
@@ -342,15 +343,23 @@ is not placed in machine-wide environment variables. The service runs as `NT AUT
 can read the server leaf/key but not `venue-ca.key`; the PKI directory and `server.env` carry no
 Users/Everyone ACE.
 
-Certificate lifecycle is an operator procedure, not an automated one: `krida-server init` writes
+Certificate lifecycle is an operator procedure, not an unattended service: `krida-server init` writes
 `venue-ca.pem`, `venue-ca.key`, `server.pem` and `server.key` into a directory it refuses to overwrite
 (10-year CA, 2-year leaf; the printed fingerprint is over the CA certificate DER), and the agent's
 `server.ca_cert` must point at the venue CA. `krida-server rotate-server` reissues the server leaf and key
-under the unchanged CA for renewal or SAN changes without disturbing enrolled agents; replacing the CA
-re-enrols the fleet (D-032, D-057). The venue CA publishes no CRL or OCSP responder, so `curl.exe` on
-Windows needs `--cacert` and `--ssl-no-revoke`; agent revocation is server-side credential revocation, not
-certificate revocation. The deployment guide, firewall guidance and certificate/CA custody procedure ship
-in [DEPLOYMENT.md](DEPLOYMENT.md).
+under the unchanged CA for renewal or SAN changes without disturbing enrolled agents. `rotate-ca` replaces
+the CA without re-enrolling the fleet: the new CA has a distinct subject and is cross-signed by the old CA
+in `venue-ca-cross.pem`, `venue-ca.pem` becomes the new self-signed root, and `server.pem` carries the new
+leaf plus the cross-signed CA so both old-root-pinned and new-root-pinned agents validate it. `rotate-ca`
+refuses a second rotation until `retire-ca` validates the rollover certificate and server chain, rewrites
+`server.pem` leaf-only and removes the cross file; restarting the server then ends old-root trust. CA and
+server key material is verified to match its certificate before use (Rustls itself does not check that an
+issuer key matches its certificate), malformed or unknown rollover state is refused, and every replacement
+is staged in the same directory with rollback on failure. Distribution of the new `venue-ca.pem` and
+restarting agents/browsers remain operator steps (D-032, D-057, D-078). The venue CA publishes no CRL or
+OCSP responder, so `curl.exe` on Windows needs `--cacert` and `--ssl-no-revoke`; agent revocation is
+server-side credential revocation, not certificate revocation. The deployment guide, firewall guidance and
+certificate/CA custody procedure ship in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 
@@ -650,6 +659,17 @@ tampered bundle or leaked credential in shipped docs would undermine every contr
 | Release review uses least-privilege steps and validates server-side access | Fresh extracted bundle, scratch PostgreSQL database, fresh PKI, release server over loopback TLS, bootstrap owner, login via cookie jar, unauthorised user administration refused (`401` unauthenticated, `403` manager), single-use enrolment token marked `used` after one real agent enrolled, backup sidecar written and restore verified | **Passed** (34/34 checks) |
 | Elevated service/MSI and native PostgreSQL paths re-reviewed in Stage 15 | Session is unprivileged, WiX is not installed and no native PostgreSQL server exists on the review host; these paths remain grounded in the Stage 13 elevated evidence | **Blocked** - not re-executed in Stage 15 |
 
+Post-1.0.0 CA rollover added the cross-signed venue CA procedure and its security tests
+(`PROJECT_STATUS.md` §34):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Overlap validates under both roots | `rollover_keeps_old_root_trust_while_new_root_also_validates` starts a loopback rustls listener with the rotated `server.pem`/`server.key` and makes real HTTPS requests with clients pinned to the old root and the new root; both return `200`, while a client pinned to an unrelated CA fails | **Passed** |
+| Leaf renewal during overlap preserves both roots | `rotating_the_server_during_a_rollover_preserves_both_roots` runs `rotate_server` during rollover and asserts old/new-pinned handshakes both succeed with the cross-signed CA retained in `server.pem` | **Passed** |
+| Retirement removes old-root trust | `retiring_the_rollover_removes_old_root_trust_and_keeps_new_root` asserts `server.pem` is leaf-only, `venue-ca-cross.pem` is gone, the new-root client gets `200` and the old-root client fails the handshake | **Passed** |
+| Negative and recovery state | `a_second_ca_rotation_is_refused_until_the_first_is_retired`, `rollover_refuses_a_ca_key_that_does_not_match_the_certificate`, `recovery_helpers_refuse_malformed_or_mismatched_rollover_state`, `retire_refuses_a_server_chain_with_an_unknown_intermediate`, `retire_recovers_when_the_server_chain_is_already_leaf_only`, `ca_commands_refuse_missing_state` and `failed_staging_leaves_existing_files_untouched` assert refusal without modifying existing files, cleanup of staged files, and recovery of a partially completed retirement | **Passed** |
+| Installed service ACL regrant for `rotate-ca`/`retire-ca` | Unprivileged session; library and foreground CLI commands were exercised, but the installed `KRIDAServer` service flow and `icacls` regrant step were not run elevated | **Blocked** |
+
 ### 12.2 Still planned, after Stage 15
 
 - Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
@@ -674,7 +694,7 @@ tampered bundle or leaked credential in shipped docs would undermine every contr
 | --- | --- | --- |
 | Agent credential suspected compromised | Revoke the credential in the dashboard | Re-enrol; review that PC's events and the audit trail |
 | Staff account compromised | Disable the account; revoke all its sessions | Review audit trail for actions taken under the account |
-| Server host compromised | Isolate the host; preserve evidence | Treat all agent credentials as compromised; rotate the CA and re-enrol the fleet |
+| Server host compromised | Isolate the host; preserve evidence | Treat all agent credentials as compromised; replace the CA, distribute the new root (or re-enrol the fleet) and revoke affected agent credentials |
 | Vulnerability discovered | Assess exposure, prepare a fix | Follow the disclosure process below |
 
 Every administrative security action is recorded in the audit log, which is the primary forensic record for the venue.

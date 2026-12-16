@@ -265,6 +265,9 @@ know this CA — which is the point.
 To renew the server leaf or change its SANs without regenerating the CA (and without re-enrolling
 agents), run `cargo run -p krida-server -- rotate-server .\dev-pki` with `KRIDA_TLS_NAMES` set; it keeps
 `venue-ca.pem`/`venue-ca.key` and the CA fingerprint unchanged and replaces `server.pem`/`server.key`.
+To replace the CA without re-enrolling agents, run `rotate-ca .\dev-pki` (with the full names), copy the
+new `venue-ca.pem` to each test client and restart the agent, then run `retire-ca .\dev-pki` to remove
+old-root trust; back up the PKI first and see [DEPLOYMENT.md](DEPLOYMENT.md) §6 for the full runbook.
 Deployment-specific PKI custody, ACLs and the installed service command are in
 [DEPLOYMENT.md](DEPLOYMENT.md) §4 and §6.
 

@@ -2412,3 +2412,76 @@ shipped values, including `critical` for `peripheral_removed` and `repeated_remo
   `TESTING_STRATEGY.md` section 6.10 and `PROJECT_STATUS.md` section 33 record the gate.
 - *Revisit if:* a venue needs more than two session contexts, rules gain a per-rule time window, or a
   schema change makes the untouched-seed predicate unreliable for a fresh migration.
+
+---
+
+## D-078: Venue CA rollover uses a cross-signed overlap and staged replacement
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** Every agent pins `venue-ca.pem` as its only trust root (`tls_certs_only`, D-032). Replacing
+the venue CA therefore made every enrolled agent fail TLS until the whole fleet was reconfigured or
+re-enrolled. Stage 13 documented `rotate-server` for leaf renewal and custody, and left automated CA
+rollover open as a Medium §19 item. Two implementation facts shaped the fix: Rustls verifies a presented
+certificate chain against the pinned root but does not check that an issuer's private key matches its
+certificate before signing, so operator error with a swapped key or malformed transition certificate must
+be refused before live material is replaced; and a crash or failure partway through replacing the five
+PKI files must not leave a key or certificate partially written.
+
+**Decision.**
+
+- `krida-server rotate-ca` generates a new CA key and a new self-signed root with a distinct subject
+  (`KRIDA Venue CA <16-hex suffix>`), so webpki cannot confuse the old and new trust anchors. It
+  cross-signs the new CA certificate with the old CA into `venue-ca-cross.pem` (the new CA's constraints
+  and key usages, with an authority key identifier naming the old CA key), replaces `venue-ca.pem` with
+  the new root and `venue-ca.key` with the new key, signs a new server leaf/key under the new CA, and
+  writes `server.pem` as the leaf followed by the cross-signed CA. Agents pinned to the old root validate
+  leaf → cross-signed CA → old root; agents given the new root validate the leaf directly. The command
+  prints both CA fingerprints and refuses to run while `venue-ca-cross.pem` exists or when the CA key
+  does not match its certificate.
+- `krida-server rotate-server` keeps the cross-signed CA in `server.pem` while `venue-ca-cross.pem`
+  exists, so a leaf renewal during the overlap does not drop old-root trust.
+- `krida-server retire-ca` validates that the current root is a self-signed CA, that
+  `venue-ca-cross.pem` matches its subject and public key and is not self-signed, that the server leaf is
+  issued and signed by the current root, and that `server.pem` is either leaf plus that exact
+  cross-signed certificate or already leaf-only (recovery after a partial retirement). It rewrites
+  `server.pem` leaf-only and removes `venue-ca-cross.pem`; restarting the server then ends old-root trust.
+  Agents still pinned to the old root fail the handshake until given the new `venue-ca.pem` and restarted,
+  without re-enrolling.
+- Every replacement is staged in the same directory: private keys are written through `write_private`
+  (ACL tightened before bytes are written), existing targets are renamed to per-target backups, staged
+  files are renamed into place, a failure restores the backups, and backups are deleted only after every
+  target is installed. A rewritten `server.key` loses its `LocalService` read grant and must be re-granted
+  or fixed by re-running `install-server.ps1`.
+- Distribution of the new `venue-ca.pem` to gaming PCs and owner trust stores and restarting
+  agents/browsers remain operator steps; there is no automatic fleet push. Operators must back up `pki`
+  before `rotate-ca`, because the old CA key is replaced.
+- `x509-parser` becomes a direct server dependency (with certificate verification) for rollover
+  structural checks; the loopback handshake tests use a blocking `reqwest` rustls dev-dependency.
+
+**Consequences.**
+
+- *Positive:* the venue CA can be replaced without re-enrolling the fleet, with an explicit overlap
+  window and an explicit retirement step; both old-root and new-root trust are proven with real loopback
+  TLS handshakes, including leaf renewal during the overlap and refusal of an unrelated root.
+- *Positive:* malformed or mismatched rollover state, a second rotation before retirement, unknown
+  intermediates and a failed staging write are refused without corrupting existing files, and a partial
+  retirement can be re-run.
+- *Negative:* the overlap is operator-driven and has no expiry or fleet inventory check; a gaming PC
+  missed during distribution keeps working until `retire-ca` and then fails TLS until it receives the new
+  root and restarts. A second `rotate-ca` is refused while the cross file exists. The elevated service
+  ACL re-grant and installed-service restart flow was not exercised in this unprivileged session, and
+  the handshake tests use the debug build over loopback rather than a multi-machine LAN.
+- *Tested:* the 17 `pki::tests` unit tests, including
+  `rollover_keeps_old_root_trust_while_new_root_also_validates`,
+  `rotating_the_server_during_a_rollover_preserves_both_roots`,
+  `retiring_the_rollover_removes_old_root_trust_and_keeps_new_root`,
+  `retire_recovers_when_the_server_chain_is_already_leaf_only`,
+  `a_second_ca_rotation_is_refused_until_the_first_is_retired`,
+  `rollover_refuses_a_ca_key_that_does_not_match_the_certificate`,
+  `recovery_helpers_refuse_malformed_or_mismatched_rollover_state`,
+  `retire_refuses_a_server_chain_with_an_unknown_intermediate`,
+  `ca_commands_refuse_missing_state` and `failed_staging_leaves_existing_files_untouched`;
+  `TESTING_STRATEGY.md` §6.11 and `PROJECT_STATUS.md` §34 record the gate.
+- *Revisit if:* the fleet gains automated certificate distribution, the rollover needs multiple
+  generations or an overlap deadline, or the PKI format moves beyond a single cross-signed intermediate.

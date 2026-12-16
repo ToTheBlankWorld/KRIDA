@@ -1059,6 +1059,41 @@ ending between the condition check and alert insertion). The migration test appl
 legacy table, not to a populated production-sized dump. The dialog test uses a mocked API client; no
 browser was driven to check the widened settings table.
 
+### 6.11 Cross-signed venue CA rollover protocol (post-1.0.0)
+
+**Method.** `crates/krida-server/src/pki.rs` (`#[cfg(test)] mod tests`) runs 17 unit tests that generate
+real keys and certificates in temporary directories. The rollover and retirement tests start a real
+`axum_server` rustls listener on an ephemeral loopback port with the generated `server.pem`/`server.key`
+and perform blocking HTTPS requests with `reqwest` clients pinned through `tls_certs_only` to a single
+root CA.
+
+1. **Overlap handshake.** `rollover_keeps_old_root_trust_while_new_root_also_validates` runs `rotate_ca`
+   over a generated PKI, checks the old/new fingerprints, single `venue-ca-cross.pem`, two-certificate
+   `server.pem`, then gets `200 /healthz` using a client pinned to the old root and another pinned to the
+   new root. A client pinned to an unrelated generated CA fails the handshake.
+2. **Leaf renewal during overlap.** `rotating_the_server_during_a_rollover_preserves_both_roots` runs
+   `rotate_server` while the rollover is active, asserts the CA and cross files are unchanged,
+   `server.pem` still has two certificates and the second equals `venue-ca-cross.pem`, and both pins get
+   `200`.
+3. **Retirement and refusal.** `retiring_the_rollover_removes_old_root_trust_and_keeps_new_root` runs
+   `retire_ca`, asserts `server.pem` is leaf-only and `venue-ca-cross.pem` is gone, a new-root client gets
+   `200`, and an old-root client fails. `retire_recovers_when_the_server_chain_is_already_leaf_only` and
+   `a_second_ca_rotation_is_refused_until_the_first_is_retired` cover partial-retirement recovery and the
+   refusal to rotate twice before retirement.
+4. **Negative state and atomic staging.**
+   `rollover_refuses_a_ca_key_that_does_not_match_the_certificate`,
+   `recovery_helpers_refuse_malformed_or_mismatched_rollover_state`,
+   `retire_refuses_a_server_chain_with_an_unknown_intermediate` and `ca_commands_refuse_missing_state`
+   assert refusal without modifying existing CA/server material. `failed_staging_leaves_existing_files_untouched`
+   makes the second staged file fail and asserts the existing target is untouched and no temporary files
+   remain. Existing tests cover generation, fingerprinting and ordinary `rotate-server`.
+
+**Limitations.** Tests run on the debug build over loopback with synthetic keys and certificates; they
+prove the protocol and rustls/webpki chain validation, not a multi-machine venue LAN, physical agent
+distribution, browser trust-store behaviour or elevated service ACL re-grant. The installed service
+lifecycle for `rotate-ca`/`retire-ca` was **Blocked** in this unprivileged session; see
+`PROJECT_STATUS.md` §34.
+
 ---
 
 ## 7. Test data

@@ -126,7 +126,7 @@ What the script does:
    `C:\Program Files\KRIDA Server`.
 3. Creates `C:\ProgramData\KRIDA-Server` with `pki\` and `logs\`. If `pki\server.pem` is absent, runs
    `krida-server init <pkidir>` with `KRIDA_TLS_NAMES` set to `-TlsNames`; if it is present, the existing
-   PKI is reused and the CA is never regenerated.
+   PKI (including a rollover certificate if one is present) is reused and the CA is never regenerated.
 4. Sets directory ACLs:
    - data directory and `pki\`: Administrators and SYSTEM full, `LocalService` read/execute;
    - `logs\`: Administrators and SYSTEM full, `LocalService` modify;
@@ -336,12 +336,14 @@ the DNS name(s), the NetBIOS/computer name if used, and the LAN IP address, for 
 | --- | --- | --- |
 | `venue-ca.pem` | Venue root CA certificate (10-year validity, SHA-256 fingerprint printed) | Public; distribute to agents and owner trust stores |
 | `venue-ca.key` | CA private key (not passphrase-protected) | Server host only; Administrators/SYSTEM/owner |
-| `server.pem` | Server leaf certificate (2-year validity) signed by the CA | Public |
+| `venue-ca-cross.pem` | New CA certificate cross-signed by the old CA; present only while a CA rollover is in progress | Server host only; contains no private key and is never copied to agents |
+| `server.pem` | Server certificate chain (2-year leaf, issued by the venue CA; followed by the cross-signed CA during a rollover) | Public |
 | `server.key` | Server private key | Server host; Administrators/SYSTEM/owner and `LocalService` read after deployment |
 
 The server certificate lifetime is two years from generation; the CA lifetime is ten years.
 The fingerprint printed by `init` and `rotate-server` is the SHA-256 of the **CA certificate DER**, not
-the server leaf, so it can be compared directly with the `venue-ca.pem` delivered to agents.
+the server leaf, so it can be compared directly with the `venue-ca.pem` delivered to agents. `rotate-ca`
+prints both the old and the new CA fingerprint, and `retire-ca` prints the current CA fingerprint.
 
 **Trusting the CA on the owner workstation.** Import `venue-ca.pem` into Trusted Root Certification
 Authorities for the operator account or Local Machine (`certutil -addstore -user Root venue-ca.pem` for
@@ -351,7 +353,9 @@ the current user, or `certutil -addstore Root venue-ca.pem` elevated for all use
 
 **Renewing or changing SANs without re-enrolling agents.** Use `rotate-server` with the same PKI
 directory. It reads the existing CA, signs a new server key and leaf with the supplied names, keeps the CA
-and its fingerprint unchanged, and never rewrites the CA files:
+and its fingerprint unchanged, and never rewrites the CA files. During a CA rollover it also appends the
+cross-signed CA certificate from `venue-ca-cross.pem` to `server.pem`, so old-root and new-root trust both
+survive a leaf renewal:
 
 ```powershell
 # Elevated on the server. Set the full SAN list — omitting KRIDA_TLS_NAMES yields localhost only.
@@ -368,19 +372,64 @@ icacls 'C:\ProgramData\KRIDA-Server\pki\server.pem' /grant '*S-1-5-19:(R)'
 icacls 'C:\ProgramData\KRIDA-Server\pki\server.key' /grant '*S-1-5-19:(R)'
 ```
 
-**Replacing the venue CA.** Do not delete `venue-ca.key` as a "renewal": a new CA means every agent's
-pinned `venue-ca.pem` is untrusted and the whole fleet must be reconfigured and re-enrolled. There is no
-automated fleet-wide CA rollover.
+**Replacing the venue CA without re-enrolling the fleet (cross-signed rollover).** The venue CA can be
+replaced in two explicit steps so agents keep working while the new root is distributed. Take an offline
+backup of the `pki\` directory before starting: `rotate-ca` replaces the old CA key, so reverting after it
+runs requires restoring that backup. Do not delete `venue-ca.key` as a "renewal".
+
+1. **Rotate with `rotate-ca`.** Elevated on the server, set the full SAN list and run `rotate-ca`. It
+   generates a new CA key, a new self-signed root (new subject name, printed fingerprint) written to
+   `venue-ca.pem`, a cross-signed copy of the new CA signed by the old CA in `venue-ca-cross.pem`, and a
+   new server leaf/key under the new CA. `server.pem` holds the leaf followed by the cross-signed CA. The
+   command writes every file through staged temporary files and restores the previous files if staging or
+   replacement fails.
+
+   ```powershell
+   $env:KRIDA_TLS_NAMES = 'krida.lan,krida-server.local,192.168.1.10'
+   & 'C:\Program Files\KRIDA Server\krida-server.exe' rotate-ca 'C:\ProgramData\KRIDA-Server\pki'
+   ```
+
+   Re-grant `LocalService` read access on the new `server.pem` and `server.key` (or re-run
+   `install-server.ps1`, which reuses the existing PKI and reapplies ACLs), then restart `KRIDAServer`.
+   Record the printed old and new CA fingerprints. Agents pinned to the old root now validate
+   leaf → cross-signed CA → old root; agents given the new root validate the leaf directly. A second
+   `rotate-ca` is refused until `retire-ca` runs.
+
+2. **Distribute the new root.** Replace `C:\ProgramData\KRIDA\venue-ca.pem` on every gaming PC with the
+   new `C:\ProgramData\KRIDA-Server\pki\venue-ca.pem` from the server and restart `KRIDAAgent` (or the PC)
+   so the agent rebuilds its pinned TLS client; agents that have not restarted keep working through the
+   old root during the overlap. On the owner workstation, import the new root into Trusted Root
+   Certification Authorities and remove the old venue root when convenient. Never copy `venue-ca.key` or
+   `server.key` to an agent.
+
+3. **Retire the old root with `retire-ca`.** Once every gaming PC and browser trusts the new root, run:
+
+   ```powershell
+   & 'C:\Program Files\KRIDA Server\krida-server.exe' retire-ca 'C:\ProgramData\KRIDA-Server\pki'
+   ```
+
+   `retire-ca` validates the rollover certificate against the current root and the server chain, rewrites
+   `server.pem` to the leaf alone, and deletes `venue-ca-cross.pem`. Re-grant `LocalService` read on
+   `server.pem` if needed and restart `KRIDAServer` so the listener stops presenting the cross-signed
+   certificate. Agents still pinned to the old root then fail the TLS handshake until given the new
+   `venue-ca.pem` and restarted; they do not need to re-enrol. `retire-ca` also accepts a leaf-only
+   `server.pem` while `venue-ca-cross.pem` remains, so a partially completed retirement can be re-run.
+
+If `rotate-ca` reports invalid or mismatched rollover state, stop and diagnose before deleting anything:
+the commands verify that the CA key matches its certificate and refuse malformed or unknown rollover
+certificates. The installed service flow for these commands was not exercised elevated on this host
+(only the library and CLI commands were run); see `PROJECT_STATUS.md` §34.
 
 **CA custody.** `venue-ca.key` is the trust anchor for every enrolled agent. Keep it on the server host
 only, do not include it in workstation images, and back it up separately under restricted storage (see
-§7). The key has no passphrase; host compromise is CA compromise — isolate the host, rotate the CA and
-re-enrol the fleet.
+§7). The key has no passphrase; host compromise is CA compromise — isolate the host, preserve evidence,
+replace the CA and re-pin or re-enrol the fleet.
 
 **Backup of PKI.** Losing `venue-ca.pem` prevents agents from being provisioned/trusted; losing
 `venue-ca.key` prevents renewing or rotating leaves under the existing CA. Back up the whole `pki\`
-directory (including keys) encrypted/offline, separate from database backups, and restrict the backup
-ACL. Restoring a PKI backup does not disturb enrolled agents when the CA matches what they pin.
+directory (including keys and `venue-ca-cross.pem` while a rollover is in progress) encrypted/offline,
+separate from database backups, and restrict the backup ACL. Restoring a PKI backup does not disturb
+enrolled agents when the CA matches what they pin.
 
 **Private CA and revocation checks.** The venue CA publishes no CRL or OCSP endpoint. Browsers accept it
 once imported into their trust store; `curl.exe` on Windows needs `--ssl-no-revoke` together with

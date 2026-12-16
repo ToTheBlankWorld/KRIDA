@@ -314,7 +314,8 @@ who did what in the venue. It is treated as security-sensitive infrastructure so
 - every agent has a unique credential — no shared secret is ever embedded in a binary — rotated
   automatically and subject to a server-enforced maximum age;
 - agent provisioning is token-based, single-use and expires;
-- communication is encrypted with TLS, including on the local network;
+- communication is encrypted with TLS, including on the local network, pinned to the venue CA and
+  replaceable through a cross-signed rollover without re-enrolling the fleet;
 - authorization is enforced server-side on every request, with a strict Content Security
   Policy on the dashboard;
 - administrative actions are written to an append-only audit trail.

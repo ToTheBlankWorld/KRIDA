@@ -54,8 +54,10 @@ for the following as if they were working features:
   supported self-service operation.
 - **No mobile application.** [MOBILE_ARCHITECTURE.md](MOBILE_ARCHITECTURE.md) is a design document only;
   no app is built, packaged or claimed.
-- **No automated venue CA rollover.** Leaf rotation via `rotate-server` keeps the CA; replacing the CA
-  requires distributing the new CA and re-enrolling the fleet.
+- **No unattended venue CA rollover.** The two-step `rotate-ca` / `retire-ca` procedure replaces the
+  venue CA with a cross-signed overlap so agents do not need to re-enrol, but distributing the new
+  `venue-ca.pem` to the fleet/browsers and restarting agents before retirement remains an operator task.
+  There is no automatic fleet distribution or push.
 - **No signed binaries or MSI.** SmartScreen/Defender may warn; code signing is not implemented. Verify
   SHA-256 sidecars.
 - **No Linux server/agent and no multi-venue/multi-tenant deployment.** Windows x64, single venue.
@@ -108,7 +110,7 @@ Follow [SECURITY.md](SECURITY.md) §13 and [ADMINISTRATION.md](ADMINISTRATION.md
 - Suspected staff account compromise: deactivate the account; sessions are invalidated server-side; review
   the audit trail.
 - Suspected server host compromise: isolate the host, preserve evidence, treat the venue CA and all agent
-  credentials as compromised, replace the CA and re-enrol the fleet, then report the vulnerability
+  credentials as compromised, replace the CA and re-pin or re-enrol the fleet, then report the vulnerability
   privately if a product defect is suspected.
 
 ---

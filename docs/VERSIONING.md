@@ -46,7 +46,7 @@ version sources disagree, and `verify-release.ps1` checks the manifest against t
 | Dashboard <-> Server | Served same-origin from the server release; the dashboard and server are always upgraded together. API/WebSocket message types are additive: unknown message types are ignored by clients, new optional fields do not break existing clients |
 | PostgreSQL schema | Migrations are applied automatically at server start and are **forward-only** (no down migrations). A newer server may migrate the database beyond what an older server expects; rollback therefore requires restoring the matching pre-upgrade backup, not just swapping binaries |
 | Configuration | Existing `server.env` keys and `agent.toml` keys keep their meaning within 1.x; new keys are additive and optional. Re-running `install-server.ps1` rewrites `server.env` from parameters, so keep a copy of custom values |
-| Venue PKI | The venue CA and pinned trust model do not change within 1.x; leaf rotation via `rotate-server` keeps the CA fingerprint stable. There is no automated fleet-wide CA rollover |
+| Venue PKI | The venue CA and pinned trust model do not change within 1.x; leaf rotation via `rotate-server` keeps the CA fingerprint stable. CA replacement uses the two-step `rotate-ca` / `retire-ca` cross-signed overlap: old-root-pinned agents keep working while the new `venue-ca.pem` is distributed, and agents do not need to re-enrol, though distributing the file and restarting agents remains manual |
 | Release artefact layout | `krida-v<version>-windows-x64.zip` with `RELEASE-MANIFEST.json` and `SHA256SUMS.txt` is the release format for 1.x. Content may add files in a minor/patch but the documented layout stays compatible |
 
 ### 2.1 Deprecation
