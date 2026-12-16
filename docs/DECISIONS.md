@@ -2102,9 +2102,9 @@ lock or index were removed.
 - *Negative:* the tests depend on the PostgreSQL test role being able to read `pg_stat_activity` for
   the other backends and on the expected SQL text. If the observation role cannot inspect other
   sessions, the query must move to `pg_locks`.
-- *Negative:* two operators ending one session at once, and the live-channel/socket races, remain
-  untested by this decision; the live-channel caps were subsequently driven by D-073. These tests cover
-  only the two §19 items.
+- *Negative:* two operators ending one session at once, and the live-channel/socket races, remained
+  untested by this decision; the live-channel caps were subsequently driven by D-073 and the
+  session-end race by D-074. These tests cover only the two §19 items.
 - *Tested:* `concurrent_assignments_of_one_peripheral_are_serialised` and
   `concurrent_session_starts_on_one_pc_leave_one_active_session`; `TESTING_STRATEGY.md` §6.5 and
   `PROJECT_STATUS.md` §27 record the gate.
@@ -2207,3 +2207,45 @@ recorded the caps as unverified bounds.
   `PROJECT_STATUS.md` §29 record the gate.
 - *Revisit if:* the ticket TTL or caps change, the channel gains a shared/distributed store, or an
   integration test starts driving browser clients alongside agent load.
+
+---
+
+## D-074: Session-end concurrency is verified by holding the row lock and observing queued HTTP ends
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** `sessions::end` reads the session, computes the desk snapshot, then calls
+`store::end_customer_session`, whose `UPDATE ... WHERE ended_at IS NULL` decides the race in PostgreSQL.
+D-071 left two operators ending one session at once untested. Firing two ends without synchronisation
+would not prove both requests reached the update while the row was still live, nor that only the winner
+wrote a desk snapshot and audit entry.
+
+**Decision.**
+
+- Add `concurrent_session_ends_leave_one_winner_and_one_audit_entry` to the real-PostgreSQL HTTP
+  integration suite. It enrols a PC with one registered and attached keyboard, signs in two technicians,
+  starts a session, and locks its `customer_sessions` row with `SELECT id ... FOR UPDATE` in a blocker
+  transaction.
+- Spawn two `POST /api/v1/sessions/{id}/end` requests carrying different valid reasons and notes, wait
+  through `pg_stat_activity` until both request backends are blocked on `UPDATE customer_sessions`
+  (10 s bound), then release the row.
+- Assert one `200` and one `409 session_ended`; the winner's response, stored `end_reason`, `end_note`
+  and `ended_by`, and the single `session.end` audit row all name the winner's input and operator; the
+  desk snapshot has one `verified` entry; and the active-session list reports total `0`.
+- Keep the test in the integration suite behind `KRIDA_TEST_DATABASE_URL`; no production code, schema,
+  protocol, route permission, configuration or dependency changes.
+
+**Consequences.**
+
+- *Positive:* the conditional update, desk-snapshot write and single audit entry are now exercised under
+  a proven overlap; removing the `ended_at IS NULL` guard or the loser's conflict response fails the
+  test.
+- *Positive:* reuses the deterministic lock-observation harness from D-071 without sleeps or mocks.
+- *Negative:* the test runs on the debug build over loopback against the in-process router, not through
+  two real browser sessions or multiple server processes.
+- *Negative:* it relies on the PostgreSQL test role reading `pg_stat_activity` and on the blocked SQL
+  text; a restricted role would need the observation moved to `pg_locks`.
+- *Tested:* `concurrent_session_ends_leave_one_winner_and_one_audit_entry`;
+  `TESTING_STRATEGY.md` §6.5 and `PROJECT_STATUS.md` §30 record the gate.
+- *Revisit if:* the end handler changes transaction boundaries or side effects, or an integration layer
+  replaces the direct HTTP router calls.

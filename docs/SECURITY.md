@@ -568,6 +568,7 @@ Stage 10 added customer sessions, the desk check and the venue policy (`PROJECT_
 | The heartbeat notice leaks nothing about other PCs | Code review: `sessions::notice` looks up the live session for the credential's own `pc_id`; a PC with no session gets `session: null` | **Passed** |
 | A customer cannot end or extend their own session | Structural: no customer identity, login or endpoint exists. The only reachable interface is an authenticated operator session, and the customer has none (D-050) | **Passed** |
 | Two front-desk stations starting at the same instant | Automated: `concurrent_session_starts_on_one_pc_leave_one_active_session` holds the `customer_sessions` table lock, observes two simultaneous `POST /sessions` inserts waiting on it, releases, and asserts one `200`, one `409 session_active`, one live row, one active session in the list and one `session.start` audit row (D-071) | **Passed** |
+| Two front-desk stations ending one session at the same instant | Automated: `concurrent_session_ends_leave_one_winner_and_one_audit_entry` holds the session row lock, observes two simultaneous `POST /sessions/{id}/end` updates waiting on it, releases, and asserts one `200`, one `409 session_ended`, the stored reason, note and actor belonging to the winner, one verified desk snapshot and one `session.end` audit row (D-074) | **Passed** |
 
 Stage 11 performed the consolidated attack pass. Two of these found real defects, both fixed before the
 stage was closed.

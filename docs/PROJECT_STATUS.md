@@ -1426,9 +1426,11 @@ the policy is owner-only to write, readable by anyone who can see the fleet, and
 replaced; the desk check cannot be posted by a caller because it is derived from the register and the fleet;
 the end reason is a closed set and `pc_offline` — the server's own conclusion — is not accepted from a
 client; the customer cannot end their own session because no customer identity or endpoint exists; and the
-policy has no code path that ends a session or reaches a machine. Of the two races, concurrent starts are
-now driven against real PostgreSQL by `concurrent_session_starts_on_one_pc_leave_one_active_session`
-(D-071, §27); two operators ending one session at once remain untested.
+policy has no code path that ends a session or reaches a machine. Of the two session races, concurrent
+starts are driven against real PostgreSQL by
+`concurrent_session_starts_on_one_pc_leave_one_active_session` (D-071, §27), and two operators ending
+one session at once are driven by `concurrent_session_ends_leave_one_winner_and_one_audit_entry`
+(D-074, §30).
 
 ### 12.6 Performance
 
@@ -1472,7 +1474,8 @@ the 250 ms list budget.
 - **Concurrent front-desk operators were not exercised in Stage 10 (closed post-1.0.0).** Two starts on
   one PC are settled by a partial unique index; the simultaneous insert race, winner/loser responses and
   single audit row are now driven by `concurrent_session_starts_on_one_pc_leave_one_active_session`
-  (D-071, §27).
+  (D-071, §27). Two operators ending one session at once are driven by
+  `concurrent_session_ends_leave_one_winner_and_one_audit_entry` (D-074, §30).
 - **No physical PC in a session.** The desk check ran against the fixture fleet (seeded devices), not against
   an agent reporting a real keyboard being unplugged during a rental.
 - **The heartbeat notice was never rendered by an agent.** The wire type, the server's notice and its states
@@ -2431,7 +2434,8 @@ expiry (D-069) was removed and verified in §25. Outbox compaction (D-070) was r
 §26. Concurrent asset assignment and concurrent session start on one PC were removed and verified in §27
 (D-071). `fleet.changed` delivery on a subscribed socket was removed and verified in §28 (D-072). The
 live-channel 64-socket and 1 024-ticket caps and their release behaviour were removed and verified in
-§29 (D-073). The dashboard refresh and accessibility audit are recorded in §22.
+§29 (D-073). The two-operator session-end race noted in D-071 was verified in §30 (D-074). The dashboard
+refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2453,9 +2457,9 @@ next work is the highest-impact open items in §19, in this order:
    password change (D-068, §24), server-driven credential expiry (D-069, §25) and outbox compaction
    (D-070, §26) were completed post-1.0.0; the concurrent asset-assignment and session-start races are
    now verified (D-071, §27), `fleet.changed` delivery reaches a subscribed socket (§28, D-072), the
-   live-channel ticket and socket caps are verified at their bounds (§29, D-073), and the remaining
-   gaps are the measurement gaps listed in §19. (Static asset compression was completed post-1.0.0 —
-   D-067, §23.)
+   live-channel ticket and socket caps are verified at their bounds (§29, D-073), the two-operator
+   session-end race is verified (§30, D-074), and the remaining gaps are the measurement gaps listed in
+   §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2824,7 +2828,8 @@ rule changed; only the integration suite and documentation changed. Decision rec
 - **Docs.** `DECISIONS.md` (D-071), `TESTING_STRATEGY.md` (§6.5), `SECURITY.md` (Stage 08 and Stage 10
   concurrency rows changed from **Not tested** to **Passed**, plus the `session_active` code
   correction in the sequential row) and this status document (§10.7, §12.5, §17.4, §18, §19, §20, §27).
-  The two §19 rows were removed; two operators ending one session at once remains explicitly untested.
+  The two §19 rows were removed; the remaining two-operator session-end race was left for a later
+  scope and is now closed in §30 (D-074).
 
 ### Verification results
 
@@ -2841,7 +2846,7 @@ rule changed; only the integration suite and documentation changed. Decision rec
 | Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
 | `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and test source decode cleanly |
 | Race across separate server processes or physical browsers | **Not tested** | Tests drive the real HTTP router and real PostgreSQL over loopback in one process; they prove the database serialisation, not a multi-process deployment |
-| Two operators ending one session at once | **Not tested** | Still an open §19 race; only assignment and session start were in scope |
+| Two operators ending one session at once | **Not tested** (at §27; closed post-1.0.0 by D-074 and verified in §30) | Was an open race during §27 |
 | Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
 
 ### Known limitations
@@ -2852,8 +2857,8 @@ rule changed; only the integration suite and documentation changed. Decision rec
 - The concurrency guarantee itself is unchanged: asset assignment serialises on `SELECT … FOR UPDATE`,
   and session start is decided by the partial unique index `customer_sessions_active_pc_key` plus
   `ON CONFLICT DO NOTHING`. The tests add evidence, not new locking.
-- Two operators ending one session at once, and the live-channel socket/ticket caps under load, remain
-  untested and stay in §19.
+- Two operators ending one session at once and the live-channel socket/ticket caps under load remained
+  untested in §27; both were subsequently verified in §30 (D-074) and §29 (D-073).
 - No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
   triaged `cargo audit` advisories are unchanged by this scope.
 
@@ -2986,3 +2991,58 @@ generic `500`. Decision record: D-073.*
   and `Cargo.lock` is unchanged.
 - The three pre-existing ignored tests and the triaged `cargo audit` advisories are unchanged by this
   scope.
+
+---
+
+## 30. Post-1.0.0 concurrency verification: two operators ending one session (2026-12-16)
+
+*Not a new stage: closes the remaining concurrency gap noted in D-071 by driving two operators ending
+the same customer session at once through the real HTTP router and PostgreSQL. No production code,
+schema, protocol, permission, configuration knob or dependency changed; only the integration suite and
+documentation changed. Decision record: D-074.*
+
+### What changed
+
+- **Session-end race test.** `concurrent_session_ends_leave_one_winner_and_one_audit_entry` in
+  `crates/krida-server/tests/http.rs` enrols one PC, registers and attaches one keyboard, signs in two
+  technicians, and starts a session for the PC. It holds the session row with
+  `SELECT id FROM customer_sessions WHERE id = $1 FOR UPDATE` in a blocker transaction, spawns two
+  `POST /api/v1/sessions/{id}/end` requests with different valid reasons and notes, waits for both
+  blocked `UPDATE customer_sessions` backends in `pg_stat_activity`, and releases the row.
+- **Exactly one winner.** One request returns `200` and the other `409` with `code = "session_ended"`.
+  The response, stored row (`end_reason`, `end_note`, `ended_by`), and single `session.end` audit row
+  must carry the winner's reason, note and operator; `session_equipment` holds one `verified` snapshot;
+  and the active-session list reports total `0`.
+- **Docs.** `DECISIONS.md` (D-071 closure note and new D-074), `TESTING_STRATEGY.md` (§6.5),
+  `SECURITY.md` (Stage 10 concurrency row), and this status document (§12.5, §12.8, §19, §20, §27
+  closure note, §30).
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted session-end race test | **Passed** — 1 passed per run, five consecutive runs | `cargo test -p krida-server --features integration --test http concurrent_session_ends_leave_one_winner_and_one_audit_entry` with `KRIDA_TEST_DATABASE_URL`; about 3.1–3.2 s per run |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 414 passed, 0 failed, 3 ignored | 119 agent (1 ignored), 124 core, 93 server unit (2 ignored), 18 engine, 54 http (up from 53), 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and test source decode cleanly |
+| Race across separate server processes or physical browsers | **Not tested** | The test drives the real HTTP router and real PostgreSQL over loopback in one process; it proves the conditional update and audit serialisation, not a multi-process deployment |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The test runs on the debug build over loopback against the in-process router, not through two real
+  browser sessions or multiple server processes.
+- It relies on the PostgreSQL test role being able to read `pg_stat_activity` for the other backends and
+  on the blocked SQL text `UPDATE customer_sessions`; a role that cannot inspect other sessions would
+  need the observation query moved to `pg_locks`.
+- The conditional `UPDATE ... WHERE ended_at IS NULL` in `store::end_customer_session` and the
+  post-commit audit remain unchanged; the test verifies that the loser neither overwrites the winning
+  row nor adds a desk snapshot or audit row.
+- No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
+  triaged `cargo audit` advisories are unchanged by this scope.

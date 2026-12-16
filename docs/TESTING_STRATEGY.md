@@ -872,7 +872,7 @@ event.
 
 ### 6.5 Concurrency protocol (post-1.0.0)
 
-**Method.** Two real-PostgreSQL HTTP integration tests drive the races deterministically rather than
+**Method.** Three real-PostgreSQL HTTP integration tests drive the races deterministically rather than
 hoping two requests overlap. Each holds a database lock in a blocker transaction, starts two HTTP
 requests, waits until PostgreSQL reports both requests blocked on the expected statement, then releases
 the lock.
@@ -891,16 +891,23 @@ the lock.
    asserts exactly one `200` and one `409` with `code = "session_active"`; the active session list has
    total `1` with the winner's id and customer; one row has `ended_at IS NULL`; and exactly one
    `session.start` audit row exists for the winner.
+3. **Session end.** `concurrent_session_ends_leave_one_winner_and_one_audit_entry` enrols one PC,
+   registers and attaches one keyboard, signs in two technicians, starts a session, and locks its
+   `customer_sessions` row with `SELECT id ... FOR UPDATE`. It spawns two `POST /api/v1/sessions/{id}/end`
+   requests with different reasons and notes, observes two blocked `UPDATE customer_sessions` sessions
+   (10 s bound), commits the blocker, and asserts one `200` and one `409` with `code = "session_ended"`.
+   The stored `end_reason`, `end_note` and `ended_by` belong to the winner; exactly one `session.end`
+   audit row carries the winner's actor, reason and note; `session_equipment` holds the single `verified`
+   desk snapshot; and the active-session list reports total `0`.
 
 The wait helper (`wait_for_blocked_requests`) uses its own pool connection rather than the blocker's
 transaction so the observation sees the request connections. Tests skip with the standard printed message
 when `KRIDA_TEST_DATABASE_URL` is absent.
 
-**Limitations.** Two operators ending one session at the same time remain **Not tested**. Both races are
-driven through the HTTP router and PostgreSQL on loopback, not through two real browser sessions or a
-multi-machine deployment. The tests rely on PostgreSQL exposing `pg_stat_activity` to the test role; a
-server whose test role cannot inspect other sessions would need the observation query changed to
-`pg_locks`.
+**Limitations.** All three races are driven through the HTTP router and PostgreSQL on loopback, not
+through two real browser sessions or a multi-machine deployment. The tests rely on PostgreSQL exposing
+`pg_stat_activity` to the test role; a server whose test role cannot inspect other sessions would need
+the observation query changed to `pg_locks`.
 
 ### 6.6 Fleet-change live delivery protocol (post-1.0.0)
 

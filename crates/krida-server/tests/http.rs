@@ -4023,6 +4023,166 @@ async fn concurrent_session_starts_on_one_pc_leave_one_active_session() {
     assert_eq!(audits, 1, "only the winning start is audited");
 }
 
+/// Two front-desk operators ending the same session at once must leave one
+/// ended row and one `session.end` audit entry; the loser gets
+/// `session_ended` without overwriting the winner's reason, note or actor. A
+/// row lock holds both updates at the boundary so the overlap is observed.
+#[tokio::test]
+async fn concurrent_session_ends_leave_one_winner_and_one_audit_entry() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-RACE-END").await;
+
+    // One attached asset so the winning end writes a desk snapshot and the
+    // loser cannot leave a second or partial snapshot behind.
+    let asset = register_asset(&app, &owner, &pc_id, "KB-END", "KB-END-SN").await;
+    attach_device(&harness, &pc_id, "KB-END-SN").await;
+
+    let first_operator =
+        login_as(&harness, &app, "end-race-one@test.local", Role::Technician).await;
+    let second_operator =
+        login_as(&harness, &app, "end-race-two@test.local", Role::Technician).await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&owner),
+        Some(json!({ "pc_id": pc_id, "customer": "Table 9 - Race" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session_id = body["id"].as_str().expect("session id").to_owned();
+    let session_uuid = uuid::Uuid::parse_str(&session_id).expect("session uuid");
+
+    let mut blocker = harness.pool.begin().await.expect("begin blocker");
+    sqlx::query("SELECT id FROM customer_sessions WHERE id = $1 FOR UPDATE")
+        .bind(session_uuid)
+        .fetch_one(&mut *blocker)
+        .await
+        .expect("lock session row");
+
+    let end = |cookie: &str, email: &'static str, reason: &'static str, note: &'static str| {
+        let app = app.clone();
+        let cookie = cookie.to_owned();
+        let session_id = session_id.clone();
+        tokio::spawn(async move {
+            let (status, body, _) = send(
+                &app,
+                "POST",
+                &format!("/api/v1/sessions/{session_id}/end"),
+                Some(&cookie),
+                Some(json!({ "reason": reason, "note": note })),
+            )
+            .await;
+            (email, reason, note, status, body)
+        })
+    };
+    let first = end(
+        &first_operator,
+        "end-race-one@test.local",
+        "customer_left",
+        "Station one closed",
+    );
+    let second = end(
+        &second_operator,
+        "end-race-two@test.local",
+        "operator_ended",
+        "Station two closed",
+    );
+    wait_for_blocked_requests(&harness.pool, "UPDATE customer_sessions", 2).await;
+    blocker.commit().await.expect("release session row");
+
+    let timeout = std::time::Duration::from_secs(10);
+    let (first, second) = tokio::join!(
+        tokio::time::timeout(timeout, first),
+        tokio::time::timeout(timeout, second),
+    );
+    let first = first
+        .expect("first session end timed out")
+        .expect("first session end task");
+    let second = second
+        .expect("second session end timed out")
+        .expect("second session end task");
+
+    let (winner, loser) = if first.3 == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let (winner_email, winner_reason, winner_note, winner_status, winner_body) = winner;
+    let (_, _, _, loser_status, loser_body) = loser;
+    assert_eq!(winner_status, StatusCode::OK, "{winner_body}");
+    assert_eq!(loser_status, StatusCode::CONFLICT, "{loser_body}");
+    assert_eq!(loser_body["code"], "session_ended", "{loser_body}");
+    assert_eq!(winner_body["end_reason"], winner_reason, "{winner_body}");
+    assert_eq!(winner_body["end_note"], winner_note, "{winner_body}");
+    assert_eq!(winner_body["active"], false, "{winner_body}");
+    assert!(winner_body["ended_at"].is_string(), "{winner_body}");
+
+    let stored: (String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT end_reason, end_note, ended_by::text \
+         FROM customer_sessions WHERE id = $1",
+    )
+    .bind(session_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("read ended session");
+    assert_eq!(stored.0, winner_reason);
+    assert_eq!(stored.1.as_deref(), Some(winner_note));
+    let winner_user: String = sqlx::query_scalar("SELECT id::text FROM users WHERE email = $1")
+        .bind(winner_email)
+        .fetch_one(&harness.pool)
+        .await
+        .expect("winner user id");
+    assert_eq!(stored.2.as_deref(), Some(winner_user.as_str()));
+
+    let audits: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT actor_user_id::text, metadata->>'reason', metadata->>'note' \
+         FROM audit_log WHERE action = 'session.end' AND target_id = $1",
+    )
+    .bind(&session_id)
+    .fetch_all(&harness.pool)
+    .await
+    .expect("read end audits");
+    assert_eq!(audits.len(), 1, "only the winning end is audited");
+    assert_eq!(audits[0].0.as_deref(), Some(winner_user.as_str()));
+    assert_eq!(audits[0].1.as_deref(), Some(winner_reason));
+    assert_eq!(audits[0].2.as_deref(), Some(winner_note));
+
+    let snapshot: Vec<(String, String)> =
+        sqlx::query_as("SELECT asset_id::text, state FROM session_equipment WHERE session_id = $1")
+            .bind(session_uuid)
+            .fetch_all(&harness.pool)
+            .await
+            .expect("read desk snapshot");
+    assert_eq!(
+        snapshot,
+        vec![(
+            asset["id"].as_str().expect("asset id").to_owned(),
+            "verified".to_owned()
+        )]
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/sessions?state=active",
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["total"], 0,
+        "the session board shows no live session: {body}"
+    );
+}
+
 #[tokio::test]
 async fn ending_a_session_reconciles_the_desk_and_raises_the_shortfall_alert() {
     let Some(base) = require_database() else {
