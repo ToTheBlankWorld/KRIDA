@@ -171,8 +171,9 @@ An invalid file on reload is logged and the running configuration stays in force
 
 **Durable outbox.** Events are written to a local `redb` database before any network attempt, then
 delivered at-least-once with stable event IDs. The server deduplicates on `(pc_id, event_id)`, so retries
-and crashes are safe. `redb` was chosen over SQLite in Stage 03 (D-023): the SQLite binding pulls a crate
-with an open advisory into the lockfile and into the same `links` slot `sqlx` needs. The outbox is
+and crashes are safe. `redb` was chosen over SQLite in Stage 03 (D-023): the SQLite binding then pulled a crate
+with an open advisory into the lockfile and into the same `links` slot `sqlx` needs. The advisory was cleared
+post-1.0.0 by the `sqlx` 0.9.1 upgrade (D-079), while `redb` remains the pure-Rust, C-free store. The outbox is
 size-capped (default 50 000 events / 30 days) with FIFO eviction of the oldest *low-value* telemetry
 first, and a hard stop on eviction of security events — those are never silently dropped; if the cap is
 reached the agent reports `outbox_overflow` in its health sample instead (D-027). `redb` keeps freed

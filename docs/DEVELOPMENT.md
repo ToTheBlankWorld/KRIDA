@@ -24,7 +24,7 @@ Verified at Stage 00 on the machine used to establish the repository:
 | PostgreSQL | 16 (via Docker) | See §4 |
 | Docker | 29.9.3 (Desktop) | Local PostgreSQL only |
 
-**Minimum supported Rust version (MSRV):** 1.85, which is the floor for edition 2024. CI builds on stable; the MSRV is revisited if a dependency requires a newer compiler.
+**Minimum supported Rust version (MSRV):** 1.94, raised from 1.88 by the `sqlx` 0.9.1 server dependency (D-079). The toolchain is pinned to 1.100.1 in `rust-toolchain.toml`; CI builds on stable and the MSRV is revisited if a dependency requires a newer compiler.
 
 ### 1.1 Known environment quirks
 
@@ -70,7 +70,7 @@ cargo test --workspace
 | Enumerate the real Windows device tree | `cargo run -p krida-agent --example probe` (`KRIDA_PROBE_SECONDS` sets the watch window) |
 | Hardware notification probe (elevated) | `powershell -File scripts/smoke/device-notification-probe.ps1` — see [TESTING_STRATEGY §3.4](TESTING_STRATEGY.md) |
 | Generate docs | `cargo doc --workspace --no-deps --document-private-items` |
-| Dependency advisories | `cargo audit` (see `SECURITY.md` §5.4.1 for the triaged entries) |
+| Dependency advisories | `cargo audit` (passes with the reviewed `chrono` unmaintained warning; see `SECURITY.md` §5.4.1) |
 | Licence and dependency policy | `cargo deny check` (passes since Stage 13; D-059) |
 | Build the agent MSI (needs WiX 3.14 on disk) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\build-agent-msi.ps1 -WixBin <dir> -Version 0.1.0 -OutputDir target\package` |
 | Verify the agent MSI lifecycle (elevated, clean host) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\test-agent-msi.ps1 -MsiPath <msi>` |

@@ -31,8 +31,8 @@ axum = { version = "0.8", features = ["macros", "ws"] }
 tokio = { workspace = true, features = ["fs"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "limit", "timeout", "compression-gzip"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "chrono", "uuid", "migrate", "macros", "json"] }
-argon2 = "0.5"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "uuid", "migrate", "macros", "json"] }
+argon2 = { version = "0.5", features = ["std"] }
 sha2 = "0.10"
 getrandom = "0.3"
 tracing = { workspace = true }

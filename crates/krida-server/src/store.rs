@@ -8,6 +8,13 @@
 //! PostgreSQL in the integration suite. Compile-time SQL checking was rejected
 //! because it verifies against a cached schema snapshot rather than the database
 //! the query will actually run on.
+//!
+//! A few statements assemble their text from fragments (select lists, shared
+//! predicates and an `ORDER BY` tail chosen by a closed enum). Every such
+//! fragment is a `&'static str` that never carries caller text, and every caller
+//! value is a bind parameter. Those assembled statements are wrapped in
+//! [`sqlx::AssertSqlSafe`] at each call site; the assertion is the audit that
+//! replaced sqlx 0.9's compile-time refusal of dynamic SQL strings.
 
 use chrono::{DateTime, Utc};
 use krida_core::alert::AlertState;
@@ -925,7 +932,7 @@ pub async fn count_assets(pool: &PgPool, filter: &AssetFilter) -> anyhow::Result
         ASSET_SEEN_JOIN,
         asset_filter_predicate()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(search_pattern(filter.search.as_deref()).as_deref())
         .bind(filter.category.as_deref())
         .bind(filter.state.as_deref())
@@ -944,7 +951,7 @@ pub async fn list_assets(pool: &PgPool, filter: &AssetFilter) -> anyhow::Result<
         asset_filter_predicate(),
         filter.sort.order_by(filter.descending)
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(search_pattern(filter.search.as_deref()).as_deref())
         .bind(filter.category.as_deref())
         .bind(filter.state.as_deref())
@@ -963,7 +970,7 @@ pub async fn list_assets_for_pc(pool: &PgPool, pc_id: PcId) -> anyhow::Result<Ve
         "{} WHERE a.pc_id = $1 ORDER BY lower(a.label) ASC, a.id ASC",
         asset_select()
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(pc_id.as_uuid())
         .fetch_all(pool)
         .await?;
@@ -973,7 +980,7 @@ pub async fn list_assets_for_pc(pool: &PgPool, pc_id: PcId) -> anyhow::Result<Ve
 /// Reads one asset.
 pub async fn get_asset(pool: &PgPool, id: AssetId) -> anyhow::Result<Option<AssetRecord>> {
     let sql = format!("{} WHERE a.id = $1", asset_select());
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id.as_uuid())
         .fetch_optional(pool)
         .await?;
@@ -1236,7 +1243,7 @@ pub async fn count_alerts(pool: &PgPool, filter: &AlertFilter<'_>) -> anyhow::Re
         "SELECT count(*) AS n FROM alerts a {}",
         alert_filter_predicate()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(filter.state)
         .bind(filter.severity)
         .bind(filter.kind)
@@ -1263,7 +1270,7 @@ pub async fn list_alerts(
          ORDER BY a.created_at DESC, a.id DESC LIMIT $5 OFFSET $6",
         alert_filter_predicate()
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(filter.state)
         .bind(filter.severity)
         .bind(filter.kind)
@@ -1430,7 +1437,7 @@ pub async fn list_audit(
          {AUDIT_FILTER_PREDICATE} \
          ORDER BY a.created_at DESC, a.id DESC LIMIT $7 OFFSET $8"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(filter.action)
         .bind(search_pattern(filter.actor))
         .bind(filter.target)
@@ -1462,7 +1469,7 @@ pub async fn count_audit(pool: &PgPool, filter: AuditFilter<'_>) -> anyhow::Resu
         "SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id \
          {AUDIT_FILTER_PREDICATE}"
     );
-    let count = sqlx::query_scalar(&sql)
+    let count = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(filter.action)
         .bind(search_pattern(filter.actor))
         .bind(filter.target)
@@ -1621,7 +1628,7 @@ pub async fn count_pcs(pool: &PgPool, filter: &PcFilter) -> anyhow::Result<i64> 
         .filter(|text| !text.is_empty())
         .map(|text| format!("%{}%", escape_like(text)));
     let sql = format!("SELECT count(*) AS n FROM pcs p {}", pc_filter_predicate());
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(pattern.as_deref())
         .bind(filter.status.as_deref())
         .fetch_one(pool)
@@ -1657,7 +1664,7 @@ pub async fn list_pcs_page(pool: &PgPool, filter: &PcFilter) -> anyhow::Result<V
         pc_filter_predicate(),
         filter.sort.order_by(filter.descending)
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(pattern.as_deref())
         .bind(filter.status.as_deref())
         .bind(filter.limit)
@@ -2987,7 +2994,7 @@ pub async fn customer_session(
     id: CustomerSessionId,
 ) -> anyhow::Result<Option<CustomerSessionRecord>> {
     let sql = format!("{} WHERE s.id = $1", session_select());
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id.as_uuid())
         .fetch_optional(pool)
         .await?;
@@ -3003,7 +3010,7 @@ pub async fn active_session_for_pc(
         "{} WHERE s.pc_id = $1 AND s.ended_at IS NULL",
         session_select()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(pc_id.as_uuid())
         .fetch_optional(pool)
         .await?;
@@ -3149,7 +3156,7 @@ pub async fn list_customer_sessions(
         session_select(),
         session_filter_predicate()
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(filter.state)
         .bind(filter.pc_id.map(PcId::as_uuid))
         .bind(session_search_pattern(filter.customer))
@@ -3169,7 +3176,7 @@ pub async fn count_customer_sessions(
         "SELECT count(*) AS n FROM customer_sessions s {}",
         session_filter_predicate()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(filter.state)
         .bind(filter.pc_id.map(PcId::as_uuid))
         .bind(session_search_pattern(filter.customer))
@@ -3191,7 +3198,7 @@ pub async fn customer_session_summary(
          FROM customer_sessions s {}",
         session_filter_predicate()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(filter.state)
         .bind(filter.pc_id.map(PcId::as_uuid))
         .bind(session_search_pattern(filter.customer))

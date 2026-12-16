@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| As of | 2026-12-16 |
+| As of | 2026-12-17 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, and the post-1.0.0 open-item programme through session-scoped alert severity in §33 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34 and the sqlx 0.9.1 dependency upgrade in §35 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -43,7 +43,7 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). 125 unit tests |
-| `krida-server` | Axum + sqlx + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). 104 unit tests (2 ignored), 19 engine, 58 HTTP, 5 security and 1 migration integration test |
+| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35). 104 unit tests (2 ignored), 19 engine, 58 HTTP, 5 security and 1 migration integration test |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077). 155 unit tests across 16 files; gated typecheck, lint, build and bundle budget |
 | Database | Nine migrations apply cleanly from empty to a working schema |
@@ -74,7 +74,7 @@ MSVC 14.44, PostgreSQL 16-alpine in Docker on loopback.
 | Linting | `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** |
 | Tests | `cargo test --workspace --features krida-server/integration` | **Passed** — 49 core + 19 server unit + 4 engine + 10 HTTP + 1 doctest, 0 failed |
 | Build (release) | `cargo build --workspace --release` | **Passed** |
-| Dependency advisories | `cargo audit` | **Passed at the time** — 0 vulnerabilities. The advisory database has since gained two entries that reach `Cargo.lock` but not the compiled graph; current state in §5.2 |
+| Dependency advisories | `cargo audit` | **Passed at the time** — 0 vulnerabilities. The advisory database later gained two entries that reached `Cargo.lock` but not the compiled graph; both were cleared post-1.0.0 in §35 (state below and in §35) |
 
 The 14 integration tests create and drop a real schema each; a run against a missing database would
 report them as skipped, and the gate always supplies `KRIDA_TEST_DATABASE_URL` so that cannot happen
@@ -162,9 +162,13 @@ integration tests. The machine was administered remotely; no cable was pulled (s
 | Build (release) | `cargo build --workspace --release` | **Passed** |
 | Dependency advisories | `cargo audit` | **Failed** — 2 vulnerabilities, 1 warning; none of the two vulnerable crates is in the compiled graph (§5.2) |
 
-### 5.2 Dependency advisories — gate failed, not waived
+### 5.2 Dependency advisories — gate failed at Stage 02, closed post-1.0.0 (§35)
 
-`cargo audit` (cargo-audit 0.23.0) reports two vulnerabilities and one `unmaintained` warning:
+*Historical record (superseded by §35).* The Post-1.0.0 `sqlx` 0.9.1 upgrade cleared both
+vulnerabilities; `cargo audit` now exits 0 with only the reviewed `chrono` warning. The original
+Stage 02 gate result is preserved below.
+
+`cargo audit` (cargo-audit 0.23.0) reported two vulnerabilities and one `unmaintained` warning:
 
 | Crate | Advisory | Why it is in `Cargo.lock` | In a KRIDA build? |
 | --- | --- | --- | --- |
@@ -2218,11 +2222,11 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
 12. **Single-venue.** The schema has no venue dimension yet; multi-venue is a Stage 12+ question.
 13. **CI is still not running on GitHub** — the workflow file needs the `workflow` scope to push. The gate
     has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
-14. **Dependency checks are not fully green.** Two `cargo audit` advisories remain in `Cargo.lock` though
-    outside the built graph (§5.2, §7.7), and `chrono` is unmaintained with no fixed release. Stage 13
-    closed the `cargo deny check` findings: `CDLA-Permissive-2.0` is allow-listed and
-    `RUSTSEC-2026-0543` is explicitly ignored with rationale (D-059), while `chrono` remains
-    unmaintained.
+14. **Dependency checks are green (resolved post-1.0.0).** The two `cargo audit` lockfile advisories
+    (`libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071) were cleared by the sqlx 0.9.1
+    upgrade in §35 (D-079); `cargo audit` exits 0 with the one allowed `chrono` unmaintained warning
+    (RUSTSEC-2026-0543, reviewed ignore D-059) and `cargo deny check` passes. The `chrono` migration
+    remains tracked in §19.
 15. **Outbox compaction is threshold-based (resolved post-1.0.0).** `redb` kept its high-water mark
     after eviction; Stage 12 quantified it at 765 bytes/event over 10 000 events, so the default
     50 000-event cap corresponded to roughly 38 MiB. The runtime now compacts the file at startup and
@@ -2380,6 +2384,10 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     distribution works until retirement and then fails TLS until it receives the new `venue-ca.pem` and
     restarts. The loopback handshake tests use the debug build; multi-machine LAN, browser trust-store
     distribution and the elevated service ACL regrant were not exercised (§34).
+64. **The workspace MSRV is 1.94 and `chrono` remains unmaintained.** sqlx 0.9.1 requires Rust 1.94
+    (D-079, §35); the pinned toolchain is 1.100.1, but a contributor on an older stable gets Cargo's
+    MSRV refusal. RUSTSEC-2026-0543 has no fixed release and stays a reviewed ignore until the
+    timestamp types move off `chrono`; the advisory gate is otherwise green.
 
 ---
 
@@ -2392,7 +2400,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 
 | Item | Severity | Target |
 | --- | --- | --- |
-| `sqlx` 0.8 → 0.9.1 to clear both advisories | Medium — neither crate is in the built graph (§7.7) | 04 follow-up |
 | `chrono` migration to clear RUSTSEC-2026-0543 | Low — currently a reviewed `deny.toml` ignore (D-059); no fixed release | later |
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
 | Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
@@ -2461,8 +2468,10 @@ latency at the cap under load remains **Not tested**. Session-scoped alert sever
 verified in §33 (D-077): rules carry separate outside-session and in-session values, the engine chooses
 from the live session and records it on the alert. Post-1.0.0 venue CA rollover was removed and verified
 in §34 (D-078): `rotate-ca` opens a cross-signed overlap so old- and new-root-pinned agents both
-validate, and `retire-ca` ends old-root trust without re-enrolling the fleet. The dashboard refresh and
-accessibility audit are recorded in §22.
+validate, and `retire-ca` ends old-root trust without re-enrolling the fleet. The `sqlx` 0.8.6 → 0.9.1
+upgrade was removed and verified in §35 (D-079): both `cargo audit` lockfile advisories are cleared,
+`cargo audit` exits 0 with only the reviewed `chrono` warning, and `cargo deny check` passes. The
+dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2489,10 +2498,12 @@ next work is the highest-impact open items in §19, in this order:
    reconnect race are covered at the protocol boundary (§31, D-075), capped exports mark a shortened file
    and are tested at 20 001 rows (§32, D-076), session-scoped alert severity is implemented and tested
    (§33, D-077), venue CA rollover uses a cross-signed overlap with `rotate-ca`/`retire-ca` (§34, D-078),
-   and the remaining gaps are the measurement gaps listed in
-   §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
+   and the server data layer moved to sqlx 0.9.1 with the lockfile advisories cleared (§35, D-079);
+   the remaining gaps are the measurement gaps listed in §19. (Static asset compression was completed
+   post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
-   available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
+   available; the sqlx 0.8.6 → 0.9.1 upgrade and its two advisories were completed in §35 (D-079),
+   leaving the `chrono` migration (D-059) as the remaining dependency follow-up.
 
 ---
 
@@ -3361,3 +3372,76 @@ dashboard change. Decision record: D-078.*
   browser trust-store behaviour.
 - `cargo audit` still reports the two pre-existing triaged advisories and the `chrono` warning; the new
   direct dependencies add no advisory, and `cargo deny check` passes.
+
+---
+
+## 35. Post-1.0.0 `sqlx` 0.9.1 upgrade and advisory closure (2026-12-17)
+
+*Not a new stage: closes the §19 Medium "`sqlx` 0.8 → 0.9.1 to clear both advisories" item. The
+server's data layer moves from `sqlx` 0.8.6 to 0.9.1, the lockfile advisories `libsqlite3-sys`
+(RUSTSEC-2026-0459) and `rsa` (RUSTSEC-2023-0071) are cleared, and the workspace MSRV rises to 1.94.
+The SQL text audited for `AssertSqlSafe` contains only static fragments; every caller value remains a
+bind parameter. No database migration, HTTP route, protocol frame, dashboard change or new capability
+was added. Decision record: D-079.*
+
+### What changed
+
+- **Workspace and server manifests (`Cargo.toml`, `crates/krida-server/Cargo.toml`).** Workspace
+  `rust-version` moved from `1.88` to `1.94`, matching `sqlx` 0.9.1's declared MSRV; the pinned
+  toolchain remains `1.100.1`. `sqlx` moved to `0.9.1` with `default-features = false` and the renamed
+  features `runtime-tokio` + `tls-rustls-ring-webpki` plus `postgres`, `chrono`, `uuid`, `migrate`,
+  `macros` and `json`. `argon2` explicitly enables `std` so `SaltString::generate` with `OsRng` does
+  not rely on transitive feature unification.
+- **Lockfile (`Cargo.lock`).** Regenerated for `sqlx` 0.9.1; `libsqlite3-sys` resolves to `0.40.0`
+  and `rsa` is no longer present.
+- **SQL safety boundary (`crates/krida-server/src/store.rs`).** sqlx 0.9 refuses an owned dynamic
+  `String` where a `SqlSafeStr` is required. The 15 assembled statements (select lists, shared
+  predicate and the closed-enum `ORDER BY` tail) wrap the assembled text in `sqlx::AssertSqlSafe`;
+  module documentation records the audit rule that every fragment is a static string chosen by code
+  and every caller value is bound separately.
+- **Test schema helpers (`crates/krida-server/tests/{engine,http,migrations}.rs`).** The
+  `CREATE SCHEMA` / `DROP SCHEMA` statements assembled around generated integration-test schema names
+  use `sqlx::AssertSqlSafe` for the same reason; no test was weakened and no assertion changed.
+- **Docs.** `DECISIONS.md` D-079 (plus post-1.0.0 notes in D-023 and D-030), `ARCHITECTURE.md`,
+  `DEVELOPMENT.md` (MSRV 1.94, audit gate), `SECURITY.md` (§5.4.1 current advisory state, §12.1
+  upgrade boundary, §15 accepted risks), `TESTING_STRATEGY.md` (§6 gate, §6.12 protocol),
+  `VERSIONING.md`, `crates/krida-agent/src/outbox.rs` historical redb rationale and this status
+  document (§1, §3, §5, §7, §18, §19, §20, §35). Historical stage records are marked superseded
+  rather than rewritten.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo check --workspace --all-targets --features krida-server/integration` | **Passed** | Exit 0 after the sqlx 0.9 feature and `AssertSqlSafe` changes |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 433 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 125 core, 104 server unit (2 ignored), 19 engine, 58 HTTP, 1 migration, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0, release workspace built after the dependency upgrade |
+| `cargo audit` | **Passed** — 0 vulnerabilities, 1 allowed warning | cargo-audit 0.23.0, 1 651 advisories loaded, 357 crate dependencies scanned; only `chrono` 0.4.45 RUSTSEC-2026-0543 (`unmaintained`, no fixed release, reviewed ignore D-059); `libsqlite3-sys` and `rsa` no longer reported |
+| `cargo deny check` | **Passed** | Exit 0 — `advisories ok, bans ok, licenses ok, sources ok`; duplicate-version warnings only |
+| Dependency-tree reachability | **Passed** | `cargo tree -p krida-server -i libsqlite3-sys --target all --edges all` reports nothing to print; `cargo tree -p krida-server -i rsa --target all --edges all` reports that package `rsa` does not exist; `Cargo.lock` records `libsqlite3-sys` 0.40.0 and `sqlx` 0.9.1 |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite re-run after the dependency change |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 16 files, 155 tests; JS 207.8 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors; all changed UTF-8 files decode cleanly with no replacement character or mojibake sequence; no secrets in the diff |
+| Performance measurement | **Not tested** | Dependency upgrade; no request hot path or query shape changed and no load/performance claim is made for this scope |
+| Native PostgreSQL deployment and elevated service/MSI lifecycle | **Blocked** | Unprivileged shell, no native PostgreSQL binaries, WiX unavailable; unchanged from earlier stages |
+| Real multi-machine venue LAN, physical hardware and long-duration soak | **Not tested** | Loopback Docker PostgreSQL and test scope only; unchanged from earlier stages |
+
+### Known limitations
+
+- The workspace MSRV is now 1.94 because of sqlx 0.9.1; the pinned toolchain is 1.100.1, but a
+  contributor using an older stable gets Cargo's MSRV refusal.
+- `chrono` 0.4.45 remains unmaintained under RUSTSEC-2026-0543 with no fixed release. `cargo audit`
+  exits 0 with this one allowed warning and `deny.toml` keeps the reviewed ignore D-059 until a
+  timestamp migration moves the domain model off `chrono`.
+- `sqlx::AssertSqlSafe` is a manual assertion of an audited static-fragment rule, not a compiler
+  check that future query assembly remains safe. Any future dynamic SQL must be reviewed before it
+  is wrapped, and `store.rs` module docs are the reference for that rule.
+- Database tests still run against PostgreSQL 16 in Docker over loopback, not a native PostgreSQL
+  server. No load, fleet-duration or performance run was repeated for this dependency upgrade; the
+  existing ignored measurement tests remain ignored.
+- The advisory database and scan count are a snapshot of the final gate run; a later advisory
+  requires a new audit.
+- The ignored tests (two server unit measurement tests and one agent test) are unchanged pre-existing
+  ignores, not newly introduced by this scope.

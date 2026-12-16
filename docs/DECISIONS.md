@@ -310,6 +310,9 @@ transaction.
   pretending the queue is empty.
 - *Revisit if*: a later stage needs a queryable local store. At that point the right answer is a
   second store, not turning this one into a database.
+- *Post-1.0.0 note:* the `libsqlite3-sys` advisory that motivated the original choice was
+  cleared by the sqlx 0.9.1 upgrade (D-079, §35). The decision stands on `redb`'s pure-Rust,
+  single-file, no-C-link properties rather than on the advisory.
 
 ---
 
@@ -506,9 +509,11 @@ crates that depend on `time` accept it themselves; it is a version constraint, n
 - *Negative*: the workspace requires a toolchain newer than some distributions ship. The reference
   environment and CI both install the pinned toolchain, so this costs nothing in practice, but it is a
   real constraint on a contributor with a fixed environment.
-- *Still open*: `cargo audit` remains **failed** for `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
+- *Still open at Stage 03:* `cargo audit` remained **failed** for `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
   (RUSTSEC-2023-0071) in the **server's** graph. Those are fixed by the sqlx upgrade deferred to a
   Stage 04 follow-up (`SECURITY.md` §5.4.1). This decision does not touch them and does not claim to.
+- *Post-1.0.0 update (D-079, §35):* the sqlx 0.9.1 upgrade cleared both advisories and raised the
+  workspace MSRV from 1.88 to 1.94; the pinned toolchain is unchanged.
 
 ---
 
@@ -2485,3 +2490,55 @@ PKI files must not leave a key or certificate partially written.
   `TESTING_STRATEGY.md` §6.11 and `PROJECT_STATUS.md` §34 record the gate.
 - *Revisit if:* the fleet gains automated certificate distribution, the rollover needs multiple
   generations or an overlap deadline, or the PKI format moves beyond a single cross-signed intermediate.
+
+---
+
+## D-079: `sqlx` 0.9.1 upgrade raises the workspace MSRV to 1.94 and asserts audited static SQL
+
+**Status:** Accepted · **Post-1.0.0** (2026-12-17)
+
+**Context.** Two `cargo audit` vulnerabilities remained in `Cargo.lock` though outside the compiled
+graph: `libsqlite3-sys` 0.30.1 (RUSTSEC-2026-0459) and `rsa` 0.9.10 (RUSTSEC-2023-0071), both pulled
+in by optional `sqlx` 0.8.6 backends. The fix required a breaking upgrade of the server's data layer
+to `sqlx` 0.9.1. That release renames the runtime/TLS features, raises its declared MSRV to Rust 1.94,
+and refuses owned dynamic SQL strings where a `SqlSafeStr` is expected. The server assembles some
+statements from fixed fragments (select lists, a shared predicate and a closed-enum `ORDER BY`), and
+the integration tests assemble schema create/drop statements around generated schema names.
+
+**Decision.**
+
+- Upgrade `sqlx` to 0.9.1 with `default-features = false` and features `runtime-tokio`,
+  `tls-rustls-ring-webpki`, `postgres`, `chrono`, `uuid`, `migrate`, `macros` and `json`. Raise the
+  workspace `rust-version` from 1.88 to 1.94; the toolchain remains pinned to 1.100.1 in
+  `rust-toolchain.toml`.
+- Enable the `std` feature on `argon2` explicitly so salt generation with `OsRng` does not depend on
+  transitive feature unification after the cryptographic dependency update.
+- Wrap each assembled statement in `sqlx::AssertSqlSafe` only after auditing every interpolated
+  fragment: all are `&'static str` fragments from a select list, a fixed predicate, an `ORDER BY`
+  tail chosen by a closed enum, or a generated test schema name; every caller value remains a `$n`
+  bind parameter. The `store.rs` module documentation records this rule, and the 15 call sites plus
+  the three test schema helpers are the complete list.
+- Regenerate `Cargo.lock`: `libsqlite3-sys` resolves to 0.40.0 and `rsa` is absent. Re-run
+  `cargo audit` and `cargo deny check` against the final lockfile.
+
+**Consequences.**
+
+- *Positive:* `cargo audit` exits 0 with 0 vulnerabilities and only the reviewed `chrono`
+  unmaintained warning (RUSTSEC-2026-0543); `cargo deny check` exits 0; both lockfile advisories that
+  blocked the dependency gate since Stage 02 are closed.
+- *Positive:* the dependency graph and data layer remain compatible with PostgreSQL; migrations,
+  engine, HTTP, security and doctest suites pass unchanged against PostgreSQL 16 with `argon2` salt
+  generation exercised by the login tests.
+- *Negative:* the workspace MSRV rises to 1.94, so a contributor on an older stable receives Cargo's
+  MSRV refusal; `chrono` remains unmaintained under the reviewed ignore until a later timestamp
+  migration.
+- *Negative:* `sqlx::AssertSqlSafe` is a manual assertion, not compiler enforcement. The static-
+  fragment rule lives in `store.rs` documentation and review; a future dynamic fragment must be
+  audited before it is wrapped.
+- *Tested:* `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --features
+  krida-server/integration -- -D warnings`, the full workspace test suite with
+  `KRIDA_TEST_DATABASE_URL` (433 passed, 0 failed, 3 ignored), `cargo build --workspace --release`,
+  `cargo audit`, `cargo deny check`, `cargo tree -i libsqlite3-sys` / `-i rsa`, the release script
+  suite and the web gate; `TESTING_STRATEGY.md` §6.12 and `PROJECT_STATUS.md` §35 record the run.
+- *Revisit if:* a dependency raises the MSRV further, a future query needs caller text in a SQL
+  string, or the `chrono` timestamp migration is scheduled.

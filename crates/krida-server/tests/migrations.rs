@@ -34,7 +34,7 @@ async fn isolated_schema(base_url: &str, prefix: &str) -> (PgPool, PgPool, Strin
         .unwrap_or_else(|error| {
             panic!("cannot reach KRIDA_TEST_DATABASE_URL ({error}); is PostgreSQL running?")
         });
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
         .execute(&admin)
         .await
         .expect("schema");
@@ -141,7 +141,7 @@ async fn session_severity_migration_updates_untouched_seeds_and_keeps_calibrated
     );
 
     pool.close().await;
-    let _ = sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&admin)
         .await;
     admin.close().await;

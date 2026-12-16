@@ -21,7 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.94"
 license = "LicenseRef-Proprietary"
 repository = "https://github.com/ToTheBlankWorld/KRIDA"
 authors = ["KRIDA Engineering"]

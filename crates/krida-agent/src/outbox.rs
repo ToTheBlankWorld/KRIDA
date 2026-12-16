@@ -7,12 +7,14 @@
 //!
 //! ## Why redb rather than SQLite
 //!
-//! The architecture originally named SQLite. The Rust SQLite bindings that the
-//! current dependency graph can use are pinned to a `libsqlite3-sys` release
-//! with an open CVE (RUSTSEC-2026-0459), and moving past it forces a `sqlx`
-//! major upgrade of the server inside a device-agent stage. redb is an
-//! ACID, pure-Rust embedded store with no C dependency, no advisory and no link
-//! conflict with the server. See DECISIONS D-023.
+//! The architecture originally named SQLite. At the time (D-023), the Rust
+//! SQLite bindings available to the dependency graph were pinned to a
+//! `libsqlite3-sys` release with an open CVE (RUSTSEC-2026-0459), and an
+//! attempt to move past it would have forced a `sqlx` major upgrade of the
+//! server inside a device-agent stage. That advisory was later cleared by the
+//! sqlx 0.9.1 upgrade (D-079), but `redb` remains the chosen store: it is an
+//! ACID, pure-Rust embedded store with no C dependency and no link conflict
+//! with the server. See DECISIONS D-023.
 //!
 //! ## Eviction
 //!

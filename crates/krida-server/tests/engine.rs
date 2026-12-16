@@ -37,7 +37,7 @@ impl Db {
             .unwrap_or_else(|error| {
                 panic!("cannot reach KRIDA_TEST_DATABASE_URL ({error}); is PostgreSQL running?")
             });
-        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
             .execute(&admin)
             .await
             .expect("schema");
@@ -94,9 +94,10 @@ impl Drop for Db {
                     .connect(&url)
                     .await
                 {
-                    let _ = sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-                        .execute(&pool)
-                        .await;
+                    let _ =
+                        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+                            .execute(&pool)
+                            .await;
                     pool.close().await;
                 }
             });

@@ -751,7 +751,7 @@ CPU window (the Stage 12 idle window was shorter and is stated with its actual d
 | Test | `cargo test --workspace --features krida-server/integration` | yes |
 | Build | `cargo build --workspace --release` | yes |
 | Advisories | `cargo audit` | yes |
-| Dependency policy | `cargo deny check` | yes — **Passed** since Stage 13 (CDLA allow-listed, chrono reviewed ignore, D-059); `cargo audit` remains triaged-failing (§5.4.1) |
+| Dependency policy | `cargo deny check` | yes — **Passed** since Stage 13 (CDLA allow-listed, chrono reviewed ignore, D-059); since post-1.0.0 §35 `cargo audit` also exits 0 with only the reviewed `chrono` warning |
 | Packaging / deployment (Windows, manual) | `scripts/package/build-agent-msi.ps1`, `scripts/package/test-agent-msi.ps1`, `scripts/deploy/test-server-deployment.ps1`, `scripts/deploy/verify-ports.ps1`, backup/restore scripts | outside `cargo test`; require elevation and a clean host; run manually on the reference Windows host (Stage 13 evidence in `PROJECT_STATUS.md` §15) |
 | Frontend typecheck | `pnpm typecheck` | from S07 — **implemented** |
 | Frontend lint | `pnpm lint` | from S07 — **implemented** |
@@ -1093,6 +1093,37 @@ prove the protocol and rustls/webpki chain validation, not a multi-machine venue
 distribution, browser trust-store behaviour or elevated service ACL re-grant. The installed service
 lifecycle for `rotate-ca`/`retire-ca` was **Blocked** in this unprivileged session; see
 `PROJECT_STATUS.md` §34.
+
+### 6.12 sqlx 0.9.1 dependency upgrade verification (post-1.0.0)
+
+**Method.** The server's `sqlx` dependency moved from 0.8.6 to 0.9.1 with the renamed runtime/TLS
+features (`runtime-tokio`, `tls-rustls-ring-webpki`), and the workspace MSRV moved from 1.88 to 1.94
+to match sqlx's declared requirement. Because sqlx 0.9 refuses an owned `String` where a
+`SqlSafeStr` is expected, every statement assembled from static fragments in
+`crates/krida-server/src/store.rs` (15 call sites: select lists, shared predicates and an `ORDER BY`
+tail selected by a closed enum) and the schema create/drop helpers in `tests/engine.rs`,
+`tests/http.rs` and `tests/migrations.rs` wraps the assembled text in `sqlx::AssertSqlSafe`. Module
+documentation records the audit: every fragment is a static string or a generated test schema name,
+and every caller value remains a bind parameter.
+
+1. **Compile and lint boundary.** `cargo check --workspace --all-targets --features
+   krida-server/integration` and clippy with `-D warnings` confirm the sqlx 0.9 API, feature set and
+   `AssertSqlSafe` call sites.
+2. **Dependency state.** `Cargo.lock` is regenerated; `libsqlite3-sys` resolves to 0.40.0, `rsa` is
+   absent, and `cargo tree -i libsqlite3-sys` / `-i rsa` find neither in the built graph.
+   `cargo audit` exits 0 with 0 vulnerabilities and the one allowed `chrono` unmaintained warning;
+   `cargo deny check` exits 0.
+3. **Database behaviour.** The full workspace test suite runs against the PostgreSQL 16 Docker
+   container with `KRIDA_TEST_DATABASE_URL`, covering migrations, the alert engine, HTTP routes,
+   security scans and the server unit tests (433 passed, 0 failed, 3 ignored at this scope).
+4. **Argon2 randomness.** `argon2` explicitly enables its `std` feature so `SaltString::generate`
+   with `OsRng` does not depend on transitive feature unification after sqlx's cryptographic
+   dependency update; password hashing and login tests exercise it.
+
+**Limitations.** The database tests still run against PostgreSQL in Docker over loopback, not a
+native PostgreSQL server; no load/performance run was repeated for the dependency upgrade, and the
+existing ignored measurement tests remain ignored. The advisory database state is a snapshot at the
+gate run; a later advisory needs a new audit.
 
 ---
 
