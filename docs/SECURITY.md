@@ -531,7 +531,7 @@ Stage 08 added the asset register and its inventory surface (`PROJECT_STATUS.md`
 | Every register mutation is attributed | Automated: `asset.register`, `asset.update`, `asset.assign`, `asset.unassign`, `asset.retire`, `asset.restore` in the audit trail with `actor_kind=user` and the operator | **Passed** |
 | Inventory reads do not raise alerts | Code review: the routes write `assets` and `audit_log` only; the alert producers are the sweep and the event pipeline, neither reachable from this surface | **Passed** |
 | The `attention` predicate and the badge agree | Automated: the list filtered by `attention=true` equals the rows whose `needs_attention` is true, and the row leaves the filter once it is assigned where it actually is | **Passed** |
-| Concurrency: two operators assign one unit at once | The assignment runs in a transaction with `SELECT … FOR UPDATE`; not exercised by a concurrent test | **Not tested** |
+| Concurrency: two operators assign one unit at once | Automated: `concurrent_assignments_of_one_peripheral_are_serialised` holds the asset row lock, observes two HTTP assignments waiting on it, releases, and asserts both succeed with the audit chain `previous_pc_id` `null` → first PC → second PC and the stored assignment on the second PC (D-071) | **Passed** |
 | Register with a serial that the agent reports case-differently | Automated: `kb-001` matches `serial:KB-001` | **Passed** |
 
 Stage 09 added host health history, event search and the export surface (`PROJECT_STATUS.md` §11):
@@ -554,7 +554,7 @@ Stage 10 added customer sessions, the desk check and the venue policy (`PROJECT_
 
 | Test | Method | Result |
 | --- | --- | --- |
-| A second live session on one PC is refused | Automated: a second `POST /sessions` for the same PC → 409 `pc_busy`, and the envelope still reports one active session. The partial unique index is what decides, so the check cannot be raced | **Passed** |
+| A second live session on one PC is refused | Automated: a second `POST /sessions` for the same PC → 409 `session_active`, and the envelope still reports one active session. The partial unique index is what decides, so the check cannot be raced | **Passed** |
 | Session reads and writes are separate permissions | Automated matrix: a viewer reads the board and one session (`200`) but cannot start, extend or end (`403 permission_denied`); a technician can do all three; a manager can too | **Passed** |
 | Only the owner can change the disconnection policy | Automated: `PATCH /settings/policy` as Manager and as Technician → 403; as Owner → 200. `GET` needs only `view_fleet`, because reading the venue's policy is not a secret | **Passed** |
 | A policy change is recorded with what it replaced | Automated: one `settings.policy` audit row whose metadata carries the previous and the new values, and the browser run shows it on `/audit` as `settings.policy — Settings disconnection_policy` | **Passed** |
@@ -566,7 +566,7 @@ Stage 10 added customer sessions, the desk check and the venue policy (`PROJECT_
 | Every session mutation is attributed | Automated: `session.start`, `session.extend`, `session.end` audit rows with the operator and the session id; the browser run shows all three against `tech@krida.local` | **Passed** |
 | The heartbeat notice leaks nothing about other PCs | Code review: `sessions::notice` looks up the live session for the credential's own `pc_id`; a PC with no session gets `session: null` | **Passed** |
 | A customer cannot end or extend their own session | Structural: no customer identity, login or endpoint exists. The only reachable interface is an authenticated operator session, and the customer has none (D-050) | **Passed** |
-| Two front-desk stations starting at the same instant | The unique index settles it, but no concurrent test drove two inserts at once; the loser's error mapping is covered by a sequential test | **Not tested** |
+| Two front-desk stations starting at the same instant | Automated: `concurrent_session_starts_on_one_pc_leave_one_active_session` holds the `customer_sessions` table lock, observes two simultaneous `POST /sessions` inserts waiting on it, releases, and asserts one `200`, one `409 session_active`, one live row, one active session in the list and one `session.start` audit row (D-071) | **Passed** |
 
 Stage 11 performed the consolidated attack pass. Two of these found real defects, both fixed before the
 stage was closed.

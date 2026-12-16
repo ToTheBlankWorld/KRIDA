@@ -269,6 +269,36 @@ fn require_database() -> Option<String> {
     }
 }
 
+/// Waits until at least `expected` requests are blocked on PostgreSQL behind the
+/// caller's lock. The caller holds a lock that makes the requests queue, so this
+/// turns "start two requests at the same time" into a deterministic overlap:
+/// return only once both sessions are visibly waiting with the given statement.
+///
+/// The observation uses its own connection from the pool rather than the
+/// blocking transaction, so it sees the connections the requests opened.
+async fn wait_for_blocked_requests(pool: &PgPool, statement: &str, expected: i64) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid() \
+               AND wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%'",
+        )
+        .bind(statement)
+        .fetch_one(pool)
+        .await
+        .expect("read pg_stat_activity");
+        if blocked >= expected {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected {expected} requests blocked on {statement}, saw {blocked}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn unauthenticated_requests_are_refused() {
     let Some(base) = require_database() else {
@@ -2471,6 +2501,112 @@ async fn a_registered_serial_is_matched_against_what_the_agents_report() {
     assert_eq!(body["total"], 0, "{body}");
 }
 
+/// Two operators assigning one peripheral at once must not both record the same
+/// previous assignment. The row lock serialises them, so the second audit entry
+/// names the first operator's PC as the place it moved from.
+#[tokio::test]
+async fn concurrent_assignments_of_one_peripheral_are_serialised() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (alpha, _, _) = enrol(&app, &owner, "Assign-Alpha").await;
+    let (bravo, _, _) = enrol(&app, &owner, "Assign-Bravo").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&owner),
+        Some(json!({ "label": "KB-RACE", "category": "keyboard", "serial": "KB-RACE-01" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asset_id = body["id"].as_str().expect("asset id").to_owned();
+    let asset_uuid = uuid::Uuid::parse_str(&asset_id).expect("asset uuid");
+
+    // Hold the asset row so both HTTP requests queue on `SELECT ... FOR UPDATE`.
+    // Starting them without the blocker would make the overlap a matter of
+    // timing; here both are provably waiting before either can read the row.
+    let mut blocker = harness.pool.begin().await.expect("begin blocker");
+    let locked: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM assets WHERE id = $1 FOR UPDATE")
+            .bind(asset_uuid)
+            .fetch_optional(&mut *blocker)
+            .await
+            .expect("lock asset");
+    assert_eq!(locked, Some(asset_uuid));
+
+    let assign = |pc_id: String| {
+        let app = app.clone();
+        let cookie = owner.clone();
+        let uri = format!("/api/v1/inventory/{asset_id}/assign");
+        tokio::spawn(async move {
+            send(
+                &app,
+                "POST",
+                &uri,
+                Some(&cookie),
+                Some(json!({ "pc_id": pc_id })),
+            )
+            .await
+        })
+    };
+    let to_alpha = assign(alpha.clone());
+    let to_bravo = assign(bravo.clone());
+
+    wait_for_blocked_requests(&harness.pool, "FROM assets WHERE id = $1 FOR UPDATE", 2).await;
+    blocker.commit().await.expect("release asset lock");
+
+    let timeout = std::time::Duration::from_secs(10);
+    let (from_alpha, from_bravo) = tokio::join!(
+        tokio::time::timeout(timeout, to_alpha),
+        tokio::time::timeout(timeout, to_bravo),
+    );
+    let (alpha_status, alpha_body, _) = from_alpha
+        .expect("alpha assignment timed out")
+        .expect("alpha assignment task");
+    let (bravo_status, bravo_body, _) = from_bravo
+        .expect("bravo assignment timed out")
+        .expect("bravo assignment task");
+    assert_eq!(alpha_status, StatusCode::OK, "{alpha_body}");
+    assert_eq!(bravo_status, StatusCode::OK, "{bravo_body}");
+
+    let final_pc: Option<uuid::Uuid> = sqlx::query_scalar("SELECT pc_id FROM assets WHERE id = $1")
+        .bind(asset_uuid)
+        .fetch_one(&harness.pool)
+        .await
+        .expect("stored assignment");
+    let final_pc = final_pc.expect("asset is assigned").to_string();
+    let first_pc = if final_pc == alpha {
+        bravo.clone()
+    } else {
+        assert_eq!(final_pc, bravo, "the asset must be assigned to one racer");
+        alpha.clone()
+    };
+
+    let mut transitions: Vec<(Option<String>, String)> = sqlx::query_as(
+        "SELECT metadata->>'previous_pc_id', metadata->>'pc_id' FROM audit_log \
+         WHERE action = 'asset.assign' AND target_id = $1",
+    )
+    .bind(&asset_id)
+    .fetch_all(&harness.pool)
+    .await
+    .expect("assignment audit");
+    transitions.sort();
+    let mut expected = vec![
+        (None, first_pc.clone()),
+        (Some(first_pc.clone()), final_pc.clone()),
+    ];
+    expected.sort();
+    assert_eq!(
+        transitions, expected,
+        "the second assignment must start from the first one's PC"
+    );
+}
+
 #[tokio::test]
 async fn a_peripheral_can_be_registered_from_the_device_the_fleet_reports() {
     let Some(base) = require_database() else {
@@ -3424,6 +3560,109 @@ async fn a_pc_cannot_hold_two_customer_sessions_at_once() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Two front-desk operators starting a session on the same PC at once must
+/// produce one live session and one `session_active` conflict, with one audit
+/// entry. A table lock holds both inserts at the boundary so the overlap is
+/// observed rather than hoped for.
+#[tokio::test]
+async fn concurrent_session_starts_on_one_pc_leave_one_active_session() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &owner, "PC-SESSION-RACE-01").await;
+
+    let mut blocker = harness.pool.begin().await.expect("begin blocker");
+    sqlx::query("LOCK TABLE customer_sessions IN SHARE MODE")
+        .execute(&mut *blocker)
+        .await
+        .expect("hold customer_sessions");
+
+    let start = |customer: &str| {
+        let app = app.clone();
+        let cookie = owner.clone();
+        let pc_id = pc_id.clone();
+        let customer = customer.to_owned();
+        tokio::spawn(async move {
+            send(
+                &app,
+                "POST",
+                "/api/v1/sessions",
+                Some(&cookie),
+                Some(json!({ "pc_id": pc_id, "customer": customer })),
+            )
+            .await
+        })
+    };
+    // Spawn before waiting for two blocked requests so both inserts reach the
+    // table lock while it is held.
+    let first = start("Table 7 - First");
+    let second = start("Table 7 - Second");
+    wait_for_blocked_requests(&harness.pool, "INSERT INTO customer_sessions", 2).await;
+    blocker.commit().await.expect("release session table");
+
+    let timeout = std::time::Duration::from_secs(10);
+    let (first, second) = tokio::join!(
+        tokio::time::timeout(timeout, first),
+        tokio::time::timeout(timeout, second),
+    );
+    let first = first
+        .expect("first session start timed out")
+        .expect("first session start task");
+    let second = second
+        .expect("second session start timed out")
+        .expect("second session start task");
+
+    let (winner, loser) = if first.0 == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let (winner_status, winner_body, _) = winner;
+    let (loser_status, loser_body, _) = loser;
+    assert_eq!(winner_status, StatusCode::OK, "{winner_body}");
+    assert_eq!(loser_status, StatusCode::CONFLICT, "{loser_body}");
+    assert_eq!(loser_body["code"], "session_active", "{loser_body}");
+    let winner_id = winner_body["id"].as_str().expect("session id").to_owned();
+    let winner_customer = winner_body["customer"]
+        .as_str()
+        .expect("customer")
+        .to_owned();
+
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/sessions?state=active",
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["sessions"][0]["id"], winner_id.as_str());
+    assert_eq!(body["sessions"][0]["customer"], winner_customer.as_str());
+
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM customer_sessions WHERE pc_id = $1 AND ended_at IS NULL",
+    )
+    .bind(uuid::Uuid::parse_str(&pc_id).expect("pc uuid"))
+    .fetch_one(&harness.pool)
+    .await
+    .expect("count live sessions");
+    assert_eq!(stored, 1, "the partial unique index leaves one live row");
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'session.start' \
+         AND target_id = $1",
+    )
+    .bind(&winner_id)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("count start audits");
+    assert_eq!(audits, 1, "only the winning start is audited");
 }
 
 #[tokio::test]

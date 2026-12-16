@@ -1125,9 +1125,9 @@ single-machine numbers for 100 assets; nothing here is a capacity claim for a ve
 
 ### 10.7 Not tested or blocked in this stage
 
-- **Concurrent assignment is not exercised.** `assign_asset` takes `SELECT … FOR UPDATE` inside a
-  transaction, but no test drives two operators at the same unit at the same time. The lock is the
-  mechanism; the race is untested.
+- **Concurrent assignment was not exercised in Stage 08 (closed post-1.0.0).** `assign_asset` takes
+  `SELECT … FOR UPDATE` inside a transaction; the concurrent HTTP race is now driven against real
+  PostgreSQL by `concurrent_assignments_of_one_peripheral_are_serialised` (D-071, §27).
 - **Serial matching against real Windows serials is untested.** The fixtures use synthetic serials minted by
   the seeding scripts, and the hardware run of Stage 02/03 has no register behind it. A real `USB\VID…`
   serial string goes through `normalise_serial` in unit tests only.
@@ -1422,9 +1422,9 @@ the policy is owner-only to write, readable by anyone who can see the fleet, and
 replaced; the desk check cannot be posted by a caller because it is derived from the register and the fleet;
 the end reason is a closed set and `pc_offline` — the server's own conclusion — is not accepted from a
 client; the customer cannot end their own session because no customer identity or endpoint exists; and the
-policy has no code path that ends a session or reaches a machine. Two races remain untested rather than
-solved by luck: concurrent starts are settled by the unique index but were not driven concurrently, and two
-operators ending one session at once were not exercised.
+policy has no code path that ends a session or reaches a machine. Of the two races, concurrent starts are
+now driven against real PostgreSQL by `concurrent_session_starts_on_one_pc_leave_one_active_session`
+(D-071, §27); two operators ending one session at once remain untested.
 
 ### 12.6 Performance
 
@@ -1465,8 +1465,10 @@ the 250 ms list budget.
 ### 12.8 Not tested or blocked in this stage
 
 - **No release-build measurement.** Every latency above is a debug build.
-- **Concurrent front-desk operators.** Two starts on one PC are settled by a partial unique index, but no
-  concurrent test drove two inserts at once; the loser's mapping is covered sequentially.
+- **Concurrent front-desk operators were not exercised in Stage 10 (closed post-1.0.0).** Two starts on
+  one PC are settled by a partial unique index; the simultaneous insert race, winner/loser responses and
+  single audit row are now driven by `concurrent_session_starts_on_one_pc_leave_one_active_session`
+  (D-071, §27).
 - **No physical PC in a session.** The desk check ran against the fixture fleet (seeded devices), not against
   an agent reporting a real keyboard being unplugged during a rental.
 - **The heartbeat notice was never rendered by an agent.** The wire type, the server's notice and its states
@@ -2364,8 +2366,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
 | Live channel caps under load (64 sockets, 1 024 tickets) | Low - bounds exist, not driven | post-1.0.0 |
 | `fleet.changed` delivery on a subscribed socket | Low - publish and parse are covered, the round trip is not | post-1.0.0 |
-| Concurrent assignment of one asset (row lock not raced) | Low - `FOR UPDATE` is the mechanism, not a proven race | post-1.0.0 |
-| Concurrent session start on one PC | Low - a partial unique index settles it; two simultaneous inserts were never driven | post-1.0.0 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
@@ -2419,7 +2419,8 @@ post-1.0.0.
 Closed post-1.0.0: static asset compression (`Content-Encoding: gzip` for marked dashboard assets with
 `Vary: Accept-Encoding`, D-067) was removed from the table and verified in §23. Server-driven credential
 expiry (D-069) was removed and verified in §25. Outbox compaction (D-070) was removed and verified in
-§26. The dashboard refresh and accessibility audit are recorded in §22.
+§26. Concurrent asset assignment and concurrent session start on one PC were removed and verified in §27
+(D-071). The dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2439,8 +2440,9 @@ next work is the highest-impact open items in §19, in this order:
    CPU, multi-hour soak and dashboard/live-channel under load.
 4. **Product gaps that affect daily operation:** dashboard user/token administration, self-service
    password change (D-068, §24), server-driven credential expiry (D-069, §25) and outbox compaction
-   (D-070, §26) were completed post-1.0.0; remaining gaps are the concurrency/measurement gaps listed
-   in §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
+   (D-070, §26) were completed post-1.0.0; the concurrent asset-assignment and session-start races are
+   now verified (D-071, §27), and the remaining gaps are the measurement gaps listed in §19. (Static
+   asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2771,5 +2773,73 @@ authorisation control was added. Decision record: D-070.*
   compaction runs only between transport polls.
 - The failure branch (warning and next-hour retry) is implemented but was not exercised by an injected
   I/O failure test.
+- No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
+  triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 27. Post-1.0.0 concurrency verification: asset assignment and session start (2026-12-16)
+
+*Not a new stage: closes the two §19 concurrency items. Deterministic real-PostgreSQL HTTP tests now
+drive two operators assigning one peripheral at once and two front-desk operators starting a session on
+the same PC at once. No production code, schema, protocol, permission, configuration knob or client-side
+rule changed; only the integration suite and documentation changed. Decision record: D-071.*
+
+### What changed
+
+- **Deterministic lock observation.** `crates/krida-server/tests/http.rs` gains
+  `wait_for_blocked_requests(pool, statement, expected)`. A blocker transaction holds the relevant lock,
+  two HTTP requests are spawned against the in-process router, and the helper polls
+  `pg_stat_activity` through a separate pool connection until both request backends are in
+  `wait_event_type = 'Lock'` running the expected statement (10 s bound). The blocker then commits so
+  both requests proceed into a proven overlap rather than a timing-dependent one. Polling through the
+  blocker transaction itself does not see the request connections and was the diagnostic defect fixed
+  while building the tests.
+- **Asset assignment race.** `concurrent_assignments_of_one_peripheral_are_serialised` locks the
+  registered peripheral's `assets` row with `SELECT id FROM assets WHERE id = $1 FOR UPDATE`, spawns
+  one `POST /api/v1/inventory/{id}/assign` per PC, waits for two blocked
+  `FROM assets WHERE id = $1 FOR UPDATE` sessions, and releases the row. Both requests must return
+  `200`; the stored `pc_id` is one of the two PCs; and the two `asset.assign` audit rows, sorted as a
+  set, must be `(None, first)` and `(Some(first), final)`, proving the row lock serialised the
+  read-modify-write and the second operator's `previous_pc_id` names the first operator's PC.
+- **Session start race.** `concurrent_session_starts_on_one_pc_leave_one_active_session` holds
+  `LOCK TABLE customer_sessions IN SHARE MODE`, spawns two `POST /api/v1/sessions` requests for the
+  same PC, waits for two blocked `INSERT INTO customer_sessions` sessions, and releases the table.
+  Exactly one must return `200` and the other `409` with `code = "session_active"`; the active-session
+  list reports one row matching the winner's id and customer; exactly one row has
+  `ended_at IS NULL`; and exactly one `session.start` audit row exists for the winner.
+- **Docs.** `DECISIONS.md` (D-071), `TESTING_STRATEGY.md` (§6.5), `SECURITY.md` (Stage 08 and Stage 10
+  concurrency rows changed from **Not tested** to **Passed**, plus the `session_active` code
+  correction in the sequential row) and this status document (§10.7, §12.5, §17.4, §18, §19, §20, §27).
+  The two §19 rows were removed; two operators ending one session at once remains explicitly untested.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted concurrency tests | **Passed** — 2 passed per run, five consecutive runs | `cargo test -p krida-server --features integration --test http concurrent_` with `KRIDA_TEST_DATABASE_URL`; 2 passed, 0 failed each run (3.0 s average) |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 409 passed, 0 failed, 3 ignored | 119 agent (1 ignored), 124 core, 92 server unit (2 ignored), 18 engine, 50 http (up from 48), 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and test source decode cleanly |
+| Race across separate server processes or physical browsers | **Not tested** | Tests drive the real HTTP router and real PostgreSQL over loopback in one process; they prove the database serialisation, not a multi-process deployment |
+| Two operators ending one session at once | **Not tested** | Still an open §19 race; only assignment and session start were in scope |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The race tests rely on the PostgreSQL test role being able to read `pg_stat_activity` rows for the
+  other backends and on the expected SQL text appearing in the blocked statement. If the observation
+  role cannot inspect other sessions, the helper must move to `pg_locks`.
+- The concurrency guarantee itself is unchanged: asset assignment serialises on `SELECT … FOR UPDATE`,
+  and session start is decided by the partial unique index `customer_sessions_active_pc_key` plus
+  `ON CONFLICT DO NOTHING`. The tests add evidence, not new locking.
+- Two operators ending one session at once, and the live-channel socket/ticket caps under load, remain
+  untested and stay in §19.
 - No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
   triaged `cargo audit` advisories are unchanged by this scope.

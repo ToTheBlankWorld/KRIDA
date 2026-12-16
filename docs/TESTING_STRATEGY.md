@@ -869,6 +869,38 @@ Compaction pause at cap and behaviour on a real venue disk are **Not tested**. T
 `outbox_write_throughput` ignored measurement remains the reference for write cost and on-disk bytes per
 event.
 
+### 6.5 Concurrency protocol (post-1.0.0)
+
+**Method.** Two real-PostgreSQL HTTP integration tests drive the races deterministically rather than
+hoping two requests overlap. Each holds a database lock in a blocker transaction, starts two HTTP
+requests, waits until PostgreSQL reports both requests blocked on the expected statement, then releases
+the lock.
+
+1. **Asset assignment.** `concurrent_assignments_of_one_peripheral_are_serialised` enrols two PCs,
+   registers one peripheral and locks its `assets` row with `SELECT … FOR UPDATE`. It spawns two
+   `POST /api/v1/inventory/{id}/assign` requests, polls `pg_stat_activity` through a separate pooled
+   connection until two sessions are in `wait_event_type = 'Lock'` with
+   `FROM assets WHERE id = $1 FOR UPDATE` (10 s bound), commits the blocker, and asserts both requests
+   return `200`, the stored `pc_id` belongs to one of the two PCs, and the two `asset.assign` audit rows
+   have transitions `(null → first)` and `(first → second)` sorted as a set. The lock serialises the
+   transactions and the second audit entry must name the first operator's PC as `previous_pc_id`.
+2. **Session start.** `concurrent_session_starts_on_one_pc_leave_one_active_session` enrols one PC and
+   holds `LOCK TABLE customer_sessions IN SHARE MODE`. It spawns two `POST /api/v1/sessions` requests,
+   observes two blocked `INSERT INTO customer_sessions` sessions (10 s bound), commits the blocker, and
+   asserts exactly one `200` and one `409` with `code = "session_active"`; the active session list has
+   total `1` with the winner's id and customer; one row has `ended_at IS NULL`; and exactly one
+   `session.start` audit row exists for the winner.
+
+The wait helper (`wait_for_blocked_requests`) uses its own pool connection rather than the blocker's
+transaction so the observation sees the request connections. Tests skip with the standard printed message
+when `KRIDA_TEST_DATABASE_URL` is absent.
+
+**Limitations.** Two operators ending one session at the same time remain **Not tested**. Both races are
+driven through the HTTP router and PostgreSQL on loopback, not through two real browser sessions or a
+multi-machine deployment. The tests rely on PostgreSQL exposing `pg_stat_activity` to the test role; a
+server whose test role cannot inspect other sessions would need the observation query changed to
+`pg_locks`.
+
 ---
 
 ## 7. Test data

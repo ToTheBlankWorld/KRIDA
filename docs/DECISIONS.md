@@ -2064,3 +2064,48 @@ anything.
   compaction, data preservation and hourly deferral. `PROJECT_STATUS.md` §26 records the gate.
 - *Revisit if:* a release measurement at the 50 000-event cap shows the compaction pause is material, or
   operators need to tune the threshold.
+
+---
+
+## D-071: Concurrency guarantees are verified by holding the database lock and observing queued HTTP requests
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** Stage 08 implemented asset assignment under `SELECT … FOR UPDATE` and Stage 10 settled
+one live session per PC with the partial unique index `customer_sessions_active_pc_key`, but both
+were verified only by sequential tests. The §19 open items recorded the assignment race and concurrent
+session start as not driven. Two requests fired at the same instant without synchronisation do not
+prove an overlap: the first may finish before the second begins, so the test would pass even if the
+lock or index were removed.
+
+**Decision.**
+
+- Hold the relevant lock in a test transaction: the asset row with `SELECT … FOR UPDATE`, or
+  `LOCK TABLE customer_sessions IN SHARE MODE` for session starts.
+- Spawn two HTTP requests against the in-process router and wait, bounded at 10 seconds, for
+  `pg_stat_activity` to report both request backends in `wait_event_type = 'Lock'` running the expected
+  statement. Observe through a separate pooled connection, not the blocker's transaction.
+- Release the blocker and assert the resulting HTTP statuses, stored row, active-session list and audit
+  trail: both assignments succeed with `previous_pc_id` chaining from `null` to the first PC and then
+  from the first PC to the second, or one session start succeeds and the other returns `409
+  session_active` with one live row and one `session.start` audit entry.
+- Keep both tests in the real-PostgreSQL HTTP integration suite behind `KRIDA_TEST_DATABASE_URL`; no
+  production code, schema, protocol, permission or client-side rule changes.
+
+**Consequences.**
+
+- *Positive:* the tests fail if the row lock or the partial unique index is removed, and they do not
+  depend on sleeps or request timing. The overlap itself is observed in PostgreSQL before either
+  request is allowed to proceed.
+- *Positive:* no new dependency, configuration knob or mock is introduced; the tests use the product's
+  HTTP router and real SQL.
+- *Negative:* the tests depend on the PostgreSQL test role being able to read `pg_stat_activity` for
+  the other backends and on the expected SQL text. If the observation role cannot inspect other
+  sessions, the query must move to `pg_locks`.
+- *Negative:* two operators ending one session at once, and the live-channel/socket races, remain
+  untested; these tests cover only the two §19 items.
+- *Tested:* `concurrent_assignments_of_one_peripheral_are_serialised` and
+  `concurrent_session_starts_on_one_pc_leave_one_active_session`; `TESTING_STRATEGY.md` §6.5 and
+  `PROJECT_STATUS.md` §27 record the gate.
+- *Revisit if:* PostgreSQL permissions or the session-start SQL shape make the `pg_stat_activity`
+  observation unstable, or if an integration layer replaces the direct HTTP router calls.
