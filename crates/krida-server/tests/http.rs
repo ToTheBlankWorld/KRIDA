@@ -11,9 +11,9 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use chrono::Utc;
 use http_body_util::BodyExt;
 use krida_core::rbac::Role;
+use krida_core::timestamp;
 use krida_server::auth::hash_password;
 use krida_server::ratelimit::{Limits, RequestLimiter};
 use krida_server::routes::catalogue::{Access, ROUTES};
@@ -877,7 +877,7 @@ async fn an_expired_agent_credential_is_refused_except_for_rotation() {
 
     let (pc_id, credential, _token) = enrol(&app, &cookie, "Expiring PC").await;
     assert_eq!(heartbeat(&app, &credential).await, StatusCode::OK);
-    let seen_before: chrono::DateTime<Utc> =
+    let seen_before: time::OffsetDateTime =
         sqlx::query_scalar("SELECT last_seen_at FROM pcs WHERE id = $1")
             .bind(uuid::Uuid::parse_str(&pc_id).expect("pc id"))
             .fetch_one(&harness.pool)
@@ -924,7 +924,7 @@ async fn an_expired_agent_credential_is_refused_except_for_rotation() {
     assert_eq!(body["code"], "credential_expired");
 
     // A rejected expired request must not count as liveness.
-    let seen_after: chrono::DateTime<Utc> =
+    let seen_after: time::OffsetDateTime =
         sqlx::query_scalar("SELECT last_seen_at FROM pcs WHERE id = $1")
             .bind(uuid::Uuid::parse_str(&pc_id).expect("pc id"))
             .fetch_one(&harness.pool)
@@ -3453,7 +3453,7 @@ async fn a_health_sample_is_written_against_the_credential_not_the_body() {
             "outbox_depth": 0,
             "pc_id": bravo,
             "health": {
-                "sampled_at": Utc::now().to_rfc3339(),
+                "sampled_at": timestamp::format(timestamp::now()),
                 "cpu_percent": 30.0,
                 "memory_used_bytes": 1_073_741_824u64,
                 "memory_total_bytes": 8_589_934_592u64,
@@ -3513,7 +3513,7 @@ async fn a_repeated_heartbeat_stores_one_sample_per_timestamp() {
     let cookie = owner_cookie(&app).await;
     let (pc_id, credential, _) = enrol(&app, &cookie, "Health-Desk").await;
 
-    let sampled_at = Utc::now().to_rfc3339();
+    let sampled_at = timestamp::format(timestamp::now());
     for _ in 0..2 {
         assert_eq!(
             heartbeat_with_health(&app, &credential, &sampled_at, 25.0).await,
@@ -3573,14 +3573,14 @@ async fn the_health_series_leaves_a_gap_where_no_sample_was_taken() {
     let cookie = owner_cookie(&app).await;
     let (pc_id, credential, _) = enrol(&app, &cookie, "Gap-Desk").await;
 
-    let now = Utc::now();
-    let older = (now - chrono::Duration::seconds(300)).to_rfc3339();
+    let now = timestamp::now();
+    let older = timestamp::format(now - time::Duration::seconds(300));
     assert_eq!(
         heartbeat_with_health(&app, &credential, &older, 10.0).await,
         StatusCode::OK
     );
     assert_eq!(
-        heartbeat_with_health(&app, &credential, &now.to_rfc3339(), 90.0).await,
+        heartbeat_with_health(&app, &credential, &timestamp::format(now), 90.0).await,
         StatusCode::OK
     );
 
@@ -3896,7 +3896,13 @@ async fn exporting_history_needs_a_separate_permission_from_reading_it() {
     let owner = owner_cookie(&app).await;
     let (pc_id, credential, _) = enrol(&app, &owner, "History-Desk").await;
     assert_eq!(
-        heartbeat_with_health(&app, &credential, &Utc::now().to_rfc3339(), 40.0).await,
+        heartbeat_with_health(
+            &app,
+            &credential,
+            &timestamp::format(timestamp::now()),
+            40.0
+        )
+        .await,
         StatusCode::OK
     );
 

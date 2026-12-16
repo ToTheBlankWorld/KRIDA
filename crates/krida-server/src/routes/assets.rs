@@ -17,6 +17,7 @@ use krida_core::asset::AssetState;
 use krida_core::device::DeviceCategory;
 use krida_core::ids::{AssetId, PcId};
 use krida_core::rbac::Permission;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -298,12 +299,12 @@ fn asset_json(asset: &store::AssetRecord) -> serde_json::Value {
         "needs_attention": observation.needs_attention(),
         "pc_id": asset.pc_id,
         "pc_name": asset.pc_name,
-        "assigned_at": asset.assigned_at,
+        "assigned_at": asset.assigned_at.map(timestamp::format),
         "seen_pc_id": asset.seen_pc_id,
         "seen_pc_name": asset.seen_pc_name,
         "seen_pc_count": asset.seen_pc_count,
-        "created_at": asset.created_at,
-        "updated_at": asset.updated_at,
-        "retired_at": asset.retired_at,
+        "created_at": timestamp::format(asset.created_at),
+        "updated_at": timestamp::format(asset.updated_at),
+        "retired_at": asset.retired_at.map(timestamp::format),
     })
 }

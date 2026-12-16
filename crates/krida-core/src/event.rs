@@ -1,7 +1,7 @@
 //! Device and agent events.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::device::DeviceSnapshot;
 use crate::error::{KridaError, Result};
@@ -84,7 +84,8 @@ pub struct DeviceEvent {
     /// The PC the event was observed on.
     pub pc_id: PcId,
     /// When the observation happened, according to the agent's clock.
-    pub occurred_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub occurred_at: OffsetDateTime,
     /// What happened.
     pub kind: EventKind,
     /// The device, when the event concerns one.
@@ -153,7 +154,7 @@ mod tests {
         DeviceEvent {
             event_id: EventId::new(),
             pc_id: PcId::new(),
-            occurred_at: Utc::now(),
+            occurred_at: crate::timestamp::now(),
             kind,
             device,
         }

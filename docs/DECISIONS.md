@@ -2542,3 +2542,64 @@ the integration tests assemble schema create/drop statements around generated sc
   suite and the web gate; `TESTING_STRATEGY.md` §6.12 and `PROJECT_STATUS.md` §35 record the run.
 - *Revisit if:* a dependency raises the MSRV further, a future query needs caller text in a SQL
   string, or the `chrono` timestamp migration is scheduled.
+
+---
+
+## D-080: Timestamps move from `chrono` to `time` and the advisory ignore is removed
+
+**Status:** Accepted · **Post-1.0.0** (2026-12-17)
+
+**Context.** `chrono` 0.4.45 carried the `unmaintained` advisory RUSTSEC-2026-0543 with no fixed
+release. Stage 13 (D-059) recorded a reviewed `deny.toml` ignore because the advisory was
+informational, but the dependency sits in the compiled graph of `krida-core`, the server and the
+agent. Clearing the advisory requires moving the domain timestamp type, its serde encoding,
+sqlx bindings and rcgen certificate dates to a maintained crate. The wire contract, CSV exports,
+pagination cursors, database `timestamptz` columns and existing tests all depend on RFC 3339
+timestamps in UTC with `chrono`'s variable fractional-second precision; changing that representation
+would be a protocol change rather than a dependency change.
+
+**Decision.**
+
+- Replace the workspace `chrono` dependency with `time` 0.3.55 using the `formatting` and
+  `parsing` features, and switch `sqlx`'s backend feature from `chrono` to `time`. The agent, core
+  and server crates use `time::OffsetDateTime` for timestamps. `scripts/e2e/agent` drops its
+  direct `chrono` dependency and uses `krida_core::timestamp`.
+- Add `crates/krida-core/src/timestamp.rs` as the single timestamp boundary: `now()`,
+  `parse()` (RFC 3339 with any explicit offset, normalised to UTC), `format()` (RFC 3339 in UTC),
+  `filename_stamp()`, `elapsed_secs()` and `elapsed()` (both floored at zero for backwards clock
+  steps), plus `rfc3339` and `option` serde adapters for struct fields. `format()` deliberately
+  reproduces the previous `chrono` serde encoding: no fraction for a whole second, otherwise 3, 6
+  or 9 digits for millisecond, microsecond or nanosecond precision.
+- Annotate every serialisable timestamp field with the adapters and route raw `serde_json::json!`
+  timestamp values through `timestamp::format`, including list/detail responses, export audit
+  metadata, CSV cells, cursors and live frames. Event, health, session, alert and CSV values remain
+  the same UTC RFC 3339 strings.
+- Convert rcgen's certificate date construction to `time`: `date_time_ymd(now.year(),
+  u8::from(now.month()), now.day())` and `time::Duration::days(...)`, preserving the existing
+  certificate validity windows. Replace chrono duration arithmetic in scheduling, retention,
+  policy and cookie expiry with `time::Duration`.
+- Remove the `RUSTSEC-2026-0543` ignore from `deny.toml` (`ignore = []`) and regenerate both
+  `Cargo.lock` files. No database migration is required: PostgreSQL `timestamptz` values and their
+  UTC instant semantics are unchanged.
+
+**Consequences.**
+
+- *Positive:* `chrono` is absent from both lockfiles and the compiled graph; `cargo audit` exits 0
+  with 0 vulnerabilities and 0 warnings, `cargo deny check` passes `advisories`, `bans`, `licenses`
+  and `sources`, and D-059's advisory exemption is closed by removing the dependency rather than
+  suppressing the warning.
+- *Positive:* timestamp parsing, formatting and arithmetic are centralised in `krida-core` and
+  covered by unit tests for whole and fractional seconds, offset normalisation, filename stamps,
+  backwards clocks and required/optional serde fields.
+- *Negative:* the wire format is pinned by a hand-written formatter rather than the previous
+  dependency's serializer; future format changes must update the helper and its tests together.
+  `time` is only a dependency of the workspace crates, not a replacement for platform clock or
+  calendar support outside this scope.
+- *Tested:* `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  the full workspace suite with `krida-server/integration` and `KRIDA_TEST_DATABASE_URL` (442
+  passed, 0 failed, 3 ignored), `cargo build --workspace --release`, `cargo audit`,
+  `cargo deny check`, `cargo check --locked` for `scripts/e2e/agent`, the release script suite and
+  the web gate; `TESTING_STRATEGY.md` §6.13 and `PROJECT_STATUS.md` §36 record the run.
+- *Revisit if:* a timestamp consumer needs a wire precision or offset other than UTC RFC 3339,
+  `time` gains a security advisory, or a later database or protocol change alters timestamp
+  storage or rendering.

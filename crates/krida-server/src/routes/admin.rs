@@ -3,11 +3,12 @@
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{Duration, Utc};
 use krida_core::ids::UserId;
 use krida_core::rbac::{Permission, Role};
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
+use time::Duration as TimeDuration;
 use tracing::info;
 use uuid::Uuid;
 
@@ -83,7 +84,7 @@ async fn create_token(
     }
 
     let (token, digest) = generate_secret().map_err(ApiError::Internal)?;
-    let expires_at = Utc::now() + Duration::hours(hours);
+    let expires_at = timestamp::now() + TimeDuration::hours(hours);
 
     let id = store::create_enrollment_token(&state.db, label, &digest, Some(user.id), expires_at)
         .await
@@ -109,7 +110,7 @@ async fn create_token(
         "id": id,
         "label": label,
         "token": token,
-        "expires_at": expires_at,
+        "expires_at": timestamp::format(expires_at),
     })))
 }
 
@@ -128,10 +129,10 @@ async fn list_tokens(
             json!({
                 "id": id,
                 "label": label,
-                "expires_at": expires_at,
-                "used_at": used_at,
-                "created_at": created_at,
-                "state": if used_at.is_some() { "used" } else if expires_at < Utc::now() { "expired" } else { "pending" },
+                "expires_at": timestamp::format(expires_at),
+                "used_at": used_at.map(timestamp::format),
+                "created_at": timestamp::format(created_at),
+                "state": if used_at.is_some() { "used" } else if expires_at < timestamp::now() { "expired" } else { "pending" },
             })
         })
         .collect();
@@ -238,8 +239,8 @@ async fn list_users(
                 "display_name": row.display_name,
                 "role": row.role,
                 "is_active": row.is_active,
-                "created_at": row.created_at,
-                "last_login_at": row.last_login_at,
+                "created_at": timestamp::format(row.created_at),
+                "last_login_at": row.last_login_at.map(timestamp::format),
             })
         })
         .collect();

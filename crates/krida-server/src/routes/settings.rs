@@ -14,6 +14,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use krida_core::rbac::Permission;
 use krida_core::session::DisconnectionPolicy;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -30,7 +31,7 @@ pub fn router() -> Router<AppState> {
 
 fn policy_json(
     policy: DisconnectionPolicy,
-    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    updated_at: Option<time::OffsetDateTime>,
 ) -> serde_json::Value {
     json!({
         "enabled": policy.enabled,
@@ -39,7 +40,7 @@ fn policy_json(
         "escalate_after_secs": policy.escalate_after_secs(),
         "warning_after_minutes": policy.warning_after_secs / 60,
         "grace_minutes": policy.grace_secs / 60,
-        "updated_at": updated_at,
+        "updated_at": updated_at.map(timestamp::format),
     })
 }
 

@@ -385,7 +385,7 @@ pub(crate) fn record_service_failure(message: &str) {
     let path = directory.join("startup-error.log");
     let line = format!(
         "{} krida-server failed: {message}\n",
-        chrono::Utc::now().to_rfc3339()
+        krida_core::timestamp::format(krida_core::timestamp::now())
     );
     let _ = std::fs::create_dir_all(&directory);
     if let Ok(mut file) = std::fs::OpenOptions::new()

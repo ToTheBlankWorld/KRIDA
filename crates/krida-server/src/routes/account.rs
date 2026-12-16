@@ -9,10 +9,11 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{Duration as ChronoDuration, Utc};
 use krida_core::rbac::Permission;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
+use time::Duration as TimeDuration;
 use tracing::{info, warn};
 
 use crate::auth::{AuthUser, SESSION_COOKIE, generate_secret, hash_password, verify_password};
@@ -280,8 +281,8 @@ async fn login(
     state.throttle.clear(&email);
 
     let (token, digest) = generate_secret().map_err(ApiError::Internal)?;
-    let expires_at = Utc::now()
-        + ChronoDuration::from_std(state.config.session_ttl)
+    let expires_at = timestamp::now()
+        + TimeDuration::try_from(state.config.session_ttl)
             .map_err(|error| ApiError::Internal(error.into()))?;
 
     store::create_session(

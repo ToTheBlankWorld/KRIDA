@@ -13,13 +13,14 @@
 //!   the session. It never locks, logs off or throttles a PC, and the agent is
 //!   only ever told what the session *is* (D-010).
 
-use chrono::{Duration, Utc};
 use krida_core::ids::{AssetId, CustomerSessionId, PcId};
 use krida_core::session::{
     self, CustomerSession, DisconnectionPolicy, PolicyAction, SessionEndReason,
     SessionEquipmentState,
 };
+use krida_core::timestamp;
 use serde_json::json;
+use time::Duration as TimeDuration;
 use tracing::{info, warn};
 
 use crate::auth::AuthUser;
@@ -216,7 +217,7 @@ pub async fn start(
         Some(minutes) => {
             let minutes = session::validate_minutes(minutes)
                 .map_err(|message| ApiError::invalid("invalid_duration", message))?;
-            Some(Utc::now() + Duration::minutes(minutes))
+            Some(timestamp::now() + TimeDuration::minutes(minutes))
         }
     };
 
@@ -251,7 +252,7 @@ pub async fn start(
             "pc_id": pc_id,
             "pc_name": pc.name,
             "customer": session.customer,
-            "planned_end_at": session.planned_end_at,
+            "planned_end_at": session.planned_end_at.map(timestamp::format),
             "equipment": checks
                 .iter()
                 .map(|check| json!({ "label": check.label, "state": check.code() }))
@@ -300,9 +301,9 @@ pub async fn extend(
         ));
     }
 
-    let now = Utc::now();
+    let now = timestamp::now();
     let base = existing.planned_end_at.unwrap_or(now).max(now);
-    let planned_end_at = base + Duration::minutes(minutes);
+    let planned_end_at = base + TimeDuration::minutes(minutes);
 
     let updated = store::set_session_planned_end(&state.db, id, planned_end_at)
         .await
@@ -324,8 +325,8 @@ pub async fn extend(
         }),
         &json!({
             "minutes": minutes,
-            "previous_planned_end_at": existing.planned_end_at,
-            "planned_end_at": planned_end_at,
+            "previous_planned_end_at": existing.planned_end_at.map(timestamp::format),
+            "planned_end_at": timestamp::format(planned_end_at),
         }),
         None,
     )
@@ -410,10 +411,10 @@ pub async fn end(
             "customer": existing.customer,
             "reason": reason.code(),
             "note": note,
-            "started_at": existing.started_at,
+            "started_at": timestamp::format(existing.started_at),
             "duration_secs": ended
                 .ended_at
-                .map(|at| at.signed_duration_since(ended.started_at).num_seconds())
+                .map(|at| timestamp::elapsed_secs(at, ended.started_at))
                 .unwrap_or_default(),
             "equipment": checks
                 .iter()
@@ -515,7 +516,7 @@ pub async fn reconcile_policy(state: &AppState) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let now = Utc::now();
+    let now = timestamp::now();
     for (record, last_seen) in store::active_sessions_with_last_seen(&state.db).await? {
         let domain = as_domain(&record);
         let Some(action) = session::evaluate(now, policy, &domain, last_seen) else {
@@ -545,14 +546,12 @@ pub async fn reconcile_policy(state: &AppState) -> anyhow::Result<()> {
             continue;
         }
 
-        let silence_secs = now
-            .signed_duration_since(
-                last_seen
-                    .map(|seen| seen.max(record.started_at))
-                    .unwrap_or(record.started_at),
-            )
-            .num_seconds()
-            .max(0);
+        let silence_secs = timestamp::elapsed_secs(
+            now,
+            last_seen
+                .map(|seen| seen.max(record.started_at))
+                .unwrap_or(record.started_at),
+        );
         let detail = match action {
             PolicyAction::Warn => format!(
                 "{} has stopped reporting for {silence_secs} s during {}'s session",

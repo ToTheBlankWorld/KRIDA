@@ -1,7 +1,7 @@
 //! Alerts: the conclusions the server draws from events.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::ids::{AlertId, DeviceId, PcId};
 
@@ -249,9 +249,11 @@ pub struct Alert {
     /// Human-readable explanation, safe to show to the owner.
     pub detail: String,
     /// When the alert was raised.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub created_at: OffsetDateTime,
     /// When the alert last changed state.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 #[cfg(test)]
@@ -362,8 +364,8 @@ mod tests {
             severity: Severity::Warning,
             state: AlertState::Open,
             detail: "No heartbeat for 90 seconds".to_owned(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::timestamp::now(),
+            updated_at: crate::timestamp::now(),
         };
         let json = serde_json::to_string(&alert).expect("serialise");
         assert_eq!(serde_json::from_str::<Alert>(&json).expect("parse"), alert);

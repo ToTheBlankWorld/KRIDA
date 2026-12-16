@@ -15,11 +15,10 @@
 use std::fs;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use krida_core::protocol::HealthSample;
 use serde::{Deserialize, Serialize};
 use sysinfo::{Disks, System};
-
-use krida_core::protocol::HealthSample;
+use time::OffsetDateTime;
 
 use crate::config::write_atomic;
 use crate::error::AgentError;
@@ -39,7 +38,8 @@ pub struct DiskHealth {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HealthSnapshot {
     /// When the sample was taken.
-    pub sampled_at: DateTime<Utc>,
+    #[serde(with = "krida_core::timestamp::rfc3339")]
+    pub sampled_at: OffsetDateTime,
     /// Total CPU utilisation since the previous sample, in percent.
     pub cpu_percent: f32,
     /// Resident memory in use, in bytes.
@@ -137,7 +137,7 @@ impl HealthSampler {
     #[must_use]
     pub fn sample(
         &mut self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         device_count: usize,
         outbox_depth: usize,
         outbox_overflow: bool,
@@ -214,6 +214,7 @@ pub fn read_snapshot(path: &Path) -> Result<Option<HealthSnapshot>, AgentError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krida_core::timestamp;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -229,7 +230,7 @@ mod tests {
     #[test]
     fn the_wire_sample_carries_the_series_and_nothing_else() {
         let sample = HealthSnapshot {
-            sampled_at: Utc::now(),
+            sampled_at: timestamp::now(),
             cpu_percent: 12.5,
             memory_used_bytes: 4 * 1024 * 1024 * 1024,
             memory_total_bytes: 16 * 1024 * 1024 * 1024,
@@ -262,7 +263,7 @@ mod tests {
         // sysinfo needs a moment before the delta is meaningful; the value is
         // not asserted, only its domain.
         std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
-        let sample = sampler.sample(Utc::now(), 4, 7, false);
+        let sample = sampler.sample(timestamp::now(), 4, 7, false);
         assert!(
             (0.0..=100.0).contains(&sample.cpu_percent),
             "cpu: {}",
@@ -282,7 +283,7 @@ mod tests {
     #[test]
     fn the_snapshot_survives_a_round_trip_and_an_atomic_write() {
         let mut sampler = HealthSampler::new();
-        let sample = sampler.sample(Utc::now(), 2, 3, true);
+        let sample = sampler.sample(timestamp::now(), 2, 3, true);
         let path = temp_file("health.json");
         fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
         write_snapshot(&path, &sample).expect("write");
@@ -300,7 +301,7 @@ mod tests {
     #[test]
     fn an_empty_machine_reports_no_free_percentage_rather_than_dividing_by_zero() {
         let sample = HealthSnapshot {
-            sampled_at: Utc::now(),
+            sampled_at: timestamp::now(),
             cpu_percent: 0.0,
             memory_used_bytes: 0,
             memory_total_bytes: 0,

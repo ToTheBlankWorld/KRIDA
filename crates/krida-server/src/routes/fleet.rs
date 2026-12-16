@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use krida_core::ids::PcId;
 use krida_core::rbac::Permission;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
 use tracing::info;
@@ -99,9 +100,9 @@ async fn list_pcs(
                 "agent_version": row.pc.agent_version,
                 "location": row.pc.location,
                 "status": row.pc.status,
-                "last_seen_at": row.pc.last_seen_at,
-                "enrolled_at": row.pc.enrolled_at,
-                "revoked_at": row.pc.revoked_at,
+                "last_seen_at": row.pc.last_seen_at.map(timestamp::format),
+                "enrolled_at": timestamp::format(row.pc.enrolled_at),
+                "revoked_at": row.pc.revoked_at.map(timestamp::format),
                 "devices_present": row.devices_present,
                 "open_alerts": row.open_alerts,
             })
@@ -152,8 +153,8 @@ async fn get_pc(
                 "product_id": device.product_id,
                 "port": device.port,
                 "present": device.present,
-                "first_seen": device.first_seen,
-                "last_seen": device.last_seen,
+                "first_seen": timestamp::format(device.first_seen),
+                "last_seen": timestamp::format(device.last_seen),
             })
         })
         .collect();
@@ -165,7 +166,7 @@ async fn get_pc(
                 "id": event.id,
                 "kind": event.kind,
                 "device_name": event.device_name,
-                "occurred_at": event.occurred_at,
+                "occurred_at": timestamp::format(event.occurred_at),
             })
         })
         .collect();
@@ -182,7 +183,7 @@ async fn get_pc(
                 "serial": asset.serial,
                 "state": asset.state,
                 "observation": crate::assets::observation(asset).code(),
-                "assigned_at": asset.assigned_at,
+                "assigned_at": asset.assigned_at.map(timestamp::format),
             })
         })
         .collect();
@@ -195,9 +196,9 @@ async fn get_pc(
             "agent_version": pc.agent_version,
             "location": pc.location,
             "status": pc.status,
-            "last_seen_at": pc.last_seen_at,
-            "enrolled_at": pc.enrolled_at,
-            "revoked_at": pc.revoked_at,
+            "last_seen_at": pc.last_seen_at.map(timestamp::format),
+            "enrolled_at": timestamp::format(pc.enrolled_at),
+            "revoked_at": pc.revoked_at.map(timestamp::format),
         },
         "devices": devices,
         "assets": assets,

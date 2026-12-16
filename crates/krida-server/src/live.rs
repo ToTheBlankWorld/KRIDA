@@ -20,10 +20,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use krida_core::alert::AlertKind;
 use krida_core::ids::{AlertId, DeviceId, PcId, UserId};
 use serde::Serialize;
+use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
@@ -97,9 +97,11 @@ pub struct AlertNotice {
     /// One-line explanation.
     pub detail: String,
     /// When raised.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "krida_core::timestamp::rfc3339")]
+    pub created_at: OffsetDateTime,
     /// When last changed.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "krida_core::timestamp::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 impl AlertNotice {

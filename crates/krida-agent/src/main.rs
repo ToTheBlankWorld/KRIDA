@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use krida_agent::platform::service_host;
 use krida_agent::service::{self, Control, SERVICE_NAME};
+use krida_core::timestamp;
 
 const USAGE: &str = "\
 usage: krida-agent [command]
@@ -192,7 +193,7 @@ fn probe(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> {
                         "  seq={} kind={} occurred_at={} device={}",
                         stored.seq,
                         stored.event.kind.code(),
-                        stored.event.occurred_at.to_rfc3339(),
+                        timestamp::format(stored.event.occurred_at),
                         stored
                             .event
                             .device
@@ -217,7 +218,7 @@ fn probe(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> {
         Ok(Some(snapshot)) => {
             print(&format!(
                 "health: sampled_at={} cpu={:.1}% memory_used={} of {} devices={} outbox_depth={} overflow={} uptime_secs={}",
-                snapshot.sampled_at.to_rfc3339(),
+                timestamp::format(snapshot.sampled_at),
                 snapshot.cpu_percent,
                 snapshot.memory_used_bytes,
                 snapshot.memory_total_bytes,

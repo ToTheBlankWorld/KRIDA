@@ -30,8 +30,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use krida_core::event::EventKind;
+use krida_core::timestamp;
+use time::OffsetDateTime;
 use tracing::{debug, error, info, warn};
 
 use crate::config::AgentConfig;
@@ -162,9 +163,9 @@ pub struct RunSummary {
     /// Counters at the end of the run.
     pub counters: Counters,
     /// When the runtime started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: OffsetDateTime,
     /// When the runtime stopped.
-    pub stopped_at: DateTime<Utc>,
+    pub stopped_at: OffsetDateTime,
     /// Whether the previous run ended without writing its shutdown marker.
     pub previous_run_crashed: bool,
     /// Events still undelivered at shutdown.
@@ -181,13 +182,13 @@ pub struct Runtime<S: DeviceSource> {
     config_path: PathBuf,
     paths: crate::config::ResolvedPaths,
     pending: VecDeque<QueuedEvent>,
-    next_health_at: Option<DateTime<Utc>>,
-    next_compaction_at: Option<DateTime<Utc>>,
-    next_config_check_at: Option<DateTime<Utc>>,
+    next_health_at: Option<OffsetDateTime>,
+    next_compaction_at: Option<OffsetDateTime>,
+    next_config_check_at: Option<OffsetDateTime>,
     last_sample: Option<HealthSnapshot>,
     overflowed: bool,
     log: Option<LogHandle>,
-    started_at: DateTime<Utc>,
+    started_at: OffsetDateTime,
     previous_run_crashed: bool,
     counters: Counters,
     last_link_state: LinkState,
@@ -224,7 +225,7 @@ impl<S: DeviceSource> Runtime<S> {
         source: S,
         config_path: &Path,
         config: AgentConfig,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<Self, AgentError> {
         let paths = config.resolve_paths()?;
         std::fs::create_dir_all(&paths.data_dir)?;
@@ -351,7 +352,7 @@ impl<S: DeviceSource> Runtime<S> {
     /// Returns [`AgentError`] only for a failure that makes continuing
     /// meaningless — the health file cannot be written at all. Outbox write
     /// failures are retried, not returned.
-    pub fn tick(&mut self, now: DateTime<Utc>) -> Result<TickReport, AgentError> {
+    pub fn tick(&mut self, now: OffsetDateTime) -> Result<TickReport, AgentError> {
         self.counters.ticks = self.counters.ticks.saturating_add(1);
         self.flush_pending();
 
@@ -379,9 +380,7 @@ impl<S: DeviceSource> Runtime<S> {
         // The link runs last so that a slow call cannot delay noticing a device
         // change in this tick, and so that an event queued in this tick is
         // delivered by the next one rather than half-way through.
-        let uptime_secs = now
-            .signed_duration_since(self.started_at)
-            .num_seconds()
+        let uptime_secs = timestamp::elapsed_secs(now, self.started_at)
             .max(0)
             .unsigned_abs();
         let device_count =
@@ -446,7 +445,7 @@ impl<S: DeviceSource> Runtime<S> {
     ///
     /// Returns [`AgentError::Io`] when the marker or health file cannot be
     /// written.
-    pub fn shutdown(&mut self, now: DateTime<Utc>) -> Result<RunSummary, AgentError> {
+    pub fn shutdown(&mut self, now: OffsetDateTime) -> Result<RunSummary, AgentError> {
         self.record(EventKind::AgentStopped, None, now);
         self.flush_pending();
         self.sample(now)?;
@@ -477,7 +476,7 @@ impl<S: DeviceSource> Runtime<S> {
         &mut self,
         kind: EventKind,
         device: Option<krida_core::device::DeviceSnapshot>,
-        at: DateTime<Utc>,
+        at: OffsetDateTime,
     ) {
         if self.pending.len() >= MAX_PENDING_EVENTS {
             // Drop the oldest held event rather than the newest observation:
@@ -513,11 +512,8 @@ impl<S: DeviceSource> Runtime<S> {
     }
 
     /// Takes a health sample when one is due.
-    fn sample_if_due(&mut self, now: DateTime<Utc>) -> Result<bool, AgentError> {
-        if self
-            .next_health_at
-            .is_some_and(|due| now.signed_duration_since(due).num_seconds() < 0)
-        {
+    fn sample_if_due(&mut self, now: OffsetDateTime) -> Result<bool, AgentError> {
+        if self.next_health_at.is_some_and(|due| now < due) {
             return Ok(false);
         }
         self.sample(now)?;
@@ -525,7 +521,7 @@ impl<S: DeviceSource> Runtime<S> {
     }
 
     /// Applies outbox limits, takes a sample and writes it.
-    fn sample(&mut self, now: DateTime<Utc>) -> Result<(), AgentError> {
+    fn sample(&mut self, now: OffsetDateTime) -> Result<(), AgentError> {
         match self.outbox.enforce_limits(now) {
             Ok(report) => {
                 self.overflowed = report.overflowed;
@@ -565,21 +561,18 @@ impl<S: DeviceSource> Runtime<S> {
         self.last_sample = Some(snapshot);
         self.counters.health_samples = self.counters.health_samples.saturating_add(1);
         self.next_health_at = Some(
-            now + chrono::Duration::seconds(
+            now + time::Duration::seconds(
                 i64::try_from(self.config.health.sample_secs).unwrap_or(i64::MAX),
             ),
         );
         Ok(())
     }
 
-    fn compact_outbox_if_due(&mut self, now: DateTime<Utc>) {
-        if self
-            .next_compaction_at
-            .is_some_and(|due| now.signed_duration_since(due).num_seconds() < 0)
-        {
+    fn compact_outbox_if_due(&mut self, now: OffsetDateTime) {
+        if self.next_compaction_at.is_some_and(|due| now < due) {
             return;
         }
-        self.next_compaction_at = Some(now + chrono::Duration::seconds(COMPACTION_CHECK_SECS));
+        self.next_compaction_at = Some(now + time::Duration::seconds(COMPACTION_CHECK_SECS));
         match self.outbox.compact_if_needed() {
             Ok(Some(report)) if report.after_bytes < report.before_bytes => {
                 self.counters.compactions = self.counters.compactions.saturating_add(1);
@@ -598,9 +591,9 @@ impl<S: DeviceSource> Runtime<S> {
         }
     }
 
-    fn schedule_config_check(&mut self, now: DateTime<Utc>) {
+    fn schedule_config_check(&mut self, now: OffsetDateTime) {
         self.next_config_check_at = Some(
-            now + chrono::Duration::seconds(
+            now + time::Duration::seconds(
                 i64::try_from(self.config.service.reload_secs).unwrap_or(i64::MAX),
             ),
         );
@@ -611,11 +604,8 @@ impl<S: DeviceSource> Runtime<S> {
     /// Returns whether a value changed. A rejected file is not an error: the
     /// running configuration stays in force and the failure is counted, because
     /// an operator's typo must not stop monitoring.
-    fn reload_if_due(&mut self, now: DateTime<Utc>) -> bool {
-        if self
-            .next_config_check_at
-            .is_some_and(|due| now.signed_duration_since(due).num_seconds() < 0)
-        {
+    fn reload_if_due(&mut self, now: OffsetDateTime) -> bool {
+        if self.next_config_check_at.is_some_and(|due| now < due) {
             return false;
         }
         self.schedule_config_check(now);
@@ -733,7 +723,7 @@ pub fn drive<S: DeviceSource>(
             paused = false;
             info!("agent resumed");
         }
-        let now = Utc::now();
+        let now = timestamp::now();
         match runtime.tick(now) {
             Ok(_) => {}
             Err(error) => {
@@ -743,7 +733,7 @@ pub fn drive<S: DeviceSource>(
         }
         sleep_unless_stopped(control, tick);
     }
-    runtime.shutdown(Utc::now())
+    runtime.shutdown(timestamp::now())
 }
 
 /// Sleeps, waking early when a stop is requested.
@@ -816,7 +806,7 @@ pub fn prepare(
     let paths = config.resolve_paths()?;
     let log = crate::logging::init(&config.logging, &paths, console)?;
     let source = crate::platform::native_source()?;
-    let mut runtime = Runtime::open(source, &config_path, config, Utc::now())?;
+    let mut runtime = Runtime::open(source, &config_path, config, timestamp::now())?;
     runtime.set_log_handle(log);
     Ok(runtime)
 }
@@ -825,7 +815,6 @@ pub fn prepare(
 mod tests {
     use super::*;
     use crate::platform::mock::MockDeviceSource;
-    use chrono::TimeZone;
     use krida_core::inventory::{DeviceProperties, DeviceRecord, PROP_BUS_DESC};
     use std::fs;
     use std::sync::atomic::AtomicU32;
@@ -874,11 +863,9 @@ mod tests {
         }
     }
 
-    fn at(seconds: i64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 3, 1, 9, 0, 0)
-            .single()
-            .expect("valid instant")
-            + chrono::Duration::seconds(seconds)
+    fn at(seconds: i64) -> OffsetDateTime {
+        timestamp::parse("2026-03-01T09:00:00Z").expect("valid instant")
+            + time::Duration::seconds(seconds)
     }
 
     fn mouse() -> DeviceRecord {

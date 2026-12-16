@@ -9,11 +9,12 @@
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Duration, Utc};
 use krida_core::ids::PcId;
 use krida_core::rbac::Permission;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
+use time::Duration as TimeDuration;
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
@@ -86,8 +87,8 @@ async fn pc_health(
         .map_err(ApiError::Internal)?
         .ok_or(ApiError::NotFound)?;
 
-    let to = Utc::now();
-    let from = to - Duration::seconds(span);
+    let to = timestamp::now();
+    let from = to - TimeDuration::seconds(span);
     let points = store::host_series(&state.db, pc_id, from, to, step)
         .await
         .map_err(ApiError::Internal)?;
@@ -99,7 +100,7 @@ async fn pc_health(
         .into_iter()
         .map(|point| {
             json!({
-                "at": point.at,
+                "at": timestamp::format(point.at),
                 "samples": point.samples,
                 "cpu_percent": point.cpu_percent,
                 "memory_used_percent": point.memory_used_percent,
@@ -110,12 +111,12 @@ async fn pc_health(
 
     Ok(Json(json!({
         "range": code,
-        "from": from,
-        "to": to,
+        "from": timestamp::format(from),
+        "to": timestamp::format(to),
         "bucket_secs": step,
         "retention_days": state.config.health_retention_days,
-        "oldest_sample_at": oldest,
-        "latest_sample_at": newest,
+        "oldest_sample_at": oldest.map(timestamp::format),
+        "latest_sample_at": newest.map(timestamp::format),
         "points": points,
     })))
 }
@@ -187,7 +188,7 @@ async fn list_audit(
                 "target_type": entry.target_type,
                 "target_id": entry.target_id,
                 "metadata": entry.metadata,
-                "created_at": entry.created_at,
+                "created_at": timestamp::format(entry.created_at),
             })
         })
         .collect();
@@ -201,8 +202,8 @@ async fn list_audit(
         // database refuses to update or delete a row (migration 0001).
         "retention": {
             "days": null,
-            "oldest_created_at": oldest,
-            "newest_created_at": newest,
+            "oldest_created_at": oldest.map(timestamp::format),
+            "newest_created_at": newest.map(timestamp::format),
         },
         // The cap travels with the page so the screen can warn before the
         // download rather than after the operator has filed an incomplete file.
@@ -230,7 +231,7 @@ async fn export_audit(
         String::from("created_at,actor_kind,actor_email,action,target_type,target_id,metadata\n");
     for entry in &rows {
         body.push_str(&super::events::csv_row(&[
-            entry.created_at.to_rfc3339(),
+            timestamp::format(entry.created_at),
             entry.actor_kind.clone(),
             entry.actor_email.clone().unwrap_or_default(),
             entry.action.clone(),
@@ -255,15 +256,18 @@ async fn export_audit(
             "actor": filter.actor,
             "target": filter.target,
             "q": filter.q,
-            "since": filter.since,
-            "until": filter.until,
+            "since": filter.since.map(timestamp::format),
+            "until": filter.until.map(timestamp::format),
         }),
         None,
     )
     .await
     .map_err(ApiError::Internal)?;
 
-    let filename = format!("krida-audit-{}.csv", Utc::now().format("%Y%m%dT%H%M%SZ"));
+    let filename = format!(
+        "krida-audit-{}.csv",
+        timestamp::filename_stamp(timestamp::now())
+    );
     Ok(super::events::csv_response(&filename, body))
 }
 

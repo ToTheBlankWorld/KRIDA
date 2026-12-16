@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-17 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34 and the sqlx 0.9.1 dependency upgrade in §35 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35 and the `chrono` → `time` timestamp migration in §36 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -42,8 +42,8 @@ as the server half — the half that can be verified without an agent.
 
 | Component | State |
 | --- | --- |
-| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). 125 unit tests |
-| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35). 104 unit tests (2 ignored), 19 engine, 58 HTTP, 5 security and 1 migration integration test |
+| `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). Post-1.0.0 timestamps moved from `chrono` to `time` 0.3.55 through the central `timestamp` helper (`format`, `parse`, `now`, `filename_stamp`, `elapsed` and serde adapters; D-080). 134 unit tests |
+| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). 104 unit tests (2 ignored), 19 engine, 58 HTTP, 5 security and 1 migration integration test |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077). 155 unit tests across 16 files; gated typecheck, lint, build and bundle budget |
 | Database | Nine migrations apply cleanly from empty to a working schema |
@@ -162,11 +162,12 @@ integration tests. The machine was administered remotely; no cable was pulled (s
 | Build (release) | `cargo build --workspace --release` | **Passed** |
 | Dependency advisories | `cargo audit` | **Failed** — 2 vulnerabilities, 1 warning; none of the two vulnerable crates is in the compiled graph (§5.2) |
 
-### 5.2 Dependency advisories — gate failed at Stage 02, closed post-1.0.0 (§35)
+### 5.2 Dependency advisories — gate failed at Stage 02, closed post-1.0.0 (§35 and §36)
 
-*Historical record (superseded by §35).* The Post-1.0.0 `sqlx` 0.9.1 upgrade cleared both
-vulnerabilities; `cargo audit` now exits 0 with only the reviewed `chrono` warning. The original
-Stage 02 gate result is preserved below.
+*Historical record (superseded by §35 and §36).* The post-1.0.0 `sqlx` 0.9.1 upgrade cleared both
+vulnerabilities, and the `chrono` → `time` migration in §36 removed the reviewed unmaintained warning:
+`cargo audit` now exits 0 with 0 vulnerabilities and 0 warnings and `deny.toml` has no advisory
+ignores. The original Stage 02 gate result is preserved below.
 
 `cargo audit` (cargo-audit 0.23.0) reported two vulnerabilities and one `unmaintained` warning:
 
@@ -2224,9 +2225,9 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     has run locally and passed; that is a weaker claim than a green pipeline and is stated as such.
 14. **Dependency checks are green (resolved post-1.0.0).** The two `cargo audit` lockfile advisories
     (`libsqlite3-sys` RUSTSEC-2026-0459 and `rsa` RUSTSEC-2023-0071) were cleared by the sqlx 0.9.1
-    upgrade in §35 (D-079); `cargo audit` exits 0 with the one allowed `chrono` unmaintained warning
-    (RUSTSEC-2026-0543, reviewed ignore D-059) and `cargo deny check` passes. The `chrono` migration
-    remains tracked in §19.
+    upgrade in §35 (D-079), and the `chrono` unmaintained warning (RUSTSEC-2026-0543) was cleared by
+    moving timestamps to `time` 0.3.55 in §36 (D-080). `cargo audit` exits 0 with 0 vulnerabilities
+    and 0 warnings; `cargo deny check` passes with no advisory ignores.
 15. **Outbox compaction is threshold-based (resolved post-1.0.0).** `redb` kept its high-water mark
     after eviction; Stage 12 quantified it at 765 bytes/event over 10 000 events, so the default
     50 000-event cap corresponded to roughly 38 MiB. The runtime now compacts the file at startup and
@@ -2332,9 +2333,10 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     `LocalService` ACL regrant were not run end to end elevated. `server.env` is rewritten by each install.
 49. **Elevated deployment verification is manual.** The scripts require UAC and a clean machine; they are
     not part of CI, and no unattended path exists.
-50. **`chrono` remains unmaintained under a reviewed ignore.** `cargo audit` still reports the triaged
-    advisories; `cargo deny check` passes because the advisory and licence are explicitly recorded in
-    `deny.toml` (D-059), not because the dependency was migrated.
+50. **The `chrono` advisory is closed (resolved post-1.0.0).** The timestamp migration in §36 (D-080)
+    replaced `chrono` with `time` 0.3.55 across the workspace, removed the D-059 advisory ignore from
+    `deny.toml` (`ignore = []`), and cleared RUSTSEC-2026-0543 from `cargo audit`; `cargo deny check`
+    passes with no advisory ignores.
 51. **The Stage 14 acceptance run proves the software pipeline, not physical hardware.** Five mock
     peripherals ran in separate agent processes on one host; five physical PCs, a physical USB
     unplug/replug/port change and SetupAPI notification delivery remain **Not tested** (`END_TO_END_ACCEPTANCE.md`
@@ -2384,10 +2386,11 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     distribution works until retirement and then fails TLS until it receives the new `venue-ca.pem` and
     restarts. The loopback handshake tests use the debug build; multi-machine LAN, browser trust-store
     distribution and the elevated service ACL regrant were not exercised (§34).
-64. **The workspace MSRV is 1.94 and `chrono` remains unmaintained.** sqlx 0.9.1 requires Rust 1.94
+64. **The workspace MSRV is 1.94; the advisory gate is green.** sqlx 0.9.1 requires Rust 1.94
     (D-079, §35); the pinned toolchain is 1.100.1, but a contributor on an older stable gets Cargo's
-    MSRV refusal. RUSTSEC-2026-0543 has no fixed release and stays a reviewed ignore until the
-    timestamp types move off `chrono`; the advisory gate is otherwise green.
+    MSRV refusal. The `chrono` → `time` migration (§36, D-080) removed the last dependency advisory
+    and `deny.toml` has no ignores; the wire format remains pinned by the hand-written
+    `krida_core::timestamp` formatter and its tests.
 
 ---
 
@@ -2400,7 +2403,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 
 | Item | Severity | Target |
 | --- | --- | --- |
-| `chrono` migration to clear RUSTSEC-2026-0543 | Low — currently a reviewed `deny.toml` ignore (D-059); no fixed release | later |
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
 | Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
@@ -2470,8 +2472,10 @@ from the live session and records it on the alert. Post-1.0.0 venue CA rollover 
 in §34 (D-078): `rotate-ca` opens a cross-signed overlap so old- and new-root-pinned agents both
 validate, and `retire-ca` ends old-root trust without re-enrolling the fleet. The `sqlx` 0.8.6 → 0.9.1
 upgrade was removed and verified in §35 (D-079): both `cargo audit` lockfile advisories are cleared,
-`cargo audit` exits 0 with only the reviewed `chrono` warning, and `cargo deny check` passes. The
-dashboard refresh and accessibility audit are recorded in §22.
+`cargo audit` exits 0, and `cargo deny check` passes. The `chrono` → `time` timestamp migration was
+removed and verified in §36 (D-080): both lockfiles and the compiled graph contain no `chrono`,
+`cargo audit` exits 0 with 0 vulnerabilities and 0 warnings, and `deny.toml` has no advisory ignores.
+The dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2498,12 +2502,13 @@ next work is the highest-impact open items in §19, in this order:
    reconnect race are covered at the protocol boundary (§31, D-075), capped exports mark a shortened file
    and are tested at 20 001 rows (§32, D-076), session-scoped alert severity is implemented and tested
    (§33, D-077), venue CA rollover uses a cross-signed overlap with `rotate-ca`/`retire-ca` (§34, D-078),
-   and the server data layer moved to sqlx 0.9.1 with the lockfile advisories cleared (§35, D-079);
+   and the server data layer moved to sqlx 0.9.1 with the lockfile advisories cleared (§35, D-079), and
+   timestamps migrated from `chrono` to `time` with the advisory ignore removed (§36, D-080);
    the remaining gaps are the measurement gaps listed in §19. (Static asset compression was completed
    post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
-   available; the sqlx 0.8.6 → 0.9.1 upgrade and its two advisories were completed in §35 (D-079),
-   leaving the `chrono` migration (D-059) as the remaining dependency follow-up.
+   available; the sqlx 0.8.6 → 0.9.1 upgrade (§35, D-079) and the `chrono` → `time` migration
+   (§36, D-080) are complete, closing the dependency opportunities previously tracked in §19.
 
 ---
 
@@ -3441,6 +3446,79 @@ was added. Decision record: D-079.*
 - Database tests still run against PostgreSQL 16 in Docker over loopback, not a native PostgreSQL
   server. No load, fleet-duration or performance run was repeated for this dependency upgrade; the
   existing ignored measurement tests remain ignored.
+- The advisory database and scan count are a snapshot of the final gate run; a later advisory
+  requires a new audit.
+- The ignored tests (two server unit measurement tests and one agent test) are unchanged pre-existing
+  ignores, not newly introduced by this scope.
+
+---
+
+## 36. Post-1.0.0 `chrono` → `time` timestamp migration (2026-12-17)
+
+*Not a new stage: dependency and representation migration with no user-visible behaviour change.
+The domain timestamp crate moves from the unmaintained `chrono` 0.4.45 to `time` 0.3.55, clearing
+RUSTSEC-2026-0543 and removing the D-059 advisory ignore from `deny.toml`. The UTC RFC 3339 wire
+format, CSV exports, pagination cursors, database `timestamptz` columns and all existing tests are
+preserved. Decision record: D-080.*
+
+### What changed
+
+- **Workspace and manifests (`Cargo.toml`, `crates/krida-core/Cargo.toml`,
+  `crates/krida-agent/Cargo.toml`, `crates/krida-server/Cargo.toml`, `scripts/e2e/agent/Cargo.toml`).**
+  `chrono` is replaced by `time` 0.3.55 with the `formatting` and `parsing` features. `sqlx`'s
+  timestamp backend feature switches from `"chrono"` to `"time"`. The independent e2e agent harness
+  drops its direct `chrono` dependency and uses `krida_core::timestamp`.
+- **Central timestamp boundary (`crates/krida-core/src/timestamp.rs`).** New helper exposes `now()`,
+  `parse()` (RFC 3339 with any explicit offset, normalised to UTC), `format()` (UTC RFC 3339),
+  `filename_stamp()`, `elapsed_secs()`, `elapsed()` (both floored at zero for clock steps) and
+  `rfc3339` / `option` serde adapters. `format()` reproduces the previous `chrono` serde precision:
+  no fraction for whole seconds, otherwise 3, 6 or 9 fractional digits. Unit tests pin whole and
+  fractional seconds, offset normalisation, invalid input rejection, filename stamps, backwards
+  clocks and required/optional serde fields.
+- **Domain, agent and server call sites.** All serialisable timestamp fields use the serde adapters
+  and raw `json!` timestamp values call `timestamp::format`, covering list/detail responses, live
+  frames, exports, CSV cells, cursors and audit metadata. Scheduler, retention, policy, cookie and
+  credential lifetimes use `time::Duration`; rcgen certificate validity uses
+  `date_time_ymd(now.year(), u8::from(now.month()), now.day())` and `time::Duration::days(...)`
+  preserving existing certificate windows.
+- **Advisory policy (`deny.toml`, lockfiles).** `advisories.ignore` is cleared (`ignore = []`) with a
+  comment referencing D-080; the duplicate `BSD-2-Clause` allow-list entry was removed. Both
+  `Cargo.lock` and `scripts/e2e/agent/Cargo.lock` regenerated with no `chrono` entry.
+- **Docs.** `DECISIONS.md` D-080, `ARCHITECTURE.md` technology table, `SECURITY.md` §5.4.1/§12.1,
+  `DEVELOPMENT.md`, `TESTING_STRATEGY.md` §6.13, `VERSIONING.md` and this status document (§1, §2,
+  §5.2, §18, §19, §20, §36). No database migration, HTTP route, protocol frame, dashboard change or
+  new capability was added.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo check --workspace --all-targets --features krida-server/integration` | **Passed** | Exit 0 |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 442 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 134 core, 104 server unit (2 ignored), 19 engine, 58 HTTP, 1 migration, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0, final tree |
+| `cargo audit` | **Passed** — 0 vulnerabilities, 0 warnings | cargo-audit 0.23.0, 1 651 advisories loaded, 353 crate dependencies scanned; no `chrono` reported |
+| `cargo deny check` | **Passed** | Exit 0 — `advisories ok, bans ok, licenses ok, sources ok`; duplicate-version warnings only; no advisory ignores |
+| Dependency closure | **Passed** | `Cargo.lock` and `scripts/e2e/agent/Cargo.lock` contain no `chrono`; `cargo tree -i chrono --target all --edges all` reports no matching package; `cargo tree -p krida-server -i time` resolves `time` 0.3.55 |
+| `scripts/e2e/agent` locked check | **Passed** | `cargo check --locked` exit 0 |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite re-run after the migration |
+| Web `lint` / `typecheck` / `test` / `build` / `bundle:check` | **Passed** — 16 files, 155 tests; bundle within budget | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and UTF-8/secret scan | **Passed** | No whitespace errors; changed files decode cleanly; no secrets in the diff |
+| Performance measurement | **Not tested** | Wire format and query shapes unchanged; no load/performance claim is made for this scope |
+| Native PostgreSQL deployment and elevated service/MSI lifecycle | **Blocked** | Unprivileged shell, no native PostgreSQL binaries, WiX unavailable; unchanged from earlier stages |
+| Real multi-machine venue LAN, physical hardware and long-duration soak | **Not tested** | Loopback Docker PostgreSQL and test scope only; unchanged from earlier stages |
+
+### Known limitations
+
+- The UTC RFC 3339 wire format is now pinned by the hand-written `krida_core::timestamp` helper
+  rather than `chrono`'s serializer; future format changes must update the helper and its tests
+  together.
+- `time` 0.3.55 is used through the central helper only; a later `time` advisory would require a new
+  audit and, if needed, a replacement of that single module.
+- Database tests still run against PostgreSQL 16 in Docker over loopback, not a native PostgreSQL
+  server. No load, fleet-duration or performance run was repeated; the existing ignored measurement
+  tests remain ignored.
 - The advisory database and scan count are a snapshot of the final gate run; a later advisory
   requires a new audit.
 - The ignored tests (two server unit measurement tests and one agent test) are unchanged pre-existing

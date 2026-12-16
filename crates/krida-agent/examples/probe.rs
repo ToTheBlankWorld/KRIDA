@@ -12,9 +12,9 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use krida_agent::monitor::{Monitor, MonitorEventKind};
 use krida_agent::{inventory, platform};
+use krida_core::timestamp;
 
 fn main() {
     let mut source = match platform::native_source() {
@@ -88,7 +88,7 @@ fn main() {
     // the raw source, so what it prints is what the agent would report: an
     // arrival after `ARRIVAL_SETTLE`, a removal only after its debounce. A
     // notification is a hint; the decision is the product.
-    let mut monitor = match Monitor::with_defaults(source, Utc::now()) {
+    let mut monitor = match Monitor::with_defaults(source, timestamp::now()) {
         Ok(monitor) => monitor,
         Err(error) => {
             println!("monitor failed to open: {error}");
@@ -101,7 +101,7 @@ fn main() {
     let mut removals = 0usize;
     while std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(500));
-        let step = monitor.step(Utc::now());
+        let step = monitor.step(timestamp::now());
         if step.notifications > 0 {
             println!("  notifications: {}", step.notifications);
         }

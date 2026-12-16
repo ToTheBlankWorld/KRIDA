@@ -132,9 +132,9 @@ A release is produced only from a clean committed tree:
 
 1. All quality gates pass: `cargo fmt --all -- --check`, clippy with `-D warnings`, workspace tests with
    integration feature, release build, `cargo deny check`, web typecheck/lint/test/build/bundle budget,
-   and the Stage 14 acceptance harness where the change touches the product path. `cargo audit` passes
-   with the reviewed `chrono` unmaintained warning and `cargo deny check` passes as documented in
-   [SECURITY.md](SECURITY.md); a release note states any advisory change.
+   and the Stage 14 acceptance harness where the change touches the product path. `cargo audit` and
+   `cargo deny check` pass with no advisory ignores as documented in [SECURITY.md](SECURITY.md); a
+   release note states any advisory change.
 2. Update the version in all sources §1.1, update documentation/status/ADRs and release notes, commit.
 3. Build inputs from the committed tree: `cargo build --workspace --release` and `pnpm build` in `web/`.
 4. Build the release bundle:

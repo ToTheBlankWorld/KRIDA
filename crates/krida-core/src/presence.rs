@@ -29,9 +29,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 
 use crate::device::IdentityTier;
+use crate::timestamp;
 
 /// How long a device must be present before its arrival is reported.
 ///
@@ -92,7 +93,7 @@ enum Phase {
 struct Tracked {
     phase: Phase,
     /// When the device entered its current phase.
-    since: DateTime<Utc>,
+    since: OffsetDateTime,
     /// Tier that identifies the device, reported with every event so the
     /// dashboard can explain why two rows are the same peripheral.
     tier: IdentityTier,
@@ -203,7 +204,7 @@ impl PresenceTracker {
         tier: IdentityTier,
         instance_id: &str,
         parent_key: Option<&str>,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Option<PresenceAction> {
         let tracked = self
             .devices
@@ -268,7 +269,7 @@ impl PresenceTracker {
     /// Returns true when this moved a present device into the removal wait.
     /// A device that never reached the present phase is forgotten instead: it
     /// was never announced, so there is no removal to announce either.
-    pub fn notified_removal(&mut self, key: &str, now: DateTime<Utc>) -> bool {
+    pub fn notified_removal(&mut self, key: &str, now: OffsetDateTime) -> bool {
         let Some(phase) = self.devices.get(key).map(|tracked| tracked.phase) else {
             return false;
         };
@@ -293,7 +294,7 @@ impl PresenceTracker {
     ///
     /// `absent` is the set of identity keys the latest enumeration did not
     /// find; it drives silent-disappearance detection.
-    pub fn tick(&mut self, absent: &[String], now: DateTime<Utc>) -> Vec<PresenceAction> {
+    pub fn tick(&mut self, absent: &[String], now: OffsetDateTime) -> Vec<PresenceAction> {
         let mut actions = Vec::new();
         let mut removed: Vec<String> = Vec::new();
         let mut forgotten: Vec<String> = Vec::new();
@@ -447,10 +448,8 @@ impl PresenceTracker {
 /// make a device look younger than it is and delay an alert indefinitely, so
 /// a negative difference is treated as zero: the device waits out one more
 /// interval instead of never.
-fn elapsed(now: DateTime<Utc>, since: DateTime<Utc>) -> Duration {
-    now.signed_duration_since(since)
-        .to_std()
-        .unwrap_or_default()
+fn elapsed(now: OffsetDateTime, since: OffsetDateTime) -> Duration {
+    timestamp::elapsed(now, since)
 }
 
 /// Maximum instance identifiers remembered per device.
@@ -462,11 +461,10 @@ pub const MAX_TRACKED_INSTANCES: usize = 8;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
-    fn at(seconds: u64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap()
-            + chrono::Duration::seconds(seconds as i64)
+    fn at(seconds: u64) -> OffsetDateTime {
+        timestamp::parse("2026-01-01T12:00:00Z").expect("base time")
+            + time::Duration::seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
     }
 
     fn fast() -> PresenceTiming {

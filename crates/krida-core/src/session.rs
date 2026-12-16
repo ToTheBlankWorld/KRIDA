@@ -20,10 +20,11 @@
 //! the last heartbeat, so the sweep that drives it and the tests that pin it use
 //! the same code and neither needs a clock of its own.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::ids::{CustomerSessionId, PcId};
+use crate::timestamp;
 
 /// Shortest customer label accepted, in characters.
 pub const MIN_CUSTOMER_CHARS: usize = 1;
@@ -104,17 +105,22 @@ pub struct CustomerSession {
     /// What the front desk called the customer.
     pub customer: String,
     /// When the session started.
-    pub started_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub started_at: OffsetDateTime,
     /// When the rental was planned to end, when the venue books time slots.
-    pub planned_end_at: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::timestamp::option")]
+    pub planned_end_at: Option<OffsetDateTime>,
     /// When it actually ended, `None` while it is running.
-    pub ended_at: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::timestamp::option")]
+    pub ended_at: Option<OffsetDateTime>,
     /// Why it ended.
     pub end_reason: Option<SessionEndReason>,
     /// When the disconnection policy warned, if it has.
-    pub warned_at: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::timestamp::option")]
+    pub warned_at: Option<OffsetDateTime>,
     /// When the policy escalated, if it has.
-    pub escalated_at: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::timestamp::option")]
+    pub escalated_at: Option<OffsetDateTime>,
 }
 
 impl CustomerSession {
@@ -130,11 +136,9 @@ impl CustomerSession {
     /// and a reporting table with a session that ended before it began, so the
     /// value is floored at zero.
     #[must_use]
-    pub fn duration_secs(&self, now: DateTime<Utc>) -> i64 {
+    pub fn duration_secs(&self, now: OffsetDateTime) -> i64 {
         let end = self.ended_at.unwrap_or(now);
-        end.signed_duration_since(self.started_at)
-            .num_seconds()
-            .max(0)
+        timestamp::elapsed_secs(end, self.started_at)
     }
 
     /// Whether the booked time has passed but the session is still open.
@@ -143,7 +147,7 @@ impl CustomerSession {
     /// machine and the venue may want to charge for it. Nothing closes a session
     /// automatically.
     #[must_use]
-    pub fn is_overdue(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_overdue(&self, now: OffsetDateTime) -> bool {
         self.is_active() && self.planned_end_at.is_some_and(|planned| planned <= now)
     }
 }
@@ -305,17 +309,17 @@ pub enum PolicyAction {
 /// than an alert every fifteen seconds.
 #[must_use]
 pub fn evaluate(
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     policy: DisconnectionPolicy,
     session: &CustomerSession,
-    last_seen: Option<DateTime<Utc>>,
+    last_seen: Option<OffsetDateTime>,
 ) -> Option<PolicyAction> {
     if !policy.enabled || !session.is_active() {
         return None;
     }
 
     let silence_from = last_seen.map_or(session.started_at, |seen| seen.max(session.started_at));
-    let silence = now.signed_duration_since(silence_from).num_seconds().max(0);
+    let silence = timestamp::elapsed_secs(now, silence_from);
 
     if silence < policy.warning_after_secs {
         return None;
@@ -384,10 +388,10 @@ impl SessionEquipmentState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
-    fn at(seconds: i64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 15, 18, 0, 0).unwrap() + chrono::Duration::seconds(seconds)
+    fn at(seconds: i64) -> OffsetDateTime {
+        timestamp::parse("2026-12-15T18:00:00Z").expect("base time")
+            + time::Duration::seconds(seconds)
     }
 
     fn session(started: i64, planned: Option<i64>) -> CustomerSession {

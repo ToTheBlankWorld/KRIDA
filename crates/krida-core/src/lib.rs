@@ -22,3 +22,4 @@ pub mod presence;
 pub mod protocol;
 pub mod rbac;
 pub mod session;
+pub mod timestamp;

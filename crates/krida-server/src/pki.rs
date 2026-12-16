@@ -35,12 +35,13 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chrono::{Datelike as _, Duration as ChronoDuration, Utc};
+use krida_core::timestamp;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, PublicKeyData as _, date_time_ymd,
 };
 use sha2::{Digest, Sha256};
+use time::Duration as TimeDuration;
 use x509_parser::certificate::X509Certificate;
 
 /// CA certificate file name inside the PKI directory.
@@ -165,15 +166,15 @@ pub fn generate(directory: &Path, names: &[String]) -> Result<VenueMaterial> {
         }
     }
 
-    let now = Utc::now();
+    let now = timestamp::now();
     let ca_key = KeyPair::generate().context("cannot generate the CA key")?;
     let mut ca_params = ca_params("KRIDA Venue CA")?;
-    ca_params.not_before = date_time_ymd(now.year(), to_month(now.month())?, to_day(now.day())?);
-    let ca_expiry = now + ChronoDuration::days(days_for_years(CA_VALIDITY_YEARS));
+    ca_params.not_before = date_time_ymd(now.year(), u8::from(now.month()), now.day());
+    let ca_expiry = now + TimeDuration::days(days_for_years(CA_VALIDITY_YEARS));
     ca_params.not_after = date_time_ymd(
         ca_expiry.year(),
-        to_month(ca_expiry.month())?,
-        to_day(ca_expiry.day())?,
+        u8::from(ca_expiry.month()),
+        ca_expiry.day(),
     );
 
     let ca_cert = ca_params
@@ -508,8 +509,8 @@ pub fn retire_ca(directory: &Path) -> Result<CaRetirement> {
 
 /// Builds CA parameters with the shared constraints and key usages.
 fn ca_params(common_name: &str) -> Result<CertificateParams> {
-    let now = Utc::now();
-    let expiry = now + ChronoDuration::days(days_for_years(CA_VALIDITY_YEARS));
+    let now = timestamp::now();
+    let expiry = now + TimeDuration::days(days_for_years(CA_VALIDITY_YEARS));
     let mut params = CertificateParams::default();
     params
         .distinguished_name
@@ -523,12 +524,8 @@ fn ca_params(common_name: &str) -> Result<CertificateParams> {
         KeyUsagePurpose::CrlSign,
         KeyUsagePurpose::DigitalSignature,
     ];
-    params.not_before = date_time_ymd(now.year(), to_month(now.month())?, to_day(now.day())?);
-    params.not_after = date_time_ymd(
-        expiry.year(),
-        to_month(expiry.month())?,
-        to_day(expiry.day())?,
-    );
+    params.not_before = date_time_ymd(now.year(), u8::from(now.month()), now.day());
+    params.not_after = date_time_ymd(expiry.year(), u8::from(expiry.month()), expiry.day());
     Ok(params)
 }
 
@@ -854,14 +851,10 @@ fn server_params(names: &[String]) -> Result<CertificateParams> {
     ];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
 
-    let now = Utc::now();
-    let expiry = now + ChronoDuration::days(days_for_years(SERVER_VALIDITY_YEARS));
-    params.not_before = date_time_ymd(now.year(), to_month(now.month())?, to_day(now.day())?);
-    params.not_after = date_time_ymd(
-        expiry.year(),
-        to_month(expiry.month())?,
-        to_day(expiry.day())?,
-    );
+    let now = timestamp::now();
+    let expiry = now + TimeDuration::days(days_for_years(SERVER_VALIDITY_YEARS));
+    params.not_before = date_time_ymd(now.year(), u8::from(now.month()), now.day());
+    params.not_after = date_time_ymd(expiry.year(), u8::from(expiry.month()), expiry.day());
     Ok(params)
 }
 
@@ -869,14 +862,6 @@ fn server_params(names: &[String]) -> Result<CertificateParams> {
 /// small margin.
 fn days_for_years(years: i32) -> i64 {
     i64::from(years) * 365 + i64::from(years) / 4 + 1
-}
-
-fn to_month(value: u32) -> Result<u8> {
-    u8::try_from(value).context("month out of range")
-}
-
-fn to_day(value: u32) -> Result<u8> {
-    u8::try_from(value).context("day out of range")
 }
 
 /// SHA-256 of a DER-encoded certificate, as lowercase hex.

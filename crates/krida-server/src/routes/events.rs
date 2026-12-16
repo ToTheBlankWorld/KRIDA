@@ -11,12 +11,13 @@ use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
 use krida_core::event::EventKind;
 use krida_core::ids::{EventId, PcId};
 use krida_core::rbac::Permission;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
@@ -64,10 +65,10 @@ struct ListQuery {
 struct ParsedQuery {
     pc_id: Option<PcId>,
     kind: Option<String>,
-    since: Option<DateTime<Utc>>,
-    until: Option<DateTime<Utc>>,
+    since: Option<OffsetDateTime>,
+    until: Option<OffsetDateTime>,
     q: Option<String>,
-    before: Option<(DateTime<Utc>, EventId)>,
+    before: Option<(OffsetDateTime, EventId)>,
     limit: i64,
 }
 
@@ -151,7 +152,7 @@ async fn list_events(
     // polling forever for an empty page.
     let next_cursor = if i64::try_from(rows.len()).unwrap_or(0) == parsed.limit {
         rows.last()
-            .map(|event| format!("{}|{}", event.occurred_at.to_rfc3339(), event.id))
+            .map(|event| format!("{}|{}", timestamp::format(event.occurred_at), event.id))
     } else {
         None
     };
@@ -165,8 +166,8 @@ async fn list_events(
                 "pc_name": event.pc_name,
                 "device_id": event.device_id,
                 "kind": event.kind,
-                "occurred_at": event.occurred_at,
-                "received_at": event.received_at,
+                "occurred_at": timestamp::format(event.occurred_at),
+                "received_at": timestamp::format(event.received_at),
                 "payload": event.payload,
             })
         })
@@ -183,8 +184,8 @@ async fn list_events(
         // as "nothing happened": it may simply be older than the window.
         "retention": {
             "days": state.config.event_retention_days,
-            "oldest_occurred_at": oldest,
-            "newest_occurred_at": newest,
+            "oldest_occurred_at": oldest.map(timestamp::format),
+            "newest_occurred_at": newest.map(timestamp::format),
         },
         // Reported rather than assumed by the dashboard: an export stops at this
         // many rows, and the screen says so instead of letting an operator
@@ -219,8 +220,8 @@ async fn export_events(
     let mut body = String::from("occurred_at,received_at,pc,kind,device_id,payload\n");
     for event in &rows {
         body.push_str(&csv_row(&[
-            event.occurred_at.to_rfc3339(),
-            event.received_at.to_rfc3339(),
+            timestamp::format(event.occurred_at),
+            timestamp::format(event.received_at),
             event.pc_name.clone(),
             event.kind.clone(),
             event.device_id.map(|id| id.to_string()).unwrap_or_default(),
@@ -241,8 +242,8 @@ async fn export_events(
             "truncated": truncated,
             "pc_id": parsed.pc_id.map(|id| id.to_string()),
             "kind": parsed.kind,
-            "since": parsed.since,
-            "until": parsed.until,
+            "since": parsed.since.map(timestamp::format),
+            "until": parsed.until.map(timestamp::format),
             "q": parsed.q,
         }),
         None,
@@ -250,7 +251,10 @@ async fn export_events(
     .await
     .map_err(ApiError::Internal)?;
 
-    let filename = format!("krida-events-{}.csv", Utc::now().format("%Y%m%dT%H%M%SZ"));
+    let filename = format!(
+        "krida-events-{}.csv",
+        timestamp::filename_stamp(timestamp::now())
+    );
     Ok(csv_response(&filename, body))
 }
 
@@ -328,22 +332,20 @@ pub(crate) fn csv_response(filename: &str, body: String) -> Response {
 pub(crate) fn parse_time(
     raw: Option<&str>,
     code: &'static str,
-) -> ApiResult<Option<DateTime<Utc>>> {
+) -> ApiResult<Option<OffsetDateTime>> {
     match optional(raw) {
         None => Ok(None),
-        Some(text) => DateTime::parse_from_rfc3339(text)
-            .map(|at| Some(at.with_timezone(&Utc)))
-            .map_err(|_| {
-                ApiError::invalid(
-                    code,
-                    "Timestamps must be RFC 3339, for example 2026-01-01T00:00:00Z.",
-                )
-            }),
+        Some(text) => timestamp::parse(text).map(Some).map_err(|_| {
+            ApiError::invalid(
+                code,
+                "Timestamps must be RFC 3339, for example 2026-01-01T00:00:00Z.",
+            )
+        }),
     }
 }
 
 /// Parses `<occurred_at>|<event id>` produced by a previous page.
-fn parse_cursor(raw: &str) -> ApiResult<(DateTime<Utc>, EventId)> {
+fn parse_cursor(raw: &str) -> ApiResult<(OffsetDateTime, EventId)> {
     let invalid = || {
         ApiError::invalid(
             "invalid_cursor",
@@ -351,9 +353,7 @@ fn parse_cursor(raw: &str) -> ApiResult<(DateTime<Utc>, EventId)> {
         )
     };
     let (at, id) = raw.split_once('|').ok_or_else(invalid)?;
-    let at = DateTime::parse_from_rfc3339(at)
-        .map_err(|_| invalid())?
-        .with_timezone(&Utc);
+    let at = timestamp::parse(at).map_err(|_| invalid())?;
     let id: EventId = id.parse().map_err(|_| invalid())?;
     Ok((at, id))
 }

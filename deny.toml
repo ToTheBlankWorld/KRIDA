@@ -5,14 +5,9 @@
 [advisories]
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
-ignore = [
-    # chrono 0.4.45 is unmaintained (informational, no known vulnerability and
-    # no fixed release). Reviewed in Stage 13 (D-059): migrating krida-core's
-    # timestamp type and sqlx's chrono integration is a cross-cutting change
-    # tracked as a follow-up, not a deployment-stage edit. Removing this ignore
-    # requires that migration.
-    "RUSTSEC-2026-0543",
-]
+# No advisory ignores. RUSTSEC-2026-0543 (unmaintained `chrono`) was cleared by
+# migrating timestamps to `time` in post-1.0.0 §36 (D-080).
+ignore = []
 
 [licenses]
 # A deliberate allow-list. Anything not listed fails the build and must be

@@ -41,12 +41,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use krida_core::device::DeviceSnapshot;
 use krida_core::event::{DeviceEvent, EventKind};
 use krida_core::ids::EventId;
+use krida_core::timestamp;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::error::AgentError;
 
@@ -71,9 +72,11 @@ pub struct QueuedEvent {
     /// Stable idempotency key, generated when the decision was made.
     pub event_id: EventId,
     /// When the decision was made, according to the agent clock.
-    pub occurred_at: DateTime<Utc>,
+    #[serde(with = "krida_core::timestamp::rfc3339")]
+    pub occurred_at: OffsetDateTime,
     /// When the record entered the queue.
-    pub enqueued_at: DateTime<Utc>,
+    #[serde(with = "krida_core::timestamp::rfc3339")]
+    pub enqueued_at: OffsetDateTime,
     /// What happened.
     pub kind: EventKind,
     /// The device, when the event concerns one.
@@ -83,11 +86,11 @@ pub struct QueuedEvent {
 impl QueuedEvent {
     /// Creates an event with a fresh identifier and the current timestamps.
     #[must_use]
-    pub fn now(kind: EventKind, device: Option<DeviceSnapshot>, at: DateTime<Utc>) -> Self {
+    pub fn now(kind: EventKind, device: Option<DeviceSnapshot>, at: OffsetDateTime) -> Self {
         Self {
             event_id: EventId::new(),
             occurred_at: at,
-            enqueued_at: Utc::now(),
+            enqueued_at: timestamp::now(),
             kind,
             device,
         }
@@ -405,7 +408,7 @@ impl Outbox {
     /// # Errors
     ///
     /// Returns [`AgentError::Storage`] when the scan or transaction fails.
-    pub fn enforce_limits(&self, now: DateTime<Utc>) -> Result<EvictionReport, AgentError> {
+    pub fn enforce_limits(&self, now: OffsetDateTime) -> Result<EvictionReport, AgentError> {
         let transaction = self
             .db
             .begin_write()
@@ -578,9 +581,8 @@ fn decode(seq: u64, bytes: &[u8]) -> Result<QueuedEvent, AgentError> {
     })
 }
 
-fn age_exceeded(event: &QueuedEvent, now: DateTime<Utc>, max_age: Duration) -> bool {
-    let age = now.signed_duration_since(event.enqueued_at);
-    age.to_std().is_ok_and(|age| age > max_age)
+fn age_exceeded(event: &QueuedEvent, now: OffsetDateTime, max_age: Duration) -> bool {
+    timestamp::elapsed(now, event.enqueued_at) > max_age
 }
 
 #[cfg(test)]
@@ -632,7 +634,7 @@ mod tests {
     }
 
     fn event(kind: EventKind) -> QueuedEvent {
-        QueuedEvent::now(kind, Some(device()), Utc::now())
+        QueuedEvent::now(kind, Some(device()), timestamp::now())
     }
 
     fn limits() -> OutboxLimits {
@@ -704,7 +706,7 @@ mod tests {
                 .expect("telemetry");
         }
 
-        let report = outbox.enforce_limits(Utc::now()).expect("enforce");
+        let report = outbox.enforce_limits(timestamp::now()).expect("enforce");
         assert!(report.evicted >= 2, "report: {report:?}");
         assert_eq!(outbox.len().expect("len"), 3);
         let remaining = outbox.peek(10).expect("peek");
@@ -733,7 +735,7 @@ mod tests {
                 .enqueue(&event(EventKind::DeviceDisconnected))
                 .expect("security");
         }
-        let report = outbox.enforce_limits(Utc::now()).expect("enforce");
+        let report = outbox.enforce_limits(timestamp::now()).expect("enforce");
         assert_eq!(report.evicted, 0);
         assert_eq!(report.protected, 3);
         assert!(report.overflowed);
@@ -747,13 +749,13 @@ mod tests {
             .expect("open");
 
         let mut old_telemetry = event(EventKind::AgentStarted);
-        old_telemetry.enqueued_at = Utc::now() - chrono::Duration::hours(2);
+        old_telemetry.enqueued_at = timestamp::now() - time::Duration::hours(2);
         let mut old_security = event(EventKind::DeviceDisconnected);
-        old_security.enqueued_at = Utc::now() - chrono::Duration::hours(2);
+        old_security.enqueued_at = timestamp::now() - time::Duration::hours(2);
         outbox.enqueue(&old_telemetry).expect("telemetry");
         outbox.enqueue(&old_security).expect("security");
 
-        let report = outbox.enforce_limits(Utc::now()).expect("enforce");
+        let report = outbox.enforce_limits(timestamp::now()).expect("enforce");
         assert_eq!(report.evicted, 1);
         assert_eq!(report.protected, 1);
         let remaining = outbox.peek(10).expect("peek");

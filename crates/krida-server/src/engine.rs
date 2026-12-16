@@ -18,7 +18,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{Duration as ChronoDuration, Utc};
+use krida_core::timestamp;
+use time::Duration as TimeDuration;
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::{info, warn};
 
@@ -83,8 +84,8 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
 
     // Retention runs last: it is maintenance, not an alert input, and a slow
     // delete must not delay noticing a PC that stopped reporting.
-    let now = Utc::now();
-    let event_cutoff = now - ChronoDuration::days(i64::from(state.config.event_retention_days));
+    let now = timestamp::now();
+    let event_cutoff = now - TimeDuration::days(i64::from(state.config.event_retention_days));
     let events = store::purge_events(&state.db, event_cutoff).await?;
     if events > 0 {
         info!(
@@ -94,7 +95,7 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
         );
     }
 
-    let sample_cutoff = now - ChronoDuration::days(i64::from(state.config.health_retention_days));
+    let sample_cutoff = now - TimeDuration::days(i64::from(state.config.health_retention_days));
     let samples = store::purge_host_samples(&state.db, sample_cutoff).await?;
     if samples > 0 {
         info!(

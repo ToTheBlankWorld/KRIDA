@@ -6,12 +6,12 @@
 
 use std::time::Instant;
 
-use chrono::Utc;
 use krida_core::alert::{AlertKind, AlertState};
 use krida_core::device::{DeviceCategory, DeviceSnapshot, IdentityTier};
 use krida_core::event::{DeviceEvent, EventKind};
 use krida_core::ids::{AlertId, DeviceId, EventId, PcId};
 use krida_core::protocol::HealthSample;
+use krida_core::timestamp;
 use krida_server::alerts;
 use krida_server::engine;
 use krida_server::{AppState, Config, db, store};
@@ -174,7 +174,7 @@ async fn observe(
     let event = DeviceEvent {
         event_id: EventId::new(),
         pc_id: pc,
-        occurred_at: Utc::now(),
+        occurred_at: timestamp::now(),
         kind,
         device: device.cloned(),
     };
@@ -295,7 +295,7 @@ async fn a_device_that_returns_before_the_window_raises_nothing() {
     engine::sweep(&db.state).await.expect("sweep");
 
     assert_eq!(db.alert_count(None).await, 0);
-    let state: Option<chrono::DateTime<Utc>> =
+    let state: Option<time::OffsetDateTime> =
         sqlx::query_scalar("SELECT absent_since FROM devices WHERE id = $1")
             .bind(device.as_uuid())
             .fetch_one(&db.pool)
@@ -656,7 +656,7 @@ async fn severity_comes_from_the_rule_not_the_agent_payload() {
     let mut event = DeviceEvent {
         event_id: EventId::new(),
         pc_id: pc,
-        occurred_at: Utc::now(),
+        occurred_at: timestamp::now(),
         kind: EventKind::UnknownDevice,
         device: Some(stranger.clone()),
     };
@@ -832,7 +832,7 @@ async fn event_history_pages_without_skipping_or_repeating() {
 
     // Five events in the same millisecond is what a batch produces, and it is
     // the case a timestamp-only cursor gets wrong.
-    let at: chrono::DateTime<Utc> = "2026-01-01T00:00:00Z".parse().expect("time");
+    let at: time::OffsetDateTime = timestamp::parse("2026-01-01T00:00:00Z").expect("time");
     let mut ids = Vec::new();
     for _ in 0..5u128 {
         let event = DeviceEvent {
@@ -970,7 +970,7 @@ async fn a_structurally_invalid_batch_is_rejected_before_it_is_stored() {
     request.events.push(DeviceEvent {
         event_id: "01920000-0000-7000-8000-0000000000c1".parse().expect("id"),
         pc_id: "01920000-0000-7000-8000-0000000000c2".parse().expect("id"),
-        occurred_at: Utc::now(),
+        occurred_at: timestamp::now(),
         kind: EventKind::DeviceConnected,
         device: None,
     });
@@ -993,7 +993,7 @@ async fn retention_removes_only_history_older_than_its_window() {
     };
     let db = Db::new(&base).await;
     let pc = enrol(&db.pool, "PC-Retention").await;
-    let now = Utc::now();
+    let now = timestamp::now();
 
     // The configured windows are 365 days for events and 90 for samples; each
     // pair straddles its cutoff.
@@ -1001,7 +1001,7 @@ async fn retention_removes_only_history_older_than_its_window() {
         let event = DeviceEvent {
             event_id: EventId::new(),
             pc_id: pc,
-            occurred_at: now - chrono::Duration::days(days),
+            occurred_at: now - time::Duration::days(days),
             kind: EventKind::AgentStarted,
             device: None,
         };
@@ -1011,7 +1011,7 @@ async fn retention_removes_only_history_older_than_its_window() {
     }
     for days in [200i64, 0] {
         let sample = HealthSample {
-            sampled_at: now - chrono::Duration::days(days),
+            sampled_at: now - time::Duration::days(days),
             cpu_percent: 5.0,
             memory_used_bytes: 1,
             memory_total_bytes: 2,
@@ -1119,7 +1119,7 @@ async fn the_policy_warns_then_escalates_once_and_never_touches_the_machine() {
 
     engine::sweep(&db.state).await.expect("first sweep");
 
-    let (warned, escalated): (Option<chrono::DateTime<Utc>>, Option<chrono::DateTime<Utc>>) =
+    let (warned, escalated): (Option<time::OffsetDateTime>, Option<time::OffsetDateTime>) =
         sqlx::query_as("SELECT warned_at, escalated_at FROM customer_sessions WHERE id = $1")
             .bind(session_id)
             .fetch_one(&db.pool)
@@ -1142,7 +1142,7 @@ async fn the_policy_warns_then_escalates_once_and_never_touches_the_machine() {
         "a threshold fires once per session, not once per tick"
     );
 
-    let escalated: Option<chrono::DateTime<Utc>> =
+    let escalated: Option<time::OffsetDateTime> =
         sqlx::query_scalar("SELECT escalated_at FROM customer_sessions WHERE id = $1")
             .bind(session_id)
             .fetch_one(&db.pool)
@@ -1177,7 +1177,7 @@ async fn the_policy_warns_then_escalates_once_and_never_touches_the_machine() {
 
     // Nothing was done to the machine: the session is still open, and a venue
     // that has not been paid has to end it themselves.
-    let ended: Option<chrono::DateTime<Utc>> =
+    let ended: Option<time::OffsetDateTime> =
         sqlx::query_scalar("SELECT ended_at FROM customer_sessions WHERE id = $1")
             .bind(session_id)
             .fetch_one(&db.pool)

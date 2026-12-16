@@ -5,8 +5,8 @@
 //! parse: an agent that speaks a newer contract could otherwise write data the
 //! server will misinterpret, which is worse than a clear failure.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::error::{KridaError, Result, validate_text};
 use crate::event::DeviceEvent;
@@ -132,7 +132,8 @@ pub struct HeartbeatRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HealthSample {
     /// When the agent took the sample, in UTC.
-    pub sampled_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub sampled_at: OffsetDateTime,
     /// CPU utilisation since the previous sample, in percent.
     pub cpu_percent: f32,
     /// Resident memory in use, in bytes.
@@ -219,7 +220,8 @@ impl HeartbeatRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeartbeatResponse {
     /// Server clock, so the agent can detect drift without trusting its own.
-    pub server_time: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub server_time: OffsetDateTime,
     /// Seconds until the next heartbeat.
     pub next_heartbeat_secs: u32,
     /// The customer session on this PC, when there is one.
@@ -241,10 +243,15 @@ pub struct SessionNotice {
     /// The label the front desk gave the customer.
     pub customer: String,
     /// When the rental started.
-    pub started_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp::rfc3339")]
+    pub started_at: OffsetDateTime,
     /// When the rental is booked to end, when the venue books time slots.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ends_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "crate::timestamp::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ends_at: Option<OffsetDateTime>,
 }
 
 /// How urgent the notice is.
@@ -361,7 +368,7 @@ mod tests {
 
     fn sample() -> HealthSample {
         HealthSample {
-            sampled_at: Utc::now(),
+            sampled_at: crate::timestamp::now(),
             cpu_percent: 41.5,
             memory_used_bytes: 8 * 1024 * 1024 * 1024,
             memory_total_bytes: 16 * 1024 * 1024 * 1024,

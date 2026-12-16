@@ -934,7 +934,7 @@ end-to-end call times, not a capacity figure.
 | Database | PostgreSQL 16 + sqlx | Required; strong constraints, JSONB evidence, proven operational story |
 | Migrations | sqlx migrations | Versioned and tracked, verified in CI against a real database |
 | Serialisation | Serde + JSON | Ubiquitous, well-audited |
-| Time | `chrono` | Explicit RFC 3339 handling; avoids hand-rolled time parsing |
+| Time | `time` (`OffsetDateTime`, centralised in `krida_core::timestamp`) | Explicit RFC 3339 UTC parsing/formatting matching the existing wire format without the unmaintained `chrono` dependency (D-080) |
 | IDs | UUIDv7 | Time-ordered, sortable, globally unique, generated off-box where needed |
 | Password hashing | Argon2id | Memory-hard, current OWASP recommendation |
 | TLS | rustls via tokio-rustls | Memory-safe TLS; no OpenSSL deployment dependency |

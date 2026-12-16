@@ -7,12 +7,12 @@
 use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
-use chrono::Utc;
 use krida_core::event::validate_batch;
 use krida_core::protocol::{
     EventBatchRequest, EventBatchResponse, HeartbeatRequest, HeartbeatResponse, RegisterRequest,
     RegisterResponse,
 };
+use krida_core::timestamp;
 use tracing::{info, warn};
 
 use crate::auth::{AgentAuth, AgentCredential, digest_of, generate_secret};
@@ -109,7 +109,7 @@ async fn heartbeat(
     let session = sessions::notice(&state.db, agent.pc_id).await?;
 
     Ok(Json(HeartbeatResponse {
-        server_time: Utc::now(),
+        server_time: timestamp::now(),
         next_heartbeat_secs: state.config.heartbeat_interval_secs,
         session,
     }))

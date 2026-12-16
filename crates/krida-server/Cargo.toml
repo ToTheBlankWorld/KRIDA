@@ -25,13 +25,13 @@ krida-core = { version = "1.0.0", path = "../krida-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 thiserror = { workspace = true }
 axum = { version = "0.8", features = ["macros", "ws"] }
 tokio = { workspace = true, features = ["fs"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "limit", "timeout", "compression-gzip"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "uuid", "migrate", "macros", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "time", "uuid", "migrate", "macros", "json"] }
 argon2 = { version = "0.5", features = ["std"] }
 sha2 = "0.10"
 getrandom = "0.3"

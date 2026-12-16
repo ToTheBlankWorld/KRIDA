@@ -13,12 +13,13 @@
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use krida_core::ids::{CustomerSessionId, PcId};
 use krida_core::rbac::Permission;
 use krida_core::session::{SessionEndReason, SessionEquipmentState};
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
@@ -89,7 +90,7 @@ async fn list(
 
     let sessions: Vec<serde_json::Value> = rows
         .iter()
-        .map(|row| session_json(row, Utc::now()))
+        .map(|row| session_json(row, timestamp::now()))
         .collect();
     Ok(Json(json!({
         "sessions": sessions,
@@ -126,7 +127,7 @@ async fn detail(
                 "state": item.state,
                 "state_label": SessionEquipmentState::from_code(&item.state)
                     .map(SessionEquipmentState::label),
-                "checked_at": item.checked_at,
+                "checked_at": timestamp::format(item.checked_at),
             })
         })
         .collect();
@@ -140,12 +141,12 @@ async fn detail(
                 "severity": alert.severity,
                 "state": alert.state,
                 "detail": alert.detail,
-                "created_at": alert.created_at,
+                "created_at": timestamp::format(alert.created_at),
             })
         })
         .collect();
 
-    let mut body = session_json(&session, Utc::now());
+    let mut body = session_json(&session, timestamp::now());
     let object = body
         .as_object_mut()
         .ok_or(ApiError::Internal(anyhow::anyhow!(
@@ -179,7 +180,7 @@ async fn start(
         body.minutes,
     )
     .await?;
-    Ok(Json(session_json(&session, Utc::now())))
+    Ok(Json(session_json(&session, timestamp::now())))
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,7 +202,7 @@ async fn extend(
         body.minutes,
     )
     .await?;
-    Ok(Json(session_json(&session, Utc::now())))
+    Ok(Json(session_json(&session, timestamp::now())))
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,7 +226,7 @@ async fn end(
         body.note.as_deref(),
     )
     .await?;
-    Ok(Json(session_json(&session, Utc::now())))
+    Ok(Json(session_json(&session, timestamp::now())))
 }
 
 /// Renders a session for the wire.
@@ -233,16 +234,9 @@ async fn end(
 /// `duration_secs` and `overdue` are computed against `now` so the dashboard and
 /// the duration report cannot disagree about how long a rental has run, and a
 /// clock that steps backwards cannot produce a negative duration.
-fn session_json(
-    session: &store::CustomerSessionRecord,
-    now: chrono::DateTime<Utc>,
-) -> serde_json::Value {
+fn session_json(session: &store::CustomerSessionRecord, now: OffsetDateTime) -> serde_json::Value {
     let ended = session.ended_at;
-    let duration_secs = ended
-        .unwrap_or(now)
-        .signed_duration_since(session.started_at)
-        .num_seconds()
-        .max(0);
+    let duration_secs = timestamp::elapsed_secs(ended.unwrap_or(now), session.started_at);
     let overdue = ended.is_none() && session.planned_end_at.is_some_and(|planned| planned <= now);
 
     json!({
@@ -250,9 +244,9 @@ fn session_json(
         "pc_id": session.pc_id,
         "pc_name": session.pc_name,
         "customer": session.customer,
-        "started_at": session.started_at,
-        "planned_end_at": session.planned_end_at,
-        "ended_at": ended,
+        "started_at": timestamp::format(session.started_at),
+        "planned_end_at": session.planned_end_at.map(timestamp::format),
+        "ended_at": ended.map(timestamp::format),
         "end_reason": session.end_reason,
         "end_reason_label": session
             .end_reason
@@ -260,8 +254,8 @@ fn session_json(
             .and_then(SessionEndReason::from_code)
             .map(SessionEndReason::label),
         "end_note": session.end_note,
-        "warned_at": session.warned_at,
-        "escalated_at": session.escalated_at,
+        "warned_at": session.warned_at.map(timestamp::format),
+        "escalated_at": session.escalated_at.map(timestamp::format),
         "active": ended.is_none(),
         "overdue": overdue,
         "duration_secs": duration_secs,

@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::Utc;
 use krida_agent::config::ServerConfig;
 use krida_agent::credential::Credential;
 use krida_agent::link::{Link, LinkState};
@@ -25,6 +24,7 @@ use krida_agent::outbox::{Outbox, OutboxLimits, QueuedEvent};
 use krida_agent::transport::Transport;
 use krida_core::event::EventKind;
 use krida_core::ids::PcId;
+use krida_core::timestamp;
 
 const SECRET: &str = "test-agent-secret";
 
@@ -169,7 +169,7 @@ fn a_dropped_tcp_connection_is_retried_and_queued_events_are_delivered_once() {
         scratch.directory.join("credential.bin"),
     );
     let outbox = scratch.outbox();
-    let at = Utc::now();
+    let at = timestamp::now();
     outbox
         .enqueue(&QueuedEvent::now(EventKind::AgentStarted, None, at))
         .expect("enqueue started event");
@@ -189,19 +189,13 @@ fn a_dropped_tcp_connection_is_retried_and_queued_events_are_delivered_once() {
     assert_eq!(handled.load(Ordering::SeqCst), 1);
 
     // Inside the backoff window the scheduler must not hammer a new socket.
-    let early = link.poll(
-        at + chrono::Duration::milliseconds(100),
-        &outbox,
-        1,
-        0,
-        None,
-    );
+    let early = link.poll(at + time::Duration::milliseconds(100), &outbox, 1, 0, None);
     assert!(!early.failed && !early.batch_delivered, "{early:?}");
     assert_eq!(handled.load(Ordering::SeqCst), 1);
 
     // Once the backoff passes, a fresh connection delivers the same batch and
     // the outbox settles.
-    let retry_at = at + chrono::Duration::seconds(10);
+    let retry_at = at + time::Duration::seconds(10);
     let report = link.poll(retry_at, &outbox, 1, 0, None);
     assert!(report.batch_delivered, "{report:?}");
     assert!(!report.failed, "{report:?}");

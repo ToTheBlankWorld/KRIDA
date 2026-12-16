@@ -384,7 +384,7 @@ mod imp {
         let path = dir.join("startup-error.log");
         let message = format!(
             "{} krida-agent failed to start: {error}\n",
-            chrono::Utc::now().to_rfc3339()
+            krida_core::timestamp::format(krida_core::timestamp::now())
         );
         let _ = std::fs::create_dir_all(&dir);
         if let Err(write_error) = std::fs::OpenOptions::new()

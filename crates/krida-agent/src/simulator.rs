@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
 use krida_core::inventory::{DeviceProperties, DeviceRecord, PROP_BUS_DESC};
+use krida_core::timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{AgentConfig, PresenceConfig, ServerConfig};
@@ -445,7 +445,7 @@ pub fn run(options: &Options) -> Result<Summary, AgentError> {
     }
 
     let stop = Arc::new(AtomicBool::new(false));
-    let started_wall = Utc::now();
+    let started_wall = timestamp::now();
     let started = Instant::now();
     let options_ref = Arc::new(options.clone());
 
@@ -512,8 +512,8 @@ pub fn run(options: &Options) -> Result<Summary, AgentError> {
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         tick_ms: u64::try_from(options.tick.as_millis()).unwrap_or(u64::MAX),
         toggle_ms: u64::try_from(options.toggle.as_millis()).unwrap_or(u64::MAX),
-        started_at: started_wall.to_rfc3339(),
-        ended_at: Utc::now().to_rfc3339(),
+        started_at: timestamp::format(started_wall),
+        ended_at: timestamp::format(timestamp::now()),
         totals,
         per_agent,
     };
@@ -576,7 +576,7 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
         .map(|slot| mock_device(index, slot))
         .collect();
     let source = MockDeviceSource::with_devices(devices.clone());
-    let mut runtime = match Runtime::open(source, &config_path, config, Utc::now()) {
+    let mut runtime = match Runtime::open(source, &config_path, config, timestamp::now()) {
         Ok(runtime) => runtime,
         Err(error) => {
             summary.error = Some(error.to_string());
@@ -634,7 +634,7 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
             next_toggle = Some(due + options.toggle);
         }
 
-        match runtime.tick(Utc::now()) {
+        match runtime.tick(timestamp::now()) {
             Ok(report) => absorb_tick(&mut summary, &report, &mut delivered_duplicates),
             Err(error) => {
                 summary.error = Some(error.to_string());
@@ -663,7 +663,7 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
     summary.rotations = counters.rotations;
     summary.duplicates = delivered_duplicates;
 
-    match runtime.shutdown(Utc::now()) {
+    match runtime.shutdown(timestamp::now()) {
         Ok(run) => {
             summary.ticks = run.counters.ticks;
             summary.enqueued = run.counters.enqueued;

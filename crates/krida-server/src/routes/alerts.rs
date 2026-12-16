@@ -15,6 +15,7 @@ use axum::{Json, Router};
 use krida_core::alert::{AlertKind, AlertState, Severity};
 use krida_core::ids::{AlertId, PcId};
 use krida_core::rbac::Permission;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -167,7 +168,7 @@ async fn alert_detail(
                 "actor_kind": entry.actor_kind,
                 "actor_name": entry.actor_name,
                 "reason": entry.reason,
-                "created_at": entry.created_at,
+                "created_at": timestamp::format(entry.created_at),
             })
         })
         .collect();
@@ -178,7 +179,7 @@ async fn alert_detail(
         "evidence": evidence.map(|event| json!({
             "id": event.id,
             "kind": event.kind,
-            "occurred_at": event.occurred_at,
+            "occurred_at": timestamp::format(event.occurred_at),
             "payload": event.payload,
         })),
     })))
@@ -197,8 +198,8 @@ fn alert_json(alert: &store::AlertRecord) -> serde_json::Value {
         "state": alert.state,
         "detail": alert.detail,
         "event_id": alert.event_id,
-        "created_at": alert.created_at,
-        "updated_at": alert.updated_at,
+        "created_at": timestamp::format(alert.created_at),
+        "updated_at": timestamp::format(alert.updated_at),
     })
 }
 
@@ -428,6 +429,6 @@ fn rule_json(rule: &store::AlertRuleRecord) -> serde_json::Value {
         "verification_secs": rule.verification_secs,
         "cooldown_secs": rule.cooldown_secs,
         "enabled": rule.enabled,
-        "updated_at": rule.updated_at,
+        "updated_at": timestamp::format(rule.updated_at),
     })
 }

@@ -21,7 +21,7 @@ krida-core = { version = "1.0.0", path = "../krida-core" }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 sysinfo = "0.36.1"
 toml = "1.2.3"
 tracing-appender = "0.2.5"

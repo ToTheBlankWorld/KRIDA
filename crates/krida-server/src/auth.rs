@@ -16,10 +16,11 @@ use argon2::password_hash::{
 };
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use chrono::{DateTime, Utc};
 use krida_core::ids::{PcId, SessionId, UserId};
 use krida_core::rbac::{Permission, Role};
+use krida_core::timestamp;
 use sha2::{Digest, Sha256};
+use time::{Duration as TimeDuration, OffsetDateTime};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -236,7 +237,7 @@ pub struct AgentCredential {
     /// The PC this credential belongs to.
     pub pc_id: PcId,
     /// When the credential was issued.
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: OffsetDateTime,
 }
 
 impl FromRequestParts<AppState> for AgentCredential {
@@ -279,7 +280,7 @@ impl FromRequestParts<AppState> for AgentAuth {
 
         if credential_expired(
             credential.issued_at,
-            Utc::now(),
+            timestamp::now(),
             state.config.credential_max_age,
         ) {
             return Err(ApiError::CredentialExpired);
@@ -298,12 +299,12 @@ impl FromRequestParts<AppState> for AgentAuth {
 /// would lock out every agent until the clock was fixed.
 #[must_use]
 pub(crate) fn credential_expired(
-    issued_at: DateTime<Utc>,
-    now: DateTime<Utc>,
+    issued_at: OffsetDateTime,
+    now: OffsetDateTime,
     max_age: std::time::Duration,
 ) -> bool {
     let max_age_secs = i64::try_from(max_age.as_secs()).unwrap_or(i64::MAX);
-    now.signed_duration_since(issued_at) >= chrono::Duration::seconds(max_age_secs)
+    now - issued_at >= TimeDuration::seconds(max_age_secs)
 }
 
 #[cfg(test)]
@@ -351,23 +352,21 @@ mod tests {
 
     #[test]
     fn credential_expiry_triggers_at_the_ceiling_and_not_before() {
-        let issued = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .expect("timestamp")
-            .with_timezone(&Utc);
+        let issued = timestamp::parse("2026-01-01T00:00:00Z").expect("timestamp");
         let max_age = std::time::Duration::from_secs(24 * 3600);
 
         assert!(!credential_expired(
             issued,
-            issued + chrono::Duration::seconds(24 * 3600 - 1),
+            issued + TimeDuration::seconds(24 * 3600 - 1),
             max_age
         ));
         assert!(credential_expired(
             issued,
-            issued + chrono::Duration::seconds(24 * 3600),
+            issued + TimeDuration::seconds(24 * 3600),
             max_age
         ));
         assert!(
-            !credential_expired(issued, issued - chrono::Duration::seconds(60), max_age),
+            !credential_expired(issued, issued - TimeDuration::seconds(60), max_age),
             "a server clock behind the issue time must not lock agents out"
         );
     }

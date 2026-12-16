@@ -30,10 +30,11 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
 use krida_core::ids::PcId;
 use krida_core::meta::PROTOCOL_VERSION;
 use krida_core::protocol::{EventBatchRequest, HeartbeatRequest, RegisterRequest};
+use krida_core::timestamp;
+use time::OffsetDateTime;
 
 use crate::config::ServerConfig;
 use crate::credential::Credential;
@@ -113,8 +114,8 @@ pub struct Link<A: AgentApi> {
     credential_path: PathBuf,
     state: LinkState,
     backoff: Backoff,
-    next_attempt_at: Option<DateTime<Utc>>,
-    next_heartbeat_at: Option<DateTime<Utc>>,
+    next_attempt_at: Option<OffsetDateTime>,
+    next_heartbeat_at: Option<OffsetDateTime>,
     /// Timestamp of the credential file, used to decide when to rotate.
     credential_written_at: Option<SystemTime>,
     /// Set when the server answered `credential_expired`: the local file clock
@@ -269,7 +270,7 @@ impl<A: AgentApi> Link<A> {
     /// runtime so this stays drivable by a test with no monitor and no clock.
     pub fn poll(
         &mut self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         outbox: &Outbox,
         uptime_secs: u64,
         device_count: u32,
@@ -307,7 +308,7 @@ impl<A: AgentApi> Link<A> {
         report
     }
 
-    fn try_enrol(&mut self, now: DateTime<Utc>, report: &mut LinkReport) {
+    fn try_enrol(&mut self, now: OffsetDateTime, report: &mut LinkReport) {
         let Some(token) = self.enrolment_token() else {
             // Enrolling needs a token; without one this is a provisioning
             // mistake an operator has to fix, not something to retry.
@@ -360,7 +361,7 @@ impl<A: AgentApi> Link<A> {
                 self.backoff.reset();
                 self.next_attempt_at = None;
                 self.next_heartbeat_at = Some(
-                    now + chrono::Duration::seconds(i64::from(
+                    now + time::Duration::seconds(i64::from(
                         response.heartbeat_interval_secs.max(5),
                     )),
                 );
@@ -381,7 +382,7 @@ impl<A: AgentApi> Link<A> {
         }
     }
 
-    fn try_rotate(&mut self, now: DateTime<Utc>, report: &mut LinkReport) {
+    fn try_rotate(&mut self, now: OffsetDateTime, report: &mut LinkReport) {
         let Some(api) = self.api.as_ref() else {
             return;
         };
@@ -422,7 +423,7 @@ impl<A: AgentApi> Link<A> {
 
     fn try_heartbeat(
         &mut self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         outbox: &Outbox,
         uptime_secs: u64,
         device_count: u32,
@@ -450,7 +451,7 @@ impl<A: AgentApi> Link<A> {
                 // The server owns the cadence: a venue with many machines can
                 // stretch the interval without touching every configuration file.
                 let interval = i64::from(response.next_heartbeat_secs.max(5));
-                self.next_heartbeat_at = Some(now + chrono::Duration::seconds(interval));
+                self.next_heartbeat_at = Some(now + time::Duration::seconds(interval));
                 report.heartbeated = true;
             }
             Err(error) => self.on_failure(now, &error, report),
@@ -463,7 +464,7 @@ impl<A: AgentApi> Link<A> {
     /// one-call budget for this poll has been spent.
     fn try_deliver(
         &mut self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         outbox: &Outbox,
         report: &mut LinkReport,
     ) -> bool {
@@ -542,7 +543,7 @@ impl<A: AgentApi> Link<A> {
         true
     }
 
-    fn on_failure(&mut self, now: DateTime<Utc>, error: &TransportError, report: &mut LinkReport) {
+    fn on_failure(&mut self, now: OffsetDateTime, error: &TransportError, report: &mut LinkReport) {
         report.failed = true;
         if error.needs_enrolment() {
             self.on_credential_rejected(now, error);
@@ -556,7 +557,7 @@ impl<A: AgentApi> Link<A> {
             // one. Rotate on the next poll (short one-second pause avoids a
             // tight loop if a rotation call itself is answered this way).
             self.rotation_required = true;
-            self.next_attempt_at = Some(now + chrono::Duration::seconds(1));
+            self.next_attempt_at = Some(now + time::Duration::seconds(1));
             tracing::warn!(
                 error = %error,
                 "the server requires the credential to be rotated; scheduling rotation"
@@ -565,7 +566,7 @@ impl<A: AgentApi> Link<A> {
         }
 
         let delay = self.backoff.next_delay();
-        self.next_attempt_at = Some(now + chrono_duration(delay));
+        self.next_attempt_at = Some(now + time_duration(delay));
         tracing::warn!(
             kind = error.as_str(),
             error = %error,
@@ -582,7 +583,7 @@ impl<A: AgentApi> Link<A> {
     /// is still available. Without a token the PC is [`LinkState::Rejected`]:
     /// silently retrying a revoked credential is exactly the behaviour an
     /// operator revoking a machine wants to stop.
-    fn on_credential_rejected(&mut self, now: DateTime<Utc>, error: &TransportError) {
+    fn on_credential_rejected(&mut self, now: OffsetDateTime, error: &TransportError) {
         if let Err(remove) = Credential::delete(&self.credential_path) {
             tracing::warn!(error = %remove, "cannot remove the rejected credential");
         }
@@ -596,7 +597,7 @@ impl<A: AgentApi> Link<A> {
         if self.enrolment_token().is_some() {
             self.state = LinkState::Unenrolled;
             let delay = self.backoff.next_delay();
-            self.next_attempt_at = Some(now + chrono_duration(delay));
+            self.next_attempt_at = Some(now + time_duration(delay));
             tracing::warn!(
                 error = %error,
                 "the server rejected the credential; re-enrolling with the configured token"
@@ -627,7 +628,7 @@ impl<A: AgentApi> Link<A> {
             .filter(|token| !token.is_empty())
     }
 
-    fn heartbeat_due(&self, now: DateTime<Utc>) -> bool {
+    fn heartbeat_due(&self, now: OffsetDateTime) -> bool {
         self.next_heartbeat_at.is_none_or(|due| now >= due)
     }
 
@@ -638,25 +639,20 @@ impl<A: AgentApi> Link<A> {
     /// nothing extra has to be stored or trusted. A server `credential_expired`
     /// answer sets `rotation_required` instead, so rotation is forced even when
     /// the local clock or file timestamp says the credential is still young.
-    fn rotation_due(&self, now: DateTime<Utc>) -> bool {
+    fn rotation_due(&self, now: OffsetDateTime) -> bool {
         if self.rotation_required {
             return true;
         }
         let Some(written) = self.credential_written_at else {
             return false;
         };
-        let Ok(age) = now
-            .signed_duration_since(DateTime::<Utc>::from(written))
-            .to_std()
-        else {
-            return false;
-        };
+        let age = timestamp::elapsed(now, OffsetDateTime::from(written));
         age >= std::time::Duration::from_secs(self.config.rotate_after_hours * 3_600)
     }
 }
 
-fn chrono_duration(duration: std::time::Duration) -> chrono::Duration {
-    chrono::Duration::from_std(duration).unwrap_or_else(|_| chrono::Duration::seconds(60))
+fn time_duration(duration: std::time::Duration) -> time::Duration {
+    time::Duration::try_from(duration).unwrap_or_else(|_| time::Duration::seconds(60))
 }
 
 /// The machine's name as the fleet will show it.
@@ -679,7 +675,6 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
-    use chrono::TimeZone as _;
     use krida_core::event::EventKind;
     use krida_core::protocol::{EventBatchResponse, HeartbeatResponse, RegisterResponse};
 
@@ -768,7 +763,7 @@ mod tests {
             }
             self.heartbeats.set(self.heartbeats.get() + 1);
             Ok(HeartbeatResponse {
-                server_time: Utc::now(),
+                server_time: timestamp::now(),
                 next_heartbeat_secs: 15,
                 session: None,
             })
@@ -851,8 +846,8 @@ mod tests {
         }
     }
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 3, 1, 12, 0, 0).unwrap()
+    fn t0() -> OffsetDateTime {
+        timestamp::parse("2026-03-01T12:00:00Z").expect("valid instant")
     }
 
     fn server(token: Option<&str>) -> ServerConfig {
@@ -914,7 +909,7 @@ mod tests {
         assert!(!report.heartbeated);
 
         // Third poll: the interval has elapsed, so liveness is reported.
-        let later = t0() + chrono::Duration::seconds(20);
+        let later = t0() + time::Duration::seconds(20);
         let report = link.poll(later, &outbox, 21, 3, None);
         assert!(report.heartbeated, "{report:?}");
 
@@ -946,7 +941,7 @@ mod tests {
             .expect("api")
             .fail_heartbeat(TransportError::Unauthorized);
 
-        let later = t0() + chrono::Duration::seconds(20);
+        let later = t0() + time::Duration::seconds(20);
         let report = link.poll(later, &outbox, 20, 0, None);
         assert!(report.failed);
         assert_eq!(link.state(), LinkState::Rejected, "{report:?}");
@@ -957,13 +952,7 @@ mod tests {
 
         // Rejected is terminal: the next poll must not touch the network.
         let calls_before = link.api.as_ref().expect("api").calls();
-        let report = link.poll(
-            later + chrono::Duration::seconds(3_600),
-            &outbox,
-            0,
-            0,
-            None,
-        );
+        let report = link.poll(later + time::Duration::seconds(3_600), &outbox, 0, 0, None);
         assert!(!report.failed);
         assert_eq!(link.api.as_ref().expect("api").calls(), calls_before);
     }
@@ -989,13 +978,13 @@ mod tests {
             .as_ref()
             .expect("api")
             .fail_heartbeat(TransportError::Unauthorized);
-        let later = t0() + chrono::Duration::seconds(20);
+        let later = t0() + time::Duration::seconds(20);
         link.poll(later, &outbox, 20, 0, None);
         assert_eq!(link.state(), LinkState::Unenrolled);
 
         // The backoff delays the second attempt; once it elapses, the token that
         // is still configured is used to enrol again.
-        let after_backoff = later + chrono::Duration::seconds(120);
+        let after_backoff = later + time::Duration::seconds(120);
         let report = link.poll(after_backoff, &outbox, 0, 0, None);
         assert!(report.enrolled, "{report:?}");
         assert_eq!(link.state(), LinkState::Online);
@@ -1035,11 +1024,11 @@ mod tests {
 
         // Held events are not retried inside the backoff window.
         let calls_before = link.api.as_ref().expect("api").calls();
-        link.poll(t0() + chrono::Duration::seconds(1), &outbox, 0, 0, None);
+        link.poll(t0() + time::Duration::seconds(1), &outbox, 0, 0, None);
         assert_eq!(link.api.as_ref().expect("api").calls(), calls_before);
 
         // After the window the batch is retried and accepted.
-        let report = link.poll(t0() + chrono::Duration::seconds(120), &outbox, 0, 0, None);
+        let report = link.poll(t0() + time::Duration::seconds(120), &outbox, 0, 0, None);
         assert!(report.batch_delivered, "{report:?}");
         assert!(outbox.is_empty().expect("len"));
     }
@@ -1076,7 +1065,7 @@ mod tests {
             "an unacknowledged batch stays in the outbox and will be replayed"
         );
 
-        let report = link.poll(t0() + chrono::Duration::seconds(120), &outbox, 0, 0, None);
+        let report = link.poll(t0() + time::Duration::seconds(120), &outbox, 0, 0, None);
         assert!(report.batch_delivered, "{report:?}");
         assert_eq!(report.duplicates, 2, "{report:?}");
         assert!(outbox.is_empty().expect("len"));
@@ -1135,7 +1124,7 @@ mod tests {
 
         // The server-imposed rotation happens on the next poll after the
         // short pause, even though the local file age says it is not due.
-        let report = link.poll(t0() + chrono::Duration::seconds(2), &outbox, 0, 0, None);
+        let report = link.poll(t0() + time::Duration::seconds(2), &outbox, 0, 0, None);
         assert!(report.rotated, "{report:?}");
         assert_eq!(link.state(), LinkState::Online);
         assert_eq!(link.counters().rotations, 1);
@@ -1175,7 +1164,7 @@ mod tests {
         // it was written: the injected clock has to be consistent with the file.
         let written = SystemTime::now() - std::time::Duration::from_secs(7_200);
         link.credential_written_at = Some(written);
-        let now = DateTime::<Utc>::from(written) + chrono::Duration::seconds(7_300);
+        let now = OffsetDateTime::from(written) + time::Duration::seconds(7_300);
 
         let report = link.poll(now, &outbox, 0, 0, None);
         assert!(report.rotated, "{report:?}");

@@ -16,7 +16,6 @@
 //! [`sqlx::AssertSqlSafe`] at each call site; the assertion is the audit that
 //! replaced sqlx 0.9's compile-time refusal of dynamic SQL strings.
 
-use chrono::{DateTime, Utc};
 use krida_core::alert::AlertState;
 use krida_core::device::{DeviceSnapshot, IdentityTier};
 use krida_core::event::DeviceEvent;
@@ -29,6 +28,7 @@ use krida_core::session::DisconnectionPolicy;
 use sqlx::PgPool;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// A dashboard operator as stored.
@@ -81,14 +81,14 @@ pub struct PcRecord {
     /// `online` or `offline`.
     pub status: String,
     /// Last successful heartbeat.
-    pub last_seen_at: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<OffsetDateTime>,
     /// When the agent enrolled.
-    pub enrolled_at: DateTime<Utc>,
+    pub enrolled_at: OffsetDateTime,
     /// When an operator revoked this PC's credential, if they did.
     ///
     /// A revoked PC keeps its history and devices; it simply cannot authenticate
     /// as an agent again until an operator enrols it afresh.
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<OffsetDateTime>,
 }
 
 /// A peripheral recorded against a PC.
@@ -113,9 +113,9 @@ pub struct DeviceRecord {
     /// Whether the device is currently attached.
     pub present: bool,
     /// First observation.
-    pub first_seen: DateTime<Utc>,
+    pub first_seen: OffsetDateTime,
     /// Most recent observation.
-    pub last_seen: DateTime<Utc>,
+    pub last_seen: OffsetDateTime,
 }
 
 /// A raised alert joined with PC context.
@@ -140,9 +140,9 @@ pub struct AlertRecord {
     /// The event that justified the alert, when one exists.
     pub event_id: Option<EventId>,
     /// When raised.
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
     /// When last changed.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: OffsetDateTime,
 }
 
 /// An audit entry.
@@ -163,7 +163,7 @@ pub struct AuditRecord {
     /// Structured detail.
     pub metadata: serde_json::Value,
     /// When it happened.
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 /// Maps a stored role code to a [`Role`].
@@ -258,7 +258,7 @@ pub async fn create_session(
     pool: &PgPool,
     user_id: UserId,
     token_hash: &[u8],
-    expires_at: DateTime<Utc>,
+    expires_at: OffsetDateTime,
     ip: Option<&str>,
     user_agent: Option<&str>,
 ) -> anyhow::Result<SessionId> {
@@ -361,7 +361,7 @@ pub struct AgentCredentialRecord {
     pub pc_id: PcId,
     /// When the current credential was issued: the last rotation, or the
     /// original enrolment when the credential has never been rotated.
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: OffsetDateTime,
 }
 
 /// Resolves an agent credential digest to its PC and credential age basis.
@@ -510,7 +510,7 @@ pub async fn create_enrollment_token(
     label: &str,
     token_hash: &[u8],
     created_by: Option<UserId>,
-    expires_at: DateTime<Utc>,
+    expires_at: OffsetDateTime,
 ) -> anyhow::Result<Uuid> {
     let id = Uuid::now_v7();
     sqlx::query(
@@ -554,9 +554,9 @@ pub async fn list_enrollment_tokens(
     Vec<(
         Uuid,
         String,
-        DateTime<Utc>,
-        Option<DateTime<Utc>>,
-        DateTime<Utc>,
+        OffsetDateTime,
+        Option<OffsetDateTime>,
+        OffsetDateTime,
     )>,
 > {
     let rows = sqlx::query(
@@ -733,13 +733,13 @@ pub struct AssetRecord {
     /// That PC's name, joined for display.
     pub pc_name: Option<String>,
     /// When it was assigned.
-    pub assigned_at: Option<DateTime<Utc>>,
+    pub assigned_at: Option<OffsetDateTime>,
     /// When it was registered.
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
     /// Last change.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: OffsetDateTime,
     /// When it was retired.
-    pub retired_at: Option<DateTime<Utc>>,
+    pub retired_at: Option<OffsetDateTime>,
     /// The PC whose agent currently reports the serial as present.
     pub seen_pc_id: Option<PcId>,
     /// That PC's name.
@@ -1404,9 +1404,9 @@ pub struct AuditFilter<'a> {
     /// Free text matched against the action and the structured detail.
     pub q: Option<&'a str>,
     /// Inclusive lower bound on `created_at`.
-    pub since: Option<DateTime<Utc>>,
+    pub since: Option<OffsetDateTime>,
     /// Exclusive upper bound on `created_at`.
-    pub until: Option<DateTime<Utc>>,
+    pub until: Option<OffsetDateTime>,
     /// Maximum rows.
     pub limit: i64,
     /// Rows to skip.
@@ -1484,7 +1484,7 @@ pub async fn count_audit(pool: &PgPool, filter: AuditFilter<'_>) -> anyhow::Resu
 /// Oldest and newest audit entry, for the retention indicator.
 pub async fn audit_range(
     pool: &PgPool,
-) -> anyhow::Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+) -> anyhow::Result<(Option<OffsetDateTime>, Option<OffsetDateTime>)> {
     let row =
         sqlx::query("SELECT min(created_at) AS oldest, max(created_at) AS newest FROM audit_log")
             .fetch_one(pool)
@@ -1704,7 +1704,7 @@ pub struct EventRecord {
     /// Device name, when the event concerns one.
     pub device_name: Option<String>,
     /// When it occurred.
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: OffsetDateTime,
 }
 
 /// Lists recent events for one PC.
@@ -1847,9 +1847,9 @@ pub struct UserSummary {
     /// Whether the account may authenticate.
     pub is_active: bool,
     /// When created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
     /// Last successful login.
-    pub last_login_at: Option<DateTime<Utc>>,
+    pub last_login_at: Option<OffsetDateTime>,
 }
 
 /// Lists operators.
@@ -1987,7 +1987,7 @@ pub struct AlertRuleRecord {
     /// Whether the rule may fire at all.
     pub enabled: bool,
     /// When the policy last changed.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: OffsetDateTime,
 }
 
 impl AlertRuleRecord {
@@ -2101,7 +2101,7 @@ pub struct AbsentDevice {
     /// Category code.
     pub category: String,
     /// When the absence was first observed.
-    pub absent_since: DateTime<Utc>,
+    pub absent_since: OffsetDateTime,
     /// Whether a hub on the same PC disappeared at the same moment.
     ///
     /// True means the absence is explained by the hub and must not raise its own
@@ -2326,7 +2326,7 @@ pub struct AlertTransitionRecord {
     /// Why the change was made.
     pub reason: String,
     /// When it happened.
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 /// Reads an alert's state history, oldest first.
@@ -2544,13 +2544,13 @@ pub struct EventFilter<'a> {
     /// Restrict to one event kind code.
     pub kind: Option<&'a str>,
     /// Inclusive lower bound on `occurred_at`.
-    pub since: Option<DateTime<Utc>>,
+    pub since: Option<OffsetDateTime>,
     /// Inclusive upper bound on `occurred_at`.
-    pub until: Option<DateTime<Utc>>,
+    pub until: Option<OffsetDateTime>,
     /// Free text matched against the PC name, the event kind and the payload.
     pub q: Option<&'a str>,
     /// Keyset cursor: return events strictly older than this pair.
-    pub before: Option<(DateTime<Utc>, EventId)>,
+    pub before: Option<(OffsetDateTime, EventId)>,
     /// Maximum rows.
     pub limit: i64,
 }
@@ -2573,9 +2573,9 @@ pub struct HistoryEvent {
     /// Event kind code.
     pub kind: String,
     /// When the agent says it happened.
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: OffsetDateTime,
     /// When the server stored it.
-    pub received_at: DateTime<Utc>,
+    pub received_at: OffsetDateTime,
     /// The agent's full report, retained as evidence.
     pub payload: serde_json::Value,
 }
@@ -2623,7 +2623,7 @@ pub async fn list_events(
 /// Oldest and newest event, for the retention indicator.
 pub async fn event_range(
     pool: &PgPool,
-) -> anyhow::Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+) -> anyhow::Result<(Option<OffsetDateTime>, Option<OffsetDateTime>)> {
     let row = sqlx::query(
         "SELECT min(occurred_at) AS oldest, max(occurred_at) AS newest FROM device_events",
     )
@@ -2703,7 +2703,7 @@ pub async fn insert_host_sample(
 #[derive(Debug, Clone)]
 pub struct HealthPoint {
     /// Start of the bucket.
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     /// Samples in the bucket; zero means no agent reported and the chart must
     /// draw a gap rather than a line through it.
     pub samples: i64,
@@ -2728,8 +2728,8 @@ pub struct HealthPoint {
 pub async fn host_series(
     pool: &PgPool,
     pc_id: PcId,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
     step_secs: i64,
 ) -> anyhow::Result<Vec<HealthPoint>> {
     let rows = sqlx::query(
@@ -2780,7 +2780,7 @@ pub async fn host_series(
 pub async fn host_sample_range(
     pool: &PgPool,
     pc_id: PcId,
-) -> anyhow::Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
+) -> anyhow::Result<(Option<OffsetDateTime>, Option<OffsetDateTime>)> {
     let row = sqlx::query(
         "SELECT min(sampled_at) AS oldest, max(sampled_at) AS newest \
          FROM host_samples WHERE pc_id = $1",
@@ -2796,7 +2796,7 @@ pub async fn host_sample_range(
 /// # Errors
 ///
 /// Propagates database failures.
-pub async fn purge_events(pool: &PgPool, before: DateTime<Utc>) -> anyhow::Result<u64> {
+pub async fn purge_events(pool: &PgPool, before: OffsetDateTime) -> anyhow::Result<u64> {
     let result = sqlx::query("DELETE FROM device_events WHERE occurred_at < $1")
         .bind(before)
         .execute(pool)
@@ -2809,7 +2809,7 @@ pub async fn purge_events(pool: &PgPool, before: DateTime<Utc>) -> anyhow::Resul
 /// # Errors
 ///
 /// Propagates database failures.
-pub async fn purge_host_samples(pool: &PgPool, before: DateTime<Utc>) -> anyhow::Result<u64> {
+pub async fn purge_host_samples(pool: &PgPool, before: OffsetDateTime) -> anyhow::Result<u64> {
     let result = sqlx::query("DELETE FROM host_samples WHERE sampled_at < $1")
         .bind(before)
         .execute(pool)
@@ -2834,19 +2834,19 @@ pub struct CustomerSessionRecord {
     /// The front desk's label for the customer.
     pub customer: String,
     /// When it started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: OffsetDateTime,
     /// When it was booked to end.
-    pub planned_end_at: Option<DateTime<Utc>>,
+    pub planned_end_at: Option<OffsetDateTime>,
     /// When it ended.
-    pub ended_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<OffsetDateTime>,
     /// Why it ended.
     pub end_reason: Option<String>,
     /// The operator's note on why it ended.
     pub end_note: Option<String>,
     /// When the policy warned.
-    pub warned_at: Option<DateTime<Utc>>,
+    pub warned_at: Option<OffsetDateTime>,
     /// When the policy escalated.
-    pub escalated_at: Option<DateTime<Utc>>,
+    pub escalated_at: Option<OffsetDateTime>,
 }
 
 /// Filters and paging for the session list.
@@ -2886,7 +2886,7 @@ pub struct SessionEquipmentRecord {
     /// `verified` or `missing`.
     pub state: String,
     /// When the check ran.
-    pub checked_at: DateTime<Utc>,
+    pub checked_at: OffsetDateTime,
 }
 
 /// Totals for the session list header.
@@ -2946,7 +2946,7 @@ pub async fn create_customer_session(
     pool: &PgPool,
     pc_id: PcId,
     customer: &str,
-    planned_end_at: Option<DateTime<Utc>>,
+    planned_end_at: Option<OffsetDateTime>,
     created_by: Option<UserId>,
     equipment: &[(AssetId, String, &str)],
 ) -> anyhow::Result<Option<CustomerSessionRecord>> {
@@ -3023,7 +3023,7 @@ pub async fn active_session_for_pc(
 /// this every fifteen seconds and the venue may have a hundred machines out.
 pub async fn active_sessions_with_last_seen(
     pool: &PgPool,
-) -> anyhow::Result<Vec<(CustomerSessionRecord, Option<DateTime<Utc>>)>> {
+) -> anyhow::Result<Vec<(CustomerSessionRecord, Option<OffsetDateTime>)>> {
     let sql = "SELECT s.id, s.pc_id, p.name AS pc_name, s.customer, s.started_at, \
                       s.planned_end_at, s.ended_at, s.end_reason, s.end_note, \
                       s.warned_at, s.escalated_at, p.last_seen_at \
@@ -3044,7 +3044,7 @@ pub async fn active_sessions_with_last_seen(
 pub async fn mark_session_warned(
     pool: &PgPool,
     id: CustomerSessionId,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> anyhow::Result<bool> {
     let result = sqlx::query(
         "UPDATE customer_sessions SET warned_at = $2 \
@@ -3061,7 +3061,7 @@ pub async fn mark_session_warned(
 pub async fn mark_session_escalated(
     pool: &PgPool,
     id: CustomerSessionId,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> anyhow::Result<bool> {
     let result = sqlx::query(
         "UPDATE customer_sessions SET escalated_at = $2 \
@@ -3129,7 +3129,7 @@ pub async fn end_customer_session(
 pub async fn set_session_planned_end(
     pool: &PgPool,
     id: CustomerSessionId,
-    planned_end_at: DateTime<Utc>,
+    planned_end_at: OffsetDateTime,
 ) -> anyhow::Result<Option<CustomerSessionRecord>> {
     let row = sqlx::query(
         "UPDATE customer_sessions SET planned_end_at = $2 \
@@ -3313,7 +3313,7 @@ pub async fn update_venue_policy(
 }
 
 /// When the policy last changed, for the settings screen.
-pub async fn policy_updated_at(pool: &PgPool) -> anyhow::Result<Option<DateTime<Utc>>> {
+pub async fn policy_updated_at(pool: &PgPool) -> anyhow::Result<Option<OffsetDateTime>> {
     // The migration creates the row, so `updated_at` always has a value; what
     // distinguishes "never changed" from "changed" is `updated_by`, which only a
     // real write sets. Reporting the migrate time as a change would be a small
@@ -3324,7 +3324,7 @@ pub async fn policy_updated_at(pool: &PgPool) -> anyhow::Result<Option<DateTime<
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.and_then(|row| row.get::<Option<DateTime<Utc>>, _>("updated_at")))
+    Ok(row.and_then(|row| row.get::<Option<OffsetDateTime>, _>("updated_at")))
 }
 
 /// The LIKE pattern for a customer search, escaped so `%` is a literal.

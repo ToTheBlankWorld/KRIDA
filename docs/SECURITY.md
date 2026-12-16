@@ -142,15 +142,15 @@ Each row states the threat, the control that mitigates it and the stage that mak
 | T-24 | Unauthorised remote command execution | The command surface does not exist. Agent endpoints accept telemetry and configuration reads only | design |
 | T-25 | Database exposed to the LAN | Loopback binding, firewall guidance, least-privilege role | S04, S13 |
 
-### 5.4.1 Advisory state (current; closed by §35)
+### 5.4.1 Advisory state (current; closed by §35 and §36)
 
-**Current state (post-1.0.0, D-079).** `cargo audit` (cargo-audit 0.23.0, 1 651 advisories
-loaded, 357 crate dependencies scanned) exits 0 with **0 vulnerabilities** and one allowed
-`unmaintained` warning: `chrono` 0.4.45, RUSTSEC-2026-0543, for which no fixed release exists.
-The two lockfile advisories recorded below were cleared by the `sqlx` 0.9.1 upgrade in §35:
-`libsqlite3-sys` now resolves to 0.40.0 and `rsa` is no longer in `Cargo.lock`; neither is in the
-compiled graph. `cargo deny check` also exits 0 (`advisories ok, bans ok, licenses ok,
-sources ok`), keeping only the reviewed `RUSTSEC-2026-0543` ignore from D-059.
+**Current state (post-1.0.0, D-079 and D-080).** `cargo audit` (cargo-audit 0.23.0, 1 651
+advisories loaded, 353 crate dependencies scanned) exits 0 with **0 vulnerabilities and 0
+warnings**; `chrono` is no longer in the lockfile or compiled graph after the timestamp migration
+to `time` 0.3.55 in §36. The two historical lockfile advisories were cleared by the `sqlx` 0.9.1
+upgrade in §35: `libsqlite3-sys` now resolves to 0.40.0 and `rsa` is no longer in `Cargo.lock`;
+neither is in the compiled graph. `deny.toml` sets `ignore = []`, and `cargo deny check` exits 0
+(`advisories ok, bans ok, licenses ok, sources ok`) with no advisory ignores.
 
 **Historical Stage 02 record (superseded by §35).** `cargo audit` (cargo-audit 0.23.0, 1 641
 advisories loaded, 265 locked crates scanned) reported two vulnerabilities and one warning. None
@@ -187,9 +187,11 @@ the domain model, not a patch. The audit gate was therefore recorded as **failed
 an accepted risk with a named exit rather than silently ignored.
 
 Post-1.0.0 §35 (D-079) upgraded `sqlx` to 0.9.1 with `runtime-tokio` and
-`tls-rustls-ring-webpki`: `Cargo.lock` resolves `libsqlite3-sys` 0.40.0, `rsa` is absent, and
-`cargo audit` now exits 0 with only the reviewed `chrono` warning. `chrono` remains the single
-reviewed dependency exemption until a later timestamp migration.
+`tls-rustls-ring-webpki`: `Cargo.lock` resolved `libsqlite3-sys` 0.40.0 and dropped `rsa`;
+`cargo audit` then exited 0 with only the reviewed `chrono` warning. Post-1.0.0 §36 (D-080)
+replaced `chrono` with `time` 0.3.55 across the workspace and removed the D-059 advisory ignore:
+`cargo audit` now exits 0 with 0 vulnerabilities and 0 warnings, and `cargo deny check` passes
+with no `advisories.ignore` entries.
 
 ---
 
@@ -693,6 +695,15 @@ lockfile advisory state (`PROJECT_STATUS.md` §35, D-079):
 | Advisory gate | `cargo audit` resolves `libsqlite3-sys` 0.40.0, drops `rsa` from `Cargo.lock`, exits 0 with 0 vulnerabilities and one allowed `chrono` warning; `cargo deny check` exits 0 | **Passed** |
 | Database behaviour is preserved | Migrations, engine, HTTP, security and doctest suites run against the real PostgreSQL container with `KRIDA_TEST_DATABASE_URL`; argon2 randomness is explicitly enabled via its `std` feature | **Passed** — 433 passed, 0 failed, 3 ignored |
 
+Post-1.0.0 timestamp migration from `chrono` to `time` 0.3.55 removed the last advisory
+(`PROJECT_STATUS.md` §36, D-080):
+
+| Test | Method | Result |
+| --- | --- | --- |
+| Advisory and dependency closure | Both lockfiles and the compiled graph contain no `chrono`; `cargo tree -i chrono --target all --edges all` finds no package; `cargo audit` exits 0 with 0 vulnerabilities and 0 warnings; `deny.toml` has `ignore = []` and `cargo deny check` reports `advisories ok, bans ok, licenses ok, sources ok` | **Passed** |
+| Wire format and serde preservation | `krida_core::timestamp` unit tests cover whole/fractional RFC 3339 UTC formatting, offset normalisation, invalid input rejection, filename stamps, backwards-clock elapsed helpers and required/optional serde fields; existing engine/HTTP tests verify events, health, sessions, alerts, CSV exports, cursors and live frames against PostgreSQL | **Passed** — 442 passed, 0 failed, 3 ignored |
+| Certificate dates and scheduling | rcgen certificate validity construction uses `OffsetDateTime`/`date_time_ymd` and `time::Duration`; PKI tests and agent scheduler/link tests pass unchanged | **Passed** |
+
 ### 12.2 Still planned, after Stage 15
 
 - Input fuzzing of device identity parsing and of every filter parameter (Stage 12).
@@ -757,5 +768,4 @@ These are known and explicitly accepted for the current stage.
 | **The request limiter is in-process and per address** | One server per venue is the deployment unit, so a shared counter would be infrastructure the product does not have. It stops a single address flooding any class; it cannot see a caller that rotates addresses, and it resets on restart. The per-email throttle (below) is the per-account control | S12 — re-examine if a multi-node deployment appears |
 | **The login throttle is per-email and in-process** | It stops one account being brute-forced from one server process. It does not stop distributed guessing across many accounts, and it resets on restart | S12 |
 | **Lockout is capped at one hour** | A constant backoff would let an attacker make one guess per window forever, so the wait doubles with each refused attempt: 15 min, 30, 60, then held at the cap. The cap exists because the counter is in memory: an operator locked out for hours would have no recovery short of waiting, and an attacker who can restart the server clears it anyway. A restart being a recovery path is why the cap costs nothing | S12 |
-| **`chrono` is unmaintained (RUSTSEC-2026-0543)** | It is in the compiled graph, has no fixed release, and remains a reviewed `deny.toml` ignore (D-059). `cargo audit` exits 0 with this one allowed warning. The earlier `libsqlite3-sys` and `rsa` lockfile advisories were cleared by the `sqlx` 0.9.1 upgrade in §35 (D-079), which left neither crate vulnerable in the lockfile | later — timestamp migration |
 | **Session rows never expire from the table** | `expires_at` is enforced on every request, so an expired session cannot be used. Nothing deletes the rows yet, so the table grows without bound — a housekeeping gap, not an access-control one | S12 |

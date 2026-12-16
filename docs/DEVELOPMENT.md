@@ -70,7 +70,7 @@ cargo test --workspace
 | Enumerate the real Windows device tree | `cargo run -p krida-agent --example probe` (`KRIDA_PROBE_SECONDS` sets the watch window) |
 | Hardware notification probe (elevated) | `powershell -File scripts/smoke/device-notification-probe.ps1` — see [TESTING_STRATEGY §3.4](TESTING_STRATEGY.md) |
 | Generate docs | `cargo doc --workspace --no-deps --document-private-items` |
-| Dependency advisories | `cargo audit` (passes with the reviewed `chrono` unmaintained warning; see `SECURITY.md` §5.4.1) |
+| Dependency advisories | `cargo audit` (passes with 0 vulnerabilities and 0 warnings; see `SECURITY.md` §5.4.1 and D-080) |
 | Licence and dependency policy | `cargo deny check` (passes since Stage 13; D-059) |
 | Build the agent MSI (needs WiX 3.14 on disk) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\build-agent-msi.ps1 -WixBin <dir> -Version 0.1.0 -OutputDir target\package` |
 | Verify the agent MSI lifecycle (elevated, clean host) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\test-agent-msi.ps1 -MsiPath <msi>` |

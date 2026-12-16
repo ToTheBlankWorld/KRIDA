@@ -25,11 +25,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use krida_core::device::{DeviceCategory, DeviceSnapshot};
 use krida_core::presence::{
     PresenceAction, PresenceSummary, PresenceTiming, PresenceTracker, RemovalReason,
 };
+use krida_core::timestamp;
+use time::OffsetDateTime;
 use tracing::{debug, warn};
 
 use crate::error::PlatformError;
@@ -69,7 +70,7 @@ pub struct MonitorEvent {
     /// The peripheral, as the dashboard will display it.
     pub device: DeviceSnapshot,
     /// When the decision was made.
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     /// Why a removal was decided, when this is a removal.
     pub reason: Option<RemovalReason>,
 }
@@ -108,7 +109,7 @@ pub struct Monitor<S: DeviceSource> {
     /// again, which is bounded by the number of distinct peripherals the
     /// machine has ever had and therefore tiny.
     snapshots: BTreeMap<String, DeviceSnapshot>,
-    last_snapshot_at: Option<DateTime<Utc>>,
+    last_snapshot_at: Option<OffsetDateTime>,
     resync_interval: Duration,
     dropped_notifications: u64,
 }
@@ -125,7 +126,7 @@ impl<S: DeviceSource> Monitor<S> {
         source: S,
         timing: PresenceTiming,
         resync_interval: Duration,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<Self, PlatformError> {
         let mut monitor = Self {
             source,
@@ -149,7 +150,7 @@ impl<S: DeviceSource> Monitor<S> {
     /// # Errors
     ///
     /// As [`Monitor::open`].
-    pub fn with_defaults(source: S, now: DateTime<Utc>) -> Result<Self, PlatformError> {
+    pub fn with_defaults(source: S, now: OffsetDateTime) -> Result<Self, PlatformError> {
         Self::open(
             source,
             PresenceTiming::default(),
@@ -163,7 +164,7 @@ impl<S: DeviceSource> Monitor<S> {
     ///
     /// Never blocks: a caller in an event loop can invoke it every second and
     /// rely on the tracker's clock for the settle windows.
-    pub fn step(&mut self, now: DateTime<Utc>) -> MonitorStep {
+    pub fn step(&mut self, now: OffsetDateTime) -> MonitorStep {
         let mut resync = self
             .last_snapshot_at
             .is_none_or(|last| elapsed(now, last) >= self.resync_interval);
@@ -261,7 +262,7 @@ impl<S: DeviceSource> Monitor<S> {
     fn apply_snapshot(
         &mut self,
         snapshot: &PlatformSnapshot,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Vec<PresenceAction> {
         let previous = std::mem::take(&mut self.inventory);
         let inventory = assemble(&snapshot.devices);
@@ -301,7 +302,7 @@ impl<S: DeviceSource> Monitor<S> {
     fn events_from(
         &mut self,
         actions: Vec<PresenceAction>,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Vec<MonitorEvent> {
         actions
             .into_iter()
@@ -359,16 +360,13 @@ fn view_of(entry: &InventoryEntry) -> DeviceSnapshot {
 }
 
 /// Elapsed time, never negative.
-fn elapsed(now: DateTime<Utc>, since: DateTime<Utc>) -> Duration {
-    now.signed_duration_since(since)
-        .to_std()
-        .unwrap_or_default()
+fn elapsed(now: OffsetDateTime, since: OffsetDateTime) -> Duration {
+    timestamp::elapsed(now, since)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use krida_core::inventory::{
         DeviceProperties, DeviceRecord, PROP_BUS_DESC, PROP_FRIENDLY_NAME, PROP_HARDWARE_IDS,
         PROP_LOCATION_PATHS, PROP_MANUFACTURER, PROP_PARENT,
@@ -376,11 +374,9 @@ mod tests {
 
     use crate::platform::mock::MockDeviceSource;
 
-    fn at(seconds: u64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0)
-            .single()
-            .expect("valid instant")
-            + chrono::Duration::seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
+    fn at(seconds: u64) -> OffsetDateTime {
+        timestamp::parse("2026-01-01T12:00:00Z").expect("valid instant")
+            + time::Duration::seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
     }
 
     fn timing() -> PresenceTiming {

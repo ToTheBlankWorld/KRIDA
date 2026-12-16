@@ -751,7 +751,7 @@ CPU window (the Stage 12 idle window was shorter and is stated with its actual d
 | Test | `cargo test --workspace --features krida-server/integration` | yes |
 | Build | `cargo build --workspace --release` | yes |
 | Advisories | `cargo audit` | yes |
-| Dependency policy | `cargo deny check` | yes — **Passed** since Stage 13 (CDLA allow-listed, chrono reviewed ignore, D-059); since post-1.0.0 §35 `cargo audit` also exits 0 with only the reviewed `chrono` warning |
+| Dependency policy | `cargo deny check` | yes — **Passed** since Stage 13 (CDLA allow-listed, D-059); since post-1.0.0 §36 `deny.toml` has no advisory ignores, `cargo audit` exits 0 with 0 vulnerabilities and 0 warnings, and `cargo deny check` passes (D-080) |
 | Packaging / deployment (Windows, manual) | `scripts/package/build-agent-msi.ps1`, `scripts/package/test-agent-msi.ps1`, `scripts/deploy/test-server-deployment.ps1`, `scripts/deploy/verify-ports.ps1`, backup/restore scripts | outside `cargo test`; require elevation and a clean host; run manually on the reference Windows host (Stage 13 evidence in `PROJECT_STATUS.md` §15) |
 | Frontend typecheck | `pnpm typecheck` | from S07 — **implemented** |
 | Frontend lint | `pnpm lint` | from S07 — **implemented** |
@@ -1124,6 +1124,40 @@ and every caller value remains a bind parameter.
 native PostgreSQL server; no load/performance run was repeated for the dependency upgrade, and the
 existing ignored measurement tests remain ignored. The advisory database state is a snapshot at the
 gate run; a later advisory needs a new audit.
+
+### 6.13 `chrono` to `time` timestamp migration protocol (post-1.0.0)
+
+**Method.** Replace the workspace timestamp crate with `time` 0.3.55 while preserving the wire
+format and database instant semantics. `crates/krida-core/src/timestamp.rs` unit tests pin the
+formatting and parsing contract: whole seconds, millisecond/microsecond/nanosecond `AutoSi`
+precision, explicit non-UTC offsets normalised to `Z`, invalid input rejection, compact export
+filename stamps, elapsed helpers floored at zero when the clock steps backwards, and required and
+optional serde fields round-tripping through RFC 3339. The existing engine, HTTP, agent and
+release suites are then run unchanged against PostgreSQL 16 with `KRIDA_TEST_DATABASE_URL`,
+covering cursor pagination, CSV export, health samples, session timestamps, certificate date
+windows and agent scheduling.
+
+1. **Format and serde parity.** `timestamp::format` emits UTC RFC 3339 with 0, 3, 6 or 9 fractional
+   digits, and every JSON, CSV and cursor path uses it (including raw `json!` values); the library
+   tests assert the bytes, and the HTTP tests assert existing event/export/session contracts.
+2. **Dependency closure.** `Cargo.lock` and `scripts/e2e/agent/Cargo.lock` contain no `chrono`;
+   `cargo tree -i chrono --target all --edges all` reports no matching package, `cargo audit` exits
+   0 with 0 vulnerabilities and 0 warnings, `deny.toml` sets `ignore = []`, and
+   `cargo deny check` reports `advisories ok, bans ok, licenses ok, sources ok`.
+3. **Compile and regression.** `cargo check --workspace --all-targets --features
+   krida-server/integration`, `cargo clippy --workspace --all-targets --features
+   krida-server/integration -- -D warnings`, the full workspace test suite (442 passed, 0 failed,
+   3 ignored), release build, `scripts/e2e/agent` locked check, release script suite and web gate
+   all pass.
+4. **Database and wire compatibility.** No migration or SQL type changes are introduced; the
+   PostgreSQL `timestamptz` columns continue to bind `OffsetDateTime`, and the engine/HTTP suites
+   verify stored and returned instants against real PostgreSQL rows.
+
+**Limitations.** The migration is verified on the debug test build and the release build compiles
+cleanly, but no performance claim is made because no request hot path or query shape changed. The
+wire format remains a hand-written helper whose tests are the contract; PostgreSQL tests still use
+the Docker container over loopback. `cargo audit` and the advisory count are a snapshot of the gate
+run; the existing ignored measurement tests remain ignored.
 
 ---
 

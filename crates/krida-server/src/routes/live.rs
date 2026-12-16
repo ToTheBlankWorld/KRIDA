@@ -6,8 +6,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use krida_core::ids::UserId;
+use krida_core::timestamp;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
@@ -120,7 +120,7 @@ async fn session(
     let hello = json!({
         "type": "hello",
         "user_id": user_id,
-        "server_time": Utc::now(),
+        "server_time": timestamp::format(timestamp::now()),
         "protocol_version": krida_core::meta::PROTOCOL_VERSION,
     });
     if send(&mut socket, &hello).await.is_err() {

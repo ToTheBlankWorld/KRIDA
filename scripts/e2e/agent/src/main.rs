@@ -29,7 +29,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use krida_core::timestamp;
 use krida_agent::config::{
     AgentConfig, CONFIG_FILE_NAME, LoggingConfig, PresenceConfig, ServerConfig,
 };
@@ -293,12 +293,12 @@ impl Harness {
             "action": if plug { "plug" } else { "unplug" },
             "instance_id": record.instance_id,
             "stable_key": serial.map(|serial| format!("serial:{serial}")),
-            "at": Utc::now().to_rfc3339(),
+            "at": timestamp::format(timestamp::now()),
         }))
     }
 
     fn tick(&mut self) {
-        match self.runtime.tick(Utc::now()) {
+        match self.runtime.tick(timestamp::now()) {
             Ok(report) => {
                 self.ticks += 1;
                 self.enqueued += u64::try_from(report.enqueued).unwrap_or(u64::MAX);
@@ -310,11 +310,11 @@ impl Harness {
     }
 
     fn shutdown(mut self) -> serde_json::Value {
-        let outcome = self.runtime.shutdown(Utc::now());
+        let outcome = self.runtime.shutdown(timestamp::now());
         let value = match outcome {
             Ok(summary) => serde_json::json!({
                 "ok": true,
-                "stopped_at": summary.stopped_at.to_rfc3339(),
+                "stopped_at": timestamp::format(summary.stopped_at),
                 "previous_run_crashed": summary.previous_run_crashed,
                 "ticks": summary.counters.ticks,
                 "enqueued": summary.counters.enqueued,
@@ -391,7 +391,7 @@ fn main() {
         .map(|spec| mock_device(&serial_prefix, spec))
         .collect();
     let source = MockDeviceSource::with_devices(devices.clone());
-    let mut runtime = match Runtime::open(source, &config_path, config, Utc::now()) {
+    let mut runtime = match Runtime::open(source, &config_path, config, timestamp::now()) {
         Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("error: {error}");
@@ -421,7 +421,7 @@ fn main() {
             "data_dir": paths.data_dir,
             "config_path": config_path,
             "serial_prefix": serial_prefix,
-            "started_at": Utc::now().to_rfc3339(),
+            "started_at": timestamp::format(timestamp::now()),
             "devices": DEVICE_SPECS.iter().map(|spec| serde_json::json!({
                 "name": spec.name,
                 "category_hint": spec.class,
