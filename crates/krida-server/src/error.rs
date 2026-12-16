@@ -47,6 +47,13 @@ pub enum ApiError {
         /// Safe message.
         message: String,
     },
+    /// A bounded in-process resource is at capacity; retry once it drains.
+    ServiceUnavailable {
+        /// Stable code.
+        code: &'static str,
+        /// Safe message.
+        message: String,
+    },
     /// Something failed that the caller cannot fix.
     Internal(anyhow::Error),
 }
@@ -133,6 +140,13 @@ impl IntoResponse for ApiError {
                     message,
                 },
             ),
+            Self::ServiceUnavailable { code, message } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ApiErrorBody {
+                    code: code.to_owned(),
+                    message,
+                },
+            ),
             Self::Internal(error) => {
                 // The detail is for operators reading logs, not for the client.
                 error!(error = %error, "request failed");
@@ -193,6 +207,17 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body.contains("manage_users"));
+    }
+
+    #[tokio::test]
+    async fn capacity_maps_to_503_with_a_stable_code() {
+        let (status, body) = render(ApiError::ServiceUnavailable {
+            code: "live_ticket_capacity",
+            message: "Too many unredeemed dashboard tickets.".to_owned(),
+        })
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("live_ticket_capacity"), "{body}");
     }
 
     #[tokio::test]

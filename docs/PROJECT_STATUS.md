@@ -849,9 +849,11 @@ The ignored test is still the physical-device-change test of Stage 02; this stag
 
 **Server — live channel (`live.rs`, `routes/live.rs`).**
 
-- `POST /api/v1/auth/ws-ticket` issues a 128-bit ticket (64 hex characters), stores only its SHA-256
+- `POST /api/v1/auth/ws-ticket` issues a 256-bit ticket (64 hex characters), stores only its SHA-256
   digest, and lives 30 s. Redemption removes the entry before checking the clock, so a replay is dead
-  whether or not the real client connected (D-039).
+  whether or not the real client connected (D-039). Issuing beyond 1 024 outstanding tickets answers
+  `503 live_ticket_capacity`; a handshake beyond 64 open sockets answers `503 live_at_capacity` and
+  still consumes its ticket (D-073).
 - `GET /api/v1/ws?ticket=…` upgrades, sends `hello`, then broadcasts `alert.created`, `alert.updated` and
   `resync`. Caps: 1 024 outstanding tickets, 64 open sockets, 256-message broadcast buffer; a lagging
   subscriber is told to resync rather than replayed.
@@ -927,7 +929,7 @@ The full matrix is in `SECURITY.md` §12.1, Stage 07 block. Summary:
 | A missing asset is JSON, not the shell; `POST /` is 405 | **Passed** |
 | Client-side routing is not the authorisation | **Passed** |
 | No token in `localStorage`, no `dangerouslySetInnerHTML` | **Passed** (review) |
-| Ticket/socket caps under concurrent abuse | **Not tested** |
+| Ticket/socket caps under concurrent abuse | **Passed** (post-1.0.0: 1 024-ticket race, 503 refusals, redemption release and replay refusal; 64-socket cap, concurrent refusals, delivery to all 64 sockets and permit release; D-073, §29) |
 
 ### 9.5 Performance
 
@@ -970,8 +972,10 @@ compressed transfer measurement is recorded in §23 while the Stage 07 baseline 
   was 173 KiB. On loopback that is invisible; on venue Wi-Fi it is not (D-040). Recorded as a limitation
   in §12 rather than fixed here, because it was a serving optimisation outside the stage's scope.
   **Resolved post-1.0.0:** dashboard assets now negotiate gzip (D-067, §23).
-- **The ticket and socket caps are code, not measurements.** No load test has driven 1 024 tickets or 64
-  sockets. They are bounds in a `Mutex`-guarded map, not a proven backpressure story.
+- **The ticket and socket caps were code, not measurements (resolved post-1.0.0).** The bounds are still
+  a `Mutex`-guarded map and an atomic counter, not a throughput claim; the 1 024-ticket and 64-socket
+  bounds, their 503 refusals and slot/permit release are now driven through the real HTTP and socket
+  paths (D-073, §29).
 - **First paint is measured on loopback only**, in headless Chromium, against the debug server. No venue
   laptop, no Wi-Fi, no five-year-old hardware.
 - **Chromium only.** Firefox and Safari/WebKit were not exercised; the app uses no browser-specific API,
@@ -1607,7 +1611,8 @@ linear scan in the hundreds of nanoseconds does not need one.
 - **The CI workflow is still blocked** — the push token lacks `workflow` scope, so every gate above ran locally
   and the new scans run only when someone runs `cargo test`.
 - **`cargo deny check` has still not run** against the grown dependency tree.
-- **The live channel's caps were not driven under load** (1 024 tickets / 64 sockets), unchanged from §12.8.
+- **The live channel's caps were not driven in Stage 11 (resolved post-1.0.0).** The 1 024-ticket and
+  64-socket caps are now exercised through the real HTTP and socket paths (D-073, §29).
 - **A rewritten exported CSV is still not driven in a browser**, unchanged from §12.8.
 
 ---
@@ -1712,7 +1717,9 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
 - **A dropped TCP connection while the server stays healthy**, and a WebSocket ticket redemption
   interrupted by reconnect.
 - **Database failure during a maintenance sweep** — only stop/restart during active ingestion ran.
-- **Live-channel caps under load** — 1 024 tickets / 64 concurrent sockets still not driven.
+- **Live-channel caps were not driven in Stage 12 (resolved post-1.0.0)** — the 1 024-ticket and
+  64-socket bounds are exercised by integration tests (D-073, §29), though not together with simulated
+  agent ingestion.
 - **Dashboard list/alert latency under concurrent Stage 12 load** — earlier single-client debug figures
   remain the only measurements.
 - **Physical device unplug/replug** — mock source only, unchanged from Stage 02.
@@ -2238,8 +2245,11 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     uses no browser-specific API, but that is an argument rather than a test (§9.7).
 26. **Narrower than 1024 px is untested.** The shell is designed for a venue console; the queue's
     horizontal scroll at 1024 px was deliberately verified, but no phone or tablet layout exists.
-27. **The live channel's caps are code, not measurements.** No run has driven 1 024 outstanding tickets
-    or 64 concurrent sockets, so the bounds are unproven under abuse (§9.7).
+27. **The live channel's caps are verified at their bounds (resolved post-1.0.0).** The 1 024-ticket
+    cap, the concurrent last-slot race, the 503 `live_ticket_capacity` refusal, the 64-socket cap, the
+    503 `live_at_capacity` refusal, delivery to all 64 sockets and slot/permit release are driven
+    through the real HTTP and WebSocket paths (D-073, §29). The run is loopback, server-side and does
+    not combine the caps with simulated agent ingestion.
 28. **Alert rules are editable, and the disconnection policy is the only venue-wide setting.** There is no
     screen for anything else — user management, retention windows and agent enrolment all remain
     environment variables or CLI commands (`krida-server init`, `krida-cli`).
@@ -2365,7 +2375,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
-| Live channel caps under load (64 sockets, 1 024 tickets) | Low - bounds exist, not driven | post-1.0.0 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
@@ -2421,7 +2430,8 @@ Closed post-1.0.0: static asset compression (`Content-Encoding: gzip` for marked
 expiry (D-069) was removed and verified in §25. Outbox compaction (D-070) was removed and verified in
 §26. Concurrent asset assignment and concurrent session start on one PC were removed and verified in §27
 (D-071). `fleet.changed` delivery on a subscribed socket was removed and verified in §28 (D-072). The
-dashboard refresh and accessibility audit are recorded in §22.
+live-channel 64-socket and 1 024-ticket caps and their release behaviour were removed and verified in
+§29 (D-073). The dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2442,9 +2452,10 @@ next work is the highest-impact open items in §19, in this order:
 4. **Product gaps that affect daily operation:** dashboard user/token administration, self-service
    password change (D-068, §24), server-driven credential expiry (D-069, §25) and outbox compaction
    (D-070, §26) were completed post-1.0.0; the concurrent asset-assignment and session-start races are
-   now verified (D-071, §27), `fleet.changed` delivery reaches a subscribed socket (§28, D-072), and the
-   remaining gaps are the measurement gaps listed in §19. (Static asset compression was completed
-   post-1.0.0 — D-067, §23.)
+   now verified (D-071, §27), `fleet.changed` delivery reaches a subscribed socket (§28, D-072), the
+   live-channel ticket and socket caps are verified at their bounds (§29, D-073), and the remaining
+   gaps are the measurement gaps listed in §19. (Static asset compression was completed post-1.0.0 —
+   D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2891,7 +2902,7 @@ Decision record: D-072.*
 | Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
 | `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and test source decode cleanly |
 | Second live browser tab receiving `fleet.changed` | **Not tested** | The server-side socket round trip is covered; React Query cache invalidation on receipt rests on `web/src/lib/api/live.test.ts` and code review |
-| Live channel caps under load (64 sockets, 1 024 tickets) | **Not tested** | Still an open §19 item |
+| Live channel caps under load (64 sockets, 1 024 tickets) | **Not tested** (at §28; closed post-1.0.0 by D-073 and verified in §29) | Was an open §19 item during §28 |
 | Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
 
 ### Known limitations
@@ -2900,6 +2911,78 @@ Decision record: D-072.*
   with the right scope and delivered to a subscriber, not that a React screen visibly updates.
 - Only one publisher per scope is driven (asset register and assign, session start, policy change, PC
   revoke); the remaining routes call the same `announce_fleet` helper with the same static scope.
-- Live-channel socket and ticket caps under load remain untested and stay in §19.
+- Live-channel socket and ticket caps under load remained untested in §28 and stayed in §19; both are
+  now verified at their bounds in §29 (D-073).
 - No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
   triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 29. Post-1.0.0 live-channel capacity: 1 024-ticket and 64-socket bounds (2026-12-16)
+
+*Not a new stage: closes the §19 "Live channel caps under load (64 sockets, 1 024 tickets)" item. Two
+integration tests drive both configured bounds through the real HTTP router and WebSocket upgrade, and
+an over-cap ticket request now returns a typed `503 live_ticket_capacity` instead of a generic `500`.
+No schema, protocol frame, route permission, configuration knob or dependency changed; the only HTTP
+contract change is that over-cap ticket issuance now answers `503 live_ticket_capacity` instead of a
+generic `500`. Decision record: D-073.*
+
+### What changed
+
+- **Typed capacity refusal.** `crates/krida-server/src/live.rs` gains `TicketError { Capacity,
+  Poisoned, Entropy }`; `issue_ticket` returns `TicketError::Capacity` when 1 024 tickets are still
+  live. `crates/krida-server/src/error.rs` adds `ApiError::ServiceUnavailable`, rendered as HTTP `503`
+  with a stable code and safe message; `routes/live.rs` maps `TicketError::Capacity` to
+  `503 live_ticket_capacity` and leaves lock/entropy failures as `500 internal_error`. The socket cap
+  refusal remains `503 live_at_capacity`.
+- **Ticket-cap test.** `the_live_ticket_cap_is_enforced_and_released` in
+  `crates/krida-server/tests/http.rs` seeds 1 023 tickets inside one TTL window, races four concurrent
+  `POST /api/v1/auth/ws-ticket` requests for the first 1 024th slot (one `200`, three
+  `503 live_ticket_capacity`), confirms a further request is `503`, redeems the admitted ticket on a
+  real socket and consumes `hello`, confirms replaying it while saturated returns `401`, confirms a
+  redemption frees one slot and the next issuance succeeds, then refills the slot and confirms the cap
+  applies again. Closing the socket is observed returning `connection_count()` to zero.
+- **Socket-cap test.** `the_live_socket_cap_is_enforced_and_released` opens 64 real ticketed sockets,
+  consumes each `hello`, asserts the count is 64, attempts four concurrent extra handshakes and checks
+  each returns `503 live_at_capacity` without changing the count, publishes a policy change and
+  asserts all 64 sockets receive the exact `fleet.changed` / `settings` frame, closes one socket and
+  observes its permit released and a replacement admitted on a fresh ticket, then closes all and
+  observes the count return to zero.
+- **Docs.** `DECISIONS.md` (D-073), `TESTING_STRATEGY.md` (§5.12 limitation and new §6.7),
+  `SECURITY.md` (Stage 07/08 socket-cap rows), `ARCHITECTURE.md` (socket contract refusal codes),
+  `PERFORMANCE.md` (§7 limitation), and this status document (§9.2 256-bit correction, §9.4, §9.7,
+  §13.7, §14.7, §18 limitation 27, §19, §20, §28 closure note, §29). The §19 row was removed.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted live-cap tests | **Passed** — 2 passed per run, three consecutive runs | `cargo test -p krida-server --features integration --test http the_live_` with `KRIDA_TEST_DATABASE_URL`; about 1.9–2.1 s per run |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 413 passed, 0 failed, 3 ignored | 119 agent (1 ignored), 124 core, 93 server unit (up from 92; 2 ignored), 18 engine, 53 http (up from 51), 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and source decode cleanly |
+| 64 sockets or 1 024 tickets combined with simulated-agent load | **Not tested** | The tests drive the bounds over loopback without concurrent agent ingestion; §19 still tracks dashboard/live-channel latency under fleet load |
+| Browser rendering of the ticket or socket capacity refusal | **Not tested** | Server-side status and JSON codes are asserted; no browser run forced a full channel |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The tests run on the debug build over loopback against server-side sockets, not a browser; they prove
+  the server bounds, refusal codes, delivery to all 64 sockets and release, not end-to-end UI handling.
+- 1 023 tickets are seeded directly through `LiveHub::issue_ticket` rather than 1 024 HTTP calls so the
+  set stays inside one 30-second TTL window; the last-slot issuance race, refusal, ticket redemption
+  and subsequent issuance all traverse the real HTTP route and socket upgrade.
+- An over-cap handshake consumes its single-use ticket before the connection permit check; the client
+  must request a fresh ticket after `live_at_capacity`.
+- Sustained churn beyond one close-and-replace cycle, and latency at a full channel, were not measured.
+- Internal API change: `LiveHub::issue_ticket` now returns `Result<(String, u64), TicketError>` instead
+  of `anyhow::Result`, and `ApiError` has a `ServiceUnavailable` variant; no new dependency was added
+  and `Cargo.lock` is unchanged.
+- The three pre-existing ignored tests and the triaged `cargo audit` advisories are unchanged by this
+  scope.

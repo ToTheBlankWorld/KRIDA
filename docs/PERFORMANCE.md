@@ -232,7 +232,8 @@ the device enumeration path. The one-hour window therefore remains open and is r
 - A dropped TCP connection while the server process stays healthy, and a socket reconnect while a ticket
   is being redeemed.
 - Database failure during a maintenance sweep; only a database stop/start during active ingestion ran.
-- 1 024 simultaneous WebSocket tickets or 64 concurrent dashboard sockets under load.
+- 1 024 simultaneous WebSocket tickets or 64 concurrent dashboard sockets together with simulated-agent
+  load; the caps alone are correctness-tested (`TESTING_STRATEGY.md` §6.7).
 - Dashboard list latency and alert delivery under concurrent Stage 12 load; earlier single-client debug
   measurements remain the only figures.
 - Physical hardware device unplug/replug (unchanged; mock source only).

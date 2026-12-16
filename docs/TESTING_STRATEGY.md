@@ -736,7 +736,8 @@ against the simulator summary. Full numbers, hardware, build profile and caveats
 | Soak (30 agents, 600 s) | See PERFORMANCE.md §5; no growth or loss recorded in the run |
 
 **What it does not measure.** A real 100-PC LAN or Wi-Fi; a dropped TCP connection with the server healthy;
-a database outage during a maintenance sweep specifically; 1 024 tickets / 64 sockets under load; and a full
+a database outage during a maintenance sweep specifically; the live-channel caps together with agent
+load (the caps alone are driven in §6.7); and a full
 one-hour idle CPU window (the Stage 12 idle window was shorter and is stated with its actual duration).
 
 ---
@@ -924,8 +925,40 @@ The client's `liveMessageSchema` parse is already pinned by `web/src/lib/api/liv
 covers the server delivery half through the real socket, router and database.
 
 **Limitations.** This is a server-side socket test, not a second browser tab: it does not observe React
-Query cache invalidation in a live UI. The channel's 64-socket and 1 024-ticket caps under load remain
-**Not tested**.
+Query cache invalidation in a live UI. The channel's 64-socket and 1 024-ticket caps are driven separately
+in §6.7.
+
+### 6.7 Live-channel capacity protocol (post-1.0.0)
+
+**Method.** Two real-PostgreSQL HTTP integration tests in `crates/krida-server/tests/http.rs` drive the
+configured bounds through the product router and real WebSocket upgrades on an ephemeral loopback port.
+
+1. **Ticket cap at 1 024.** `the_live_ticket_cap_is_enforced_and_released` seeds 1 023 tickets directly
+   through `state.live.issue_ticket` inside one 30-second TTL window, then sends four concurrent
+   `POST /api/v1/auth/ws-ticket` requests for the last slot. Exactly one returns `200` with a 64-hex
+   ticket and the other three return `503` with `code = "live_ticket_capacity"`; a further request is
+   also `503`. It redeems the admitted ticket on a real socket and consumes `hello`; replaying that
+   ticket while the store is still saturated returns `401`, a fresh issuance then succeeds because the
+   redemption freed one slot, and the next issuance is `503` again. The socket is closed and
+   `connection_count` is observed returning to zero.
+2. **Socket cap at 64.** `the_live_socket_cap_is_enforced_and_released` issues a ticket per socket,
+   opens 64 real WebSocket connections, consumes each `hello`, and asserts `connection_count() == 64`.
+   Four tickets are issued and four concurrent handshakes are attempted; all four are refused with
+   `503` and `code = "live_at_capacity"`, and the count stays 64. A policy update then delivers the
+   exact `{"type":"fleet.changed","scope":"settings"}` frame to every one of the 64 sockets, proving
+   they are subscribed and not merely counted. Closing one socket is observed releasing its permit
+   (`connection_count() == 63`); a fresh ticket opens a replacement, and closing all sockets returns
+   the count to zero.
+
+The permit-release helper polls `LiveHub::connection_count()` every 10 ms with a five-second timeout,
+so a missing release or a leaked permit fails rather than hanging. Each frame read is bounded by the
+five-second `next_message` timeout.
+
+**Limitations.** The tests run on a debug build over loopback against server-side clients, not a browser.
+They drive the bounds themselves, not simultaneously with simulated agent ingestion; sustained churn
+beyond one close-and-replace cycle was not measured, and latency under a full channel was not timed.
+An over-cap handshake still consumes its single-use ticket by design, so the client must request a new
+ticket after a `live_at_capacity` refusal.
 
 ---
 

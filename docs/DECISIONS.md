@@ -2103,7 +2103,8 @@ lock or index were removed.
   the other backends and on the expected SQL text. If the observation role cannot inspect other
   sessions, the query must move to `pg_locks`.
 - *Negative:* two operators ending one session at once, and the live-channel/socket races, remain
-  untested; these tests cover only the two §19 items.
+  untested by this decision; the live-channel caps were subsequently driven by D-073. These tests cover
+  only the two §19 items.
 - *Tested:* `concurrent_assignments_of_one_peripheral_are_serialised` and
   `concurrent_session_starts_on_one_pc_leave_one_active_session`; `TESTING_STRATEGY.md` §6.5 and
   `PROJECT_STATUS.md` §27 record the gate.
@@ -2145,8 +2146,64 @@ item recorded that no test drove a subscribed socket through a `fleet.changed` m
   an error path without relying on a timeout.
 - *Negative:* the test still does not watch a second browser tab, so React Query invalidation on frame
   receipt remains covered only by the client unit test and code review.
-- *Negative:* live-channel socket/ticket caps under load remain untested in §19.
+- *Negative:* live-channel socket/ticket caps under load remained untested in §19 when this was written;
+  D-073 closed that item.
 - *Tested:* `fleet_changes_reach_a_subscribed_dashboard_socket`; `TESTING_STRATEGY.md` §6.6 and
   `PROJECT_STATUS.md` §28 record the gate.
 - *Revisit if:* a second dashboard browser scenario is added to the automated end-to-end harness, or
   if `fleet.changed` gains a payload that needs contract assertions beyond `type` and `scope`.
+
+---
+
+## D-073: Live-channel ticket and socket caps are enforced with stable 503 refusals and verified at their bounds
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** Stage 07 bounded the live channel at 1 024 outstanding tickets and 64 open sockets and
+wrote those bounds into `LiveHub`, but no test drove either bound. `issue_ticket` returned an untyped
+`anyhow::Error`, so `POST /api/v1/auth/ws-ticket` mapped a full ticket store to `500 internal_error`
+along with entropy and lock failures, conflating capacity with a server defect. The §19 open item
+recorded the caps as unverified bounds.
+
+**Decision.**
+
+- Give ticket issuance a typed `TicketError { Capacity, Poisoned, Entropy }` and add
+  `ApiError::ServiceUnavailable`, mapped to HTTP `503` with the stable code
+  `live_ticket_capacity` and a safe message; lock and entropy failures remain `500 internal_error`.
+  The existing socket-cap refusal stays `503 live_at_capacity`.
+- Drive the ticket bound through the real router and WebSocket upgrade in
+  `the_live_ticket_cap_is_enforced_and_released`: seed 1 023 tickets directly inside one 30-second TTL
+  window, race four `POST /api/v1/auth/ws-ticket` requests for the last slot, assert one `200` and three
+  `503 live_ticket_capacity`, redeem the admitted ticket on a real socket, verify replay returns `401`
+  while saturated, verify redemption frees one slot and the next issuance succeeds, then refill and
+  verify `503` again.
+- Drive the socket bound in `the_live_socket_cap_is_enforced_and_released`: open 64 real ticketed
+  sockets, consume each `hello`, attempt four concurrent extra handshakes and assert all are refused
+  with `503 live_at_capacity` without changing the connection count, deliver `fleet.changed` to all 64
+  sockets, close one and verify its permit is released and a replacement connects, then close all and
+  verify the count returns to zero.
+- Keep the over-cap handshake consuming its single-use ticket (ticket redemption still precedes the
+  connection permit check); the tests request fresh tickets after refusals, and the documentation
+  records the client obligation. No schema, protocol frame, route permission, configuration or
+  dependency changes; the only HTTP contract change is that over-cap ticket issuance becomes
+  `503 live_ticket_capacity` instead of `500 internal_error`.
+
+**Consequences.**
+
+- *Positive:* capacity is now distinguishable from a server fault with a stable `503` code and safe
+  message, and both bounds, their refusal paths and their release paths are exercised through real
+  HTTP/WebSocket upgrades against PostgreSQL.
+- *Positive:* replay semantics remain `401` even while the ticket store is saturated, and delivery to
+  all 64 sockets proves they are subscribed rather than merely counted.
+- *Negative:* the tests run on a debug build over loopback with server-side clients and do not combine
+  the caps with simulated-agent ingestion; sustained churn and latency at a full channel remain
+  unmeasured.
+- *Negative:* 1 023 tickets are seeded directly through `LiveHub::issue_ticket` rather than over HTTP to
+  keep all tickets inside one TTL window; the last-slot race, refusal, redemption and downstream
+  issuance all traverse the HTTP route.
+- *Tested:* `capacity_maps_to_503_with_a_stable_code`,
+  `the_live_ticket_cap_is_enforced_and_released`,
+  `the_live_socket_cap_is_enforced_and_released`; `TESTING_STRATEGY.md` §6.7 and
+  `PROJECT_STATUS.md` §29 record the gate.
+- *Revisit if:* the ticket TTL or caps change, the channel gains a shared/distributed store, or an
+  integration test starts driving browser clients alongside agent load.

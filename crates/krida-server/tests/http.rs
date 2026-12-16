@@ -1503,6 +1503,36 @@ async fn ticket(app: &axum::Router, cookie: &str) -> String {
     body["ticket"].as_str().expect("ticket").to_owned()
 }
 
+async fn wait_for_connections(hub: &krida_server::live::LiveHub, expected: usize) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while hub.connection_count() != expected {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "expected {expected} live connections, saw {}",
+            hub.connection_count()
+        )
+    });
+}
+
+fn assert_capacity_refusal(error: tokio_tungstenite::tungstenite::Error) {
+    match error {
+        tokio_tungstenite::tungstenite::Error::Http(response) => {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = response
+                .body()
+                .as_deref()
+                .expect("a capacity refusal carries a JSON body");
+            let value: Value = serde_json::from_slice(body).expect("refusal is JSON");
+            assert_eq!(value["code"], "live_at_capacity", "{value}");
+        }
+        other => panic!("expected an HTTP 503 refusal, got {other:?}"),
+    }
+}
+
 fn unknown_event(id: &str, pc_id: &str, key: &str) -> Value {
     json!({
         "event_id": id,
@@ -1555,6 +1585,202 @@ async fn a_live_ticket_is_required_and_single_use() {
     let _ = socket
         .send(tokio_tungstenite::tungstenite::Message::Close(None))
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_live_ticket_cap_is_enforced_and_released() {
+    use futures_util::SinkExt as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    // Fill to one below the cap directly so every ticket is issued inside one
+    // TTL window; issuing all 1 024 over HTTP could let the oldest expire during
+    // a slow run and make the cap assertion flaky.
+    let mut newest = String::new();
+    for _ in 0..(krida_server::live::MAX_TICKETS - 1) {
+        let (secret, ttl) = harness
+            .state
+            .live
+            .issue_ticket(krida_core::ids::UserId::new())
+            .expect("a ticket below the cap");
+        assert!(ttl > 0);
+        newest = secret;
+    }
+
+    // Four callers race on separate worker threads for the last slot: exactly
+    // one is admitted and the rest receive the stable capacity refusal.
+    let attempts: Vec<_> = (0..4)
+        .map(|_| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            tokio::spawn(async move {
+                send(&app, "POST", "/api/v1/auth/ws-ticket", Some(&cookie), None).await
+            })
+        })
+        .collect();
+    let mut admitted = 0;
+    for attempt in attempts {
+        let (status, body, _) = attempt.await.expect("ticket issuance task");
+        match status {
+            StatusCode::OK => {
+                admitted += 1;
+                newest = body["ticket"].as_str().expect("ticket").to_owned();
+            }
+            StatusCode::SERVICE_UNAVAILABLE => {
+                assert_eq!(body["code"], "live_ticket_capacity", "{body}");
+            }
+            other => panic!("unexpected ticket response {other}: {body}"),
+        }
+    }
+    assert_eq!(admitted, 1, "exactly one ticket fits the last slot");
+
+    let (status, body, _) = send(&app, "POST", "/api/v1/auth/ws-ticket", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "live_ticket_capacity", "{body}");
+
+    // Redeeming one ticket frees exactly one slot, and the cap applies again
+    // once that slot is refilled.
+    let addr = serve(app.clone()).await;
+    let mut socket = connect_live(addr, &newest).await.expect("redeem newest");
+    assert_eq!(next_message(&mut socket).await["type"], "hello");
+
+    // Replaying the redeemed ticket while the cap is saturated is still a
+    // single-use refusal, not a capacity refusal.
+    let replay = match connect_live(addr, &newest).await {
+        Ok(_) => panic!("a redeemed ticket must not open a second socket"),
+        Err(error) => error,
+    };
+    match replay {
+        tokio_tungstenite::tungstenite::Error::Http(response) => {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        other => panic!("expected an HTTP 401 replay refusal, got {other:?}"),
+    }
+
+    let (status, body, _) = send(&app, "POST", "/api/v1/auth/ws-ticket", Some(&cookie), None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a redemption frees one ticket slot: {body}"
+    );
+    assert!(body["ticket"].as_str().expect("ticket").len() >= 64);
+
+    let (status, body, _) = send(&app, "POST", "/api/v1/auth/ws-ticket", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["code"], "live_ticket_capacity", "{body}");
+
+    let _ = socket
+        .send(tokio_tungstenite::tungstenite::Message::Close(None))
+        .await;
+    wait_for_connections(&harness.state.live, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_live_socket_cap_is_enforced_and_released() {
+    use futures_util::SinkExt as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let addr = serve(app.clone()).await;
+
+    let mut sockets = Vec::with_capacity(krida_server::live::MAX_CONNECTIONS);
+    for index in 0..krida_server::live::MAX_CONNECTIONS {
+        let presented = ticket(&app, &cookie).await;
+        let mut socket = match connect_live(addr, &presented).await {
+            Ok(socket) => socket,
+            Err(error) => panic!("socket {index} below the cap was refused: {error}"),
+        };
+        assert_eq!(next_message(&mut socket).await["type"], "hello");
+        sockets.push(socket);
+    }
+    assert_eq!(
+        harness.state.live.connection_count(),
+        krida_server::live::MAX_CONNECTIONS
+    );
+
+    // Concurrent handshakes past the bound are refused with a stable capacity
+    // code, and none of them disturbs the open sockets.
+    let refused_tickets = [
+        ticket(&app, &cookie).await,
+        ticket(&app, &cookie).await,
+        ticket(&app, &cookie).await,
+        ticket(&app, &cookie).await,
+    ];
+    let refused = futures_util::future::join_all(
+        refused_tickets
+            .iter()
+            .map(|presented| connect_live(addr, presented)),
+    )
+    .await;
+    for attempt in refused {
+        match attempt {
+            Ok(_) => panic!("a socket above the cap must be refused"),
+            Err(error) => assert_capacity_refusal(error),
+        }
+    }
+    assert_eq!(
+        harness.state.live.connection_count(),
+        krida_server::live::MAX_CONNECTIONS
+    );
+
+    // The sockets at the cap are still subscribed, not merely counted.
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/settings/policy",
+        Some(&cookie),
+        Some(json!({
+            "enabled": true,
+            "warning_after_secs": 90,
+            "grace_secs": 180
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "policy update failed: {body}");
+    for socket in &mut sockets {
+        let changed = next_message(socket).await;
+        assert_eq!(
+            changed,
+            json!({ "type": "fleet.changed", "scope": "settings" }),
+            "{changed}"
+        );
+    }
+
+    // Closing one socket frees its permit and lets a new connection in.
+    let mut closing = sockets.pop().expect("a full set of sockets");
+    closing
+        .send(tokio_tungstenite::tungstenite::Message::Close(None))
+        .await
+        .expect("send close");
+    drop(closing);
+    wait_for_connections(&harness.state.live, krida_server::live::MAX_CONNECTIONS - 1).await;
+
+    let replacement_ticket = ticket(&app, &cookie).await;
+    let mut replacement = connect_live(addr, &replacement_ticket)
+        .await
+        .expect("a freed permit admits a new socket");
+    assert_eq!(next_message(&mut replacement).await["type"], "hello");
+    assert_eq!(
+        harness.state.live.connection_count(),
+        krida_server::live::MAX_CONNECTIONS
+    );
+    sockets.push(replacement);
+
+    for mut socket in sockets {
+        let _ = socket
+            .send(tokio_tungstenite::tungstenite::Message::Close(None))
+            .await;
+    }
+    wait_for_connections(&harness.state.live, 0).await;
 }
 
 #[tokio::test]

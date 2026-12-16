@@ -15,7 +15,7 @@ use tracing::{debug, warn};
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
-use crate::live::LiveEvent;
+use crate::live::{LiveEvent, TicketError};
 use crate::state::AppState;
 
 /// Routes for this module.
@@ -33,7 +33,13 @@ async fn issue_ticket(
     let (ticket, expires_in) = state
         .live
         .issue_ticket(user.id)
-        .map_err(ApiError::Internal)?;
+        .map_err(|error| match error {
+            TicketError::Capacity => ApiError::ServiceUnavailable {
+                code: "live_ticket_capacity",
+                message: "Too many unredeemed dashboard tickets.".to_owned(),
+            },
+            other => ApiError::Internal(other.into()),
+        })?;
     Ok(Json(json!({
         "ticket": ticket,
         "expires_in_secs": expires_in,

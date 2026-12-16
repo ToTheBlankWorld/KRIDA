@@ -50,6 +50,20 @@ pub const MAX_CONNECTIONS: usize = 64;
 /// every issue.
 pub const MAX_TICKETS: usize = 1024;
 
+/// Why a live ticket could not be issued.
+#[derive(Debug, thiserror::Error)]
+pub enum TicketError {
+    /// The outstanding-ticket cap is full.
+    #[error("too many outstanding live tickets")]
+    Capacity,
+    /// The ticket store lock is poisoned.
+    #[error("live ticket store is poisoned")]
+    Poisoned,
+    /// Entropy is unavailable, which indicates a broken host rather than load.
+    #[error(transparent)]
+    Entropy(#[from] anyhow::Error),
+}
+
 /// Buffer of live messages a slow socket may fall behind.
 ///
 /// A lagging client is told to resynchronise rather than replaying the gap: the
@@ -191,18 +205,16 @@ impl LiveHub {
     ///
     /// # Errors
     ///
-    /// Returns an error when entropy is unavailable or the ticket map is
-    /// poisoned, both of which indicate a broken process rather than bad input.
-    pub fn issue_ticket(&self, user: UserId) -> anyhow::Result<(String, u64)> {
+    /// Returns [`TicketError::Capacity`] while [`MAX_TICKETS`] unredeemed
+    /// tickets are still live. Entropy and lock failures indicate a broken
+    /// process rather than bad input.
+    pub fn issue_ticket(&self, user: UserId) -> Result<(String, u64), TicketError> {
         let (secret, digest) = generate_secret()?;
         let now = Instant::now();
-        let mut tickets = self
-            .tickets
-            .lock()
-            .map_err(|_| anyhow::anyhow!("live ticket store is poisoned"))?;
+        let mut tickets = self.tickets.lock().map_err(|_| TicketError::Poisoned)?;
         tickets.retain(|_, ticket| ticket.expires > now);
         if tickets.len() >= MAX_TICKETS {
-            anyhow::bail!("too many outstanding live tickets");
+            return Err(TicketError::Capacity);
         }
         tickets.insert(
             digest,
