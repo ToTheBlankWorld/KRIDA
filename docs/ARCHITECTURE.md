@@ -175,7 +175,11 @@ and crashes are safe. `redb` was chosen over SQLite in Stage 03 (D-023): the SQL
 with an open advisory into the lockfile and into the same `links` slot `sqlx` needs. The outbox is
 size-capped (default 50 000 events / 30 days) with FIFO eviction of the oldest *low-value* telemetry
 first, and a hard stop on eviction of security events — those are never silently dropped; if the cap is
-reached the agent reports `outbox_overflow` in its health sample instead (D-027).
+reached the agent reports `outbox_overflow` in its health sample instead (D-027). `redb` keeps freed
+pages, so the runtime asks the outbox to compact at startup and hourly when the file is at least 4 MiB
+and `redb` reports more than twice the stored payload plus 512 KiB of fragmented or free space (D-070).
+Compaction runs between transport polls, preserves queued events and returns the file towards its
+layout floor after a backlog drains; a small or mostly live file is left untouched.
 
 **Health sample.** Every `health.sample_secs` the agent writes `health.json` atomically: CPU, memory,
 per-disk free space, uptime, OS name and version, host name, agent version, device count, outbox depth

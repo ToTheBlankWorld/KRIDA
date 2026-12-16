@@ -843,6 +843,32 @@ pre-expiry agent against a changed server ceiling; the server expiry path is cov
 integration layers above, not by a physical service restart. Clock skew is tested as a pure function plus
 the server-timestamp SQL lookup, not by changing the host clock.
 
+### 6.4 Outbox compaction protocol (post-1.0.0)
+
+**Method.** Three unit tests pin the storage behaviour and the runtime schedule:
+
+1. **Reclaim and preserve.** `outbox::tests::compaction_reclaims_space_after_acknowledgement_and_keeps_remaining_events`
+   opens a temporary `redb` outbox, enqueues 32 events carrying a 48 000-byte device name to push the
+   file above the 4 MiB check floor, and asserts `compact_if_needed()` returns `None` while the file is
+   mostly live. It acknowledges the first 31 events, asserts the sparse file is compacted with
+   `report.compacted`, `after_bytes < before_bytes / 2` and `after_bytes < 4 MiB`, checks the surviving
+   event and the next sequence number, and reopens the database to prove the remaining queue and sequence
+   continuity survive compaction.
+2. **Skip small files.** `outbox::tests::compaction_does_nothing_for_a_small_outbox` enqueues one event
+   and asserts `compact_if_needed()` returns `None` with the event still present, so the startup check
+   does not rewrite `redb`'s fixed layout.
+3. **Runtime schedule.** `service::tests::the_runtime_compacts_a_sparse_outbox_on_its_first_tick` prepares
+   a grown, drained outbox, opens `Runtime`, asserts the first tick increments `Counters::compactions`
+   and shrinks the file by more than half while preserving the remaining event and the startup event,
+   then asserts a second tick one second later does not compact again because the hourly timer is not
+   due.
+
+**Limitations.** The tests run on the debug build and a temporary file, not at the full 50 000-event cap;
+the threshold is based on `redb`'s reported stored and fragmented bytes plus a 4 MiB minimum file size.
+Compaction pause at cap and behaviour on a real venue disk are **Not tested**. The existing
+`outbox_write_throughput` ignored measurement remains the reference for write cost and on-disk bytes per
+event.
+
 ---
 
 ## 7. Test data

@@ -22,6 +22,17 @@
 //! nothing but security events queued, the outbox reports an overflow and keeps
 //! them, so the condition reaches the operator through the health snapshot and,
 //! later, the heartbeat.
+//!
+//! ## Compaction
+//!
+//! `redb` grows its file in geometric steps and keeps freed pages for reuse,
+//! so a queue that filled once keeps its high-water file size until compacted.
+//! The runtime asks the outbox to compact when the file is at least 4 MiB and
+//! `redb` reports more than twice the stored payload plus 512 KiB of fragmented
+//! or free space. The floor and slack absorb `redb`'s fixed file metadata and
+//! geometric growth, so a queue near its cap is not rewritten repeatedly.
+//! Compaction moves pages down and truncates free tail space; it needs
+//! exclusive database access, so the runtime calls it between transport polls.
 
 use std::fmt;
 use std::fs;
@@ -39,6 +50,12 @@ use crate::error::AgentError;
 
 /// Monotonic sequence → encoded event.
 const EVENTS: TableDefinition<'_, u64, &'static [u8]> = TableDefinition::new("events");
+
+/// Smallest file the runtime considers worth compacting. A freshly created
+/// outbox is already about 1.5 MiB because of `redb`'s metadata.
+const COMPACT_MIN_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Allowance for `redb` page fragmentation and metadata.
+const COMPACT_SLACK_BYTES: u64 = 512 * 1024;
 
 /// One event waiting for delivery.
 ///
@@ -149,6 +166,17 @@ impl EvictionReport {
     pub const fn changed(self) -> bool {
         self.evicted > 0 || self.corrupt > 0
     }
+}
+
+/// What a compaction did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactionReport {
+    /// File size before compaction.
+    pub before_bytes: u64,
+    /// File size after compaction.
+    pub after_bytes: u64,
+    /// Whether `redb` performed a compaction pass.
+    pub compacted: bool,
 }
 
 /// The durable queue.
@@ -444,6 +472,79 @@ impl Outbox {
         Ok(report)
     }
 
+    /// Compacts the database file unconditionally.
+    ///
+    /// `redb` 2.6.4 compaction requires exclusive access to the database, hence
+    /// `&mut self`; the runtime calls it between transport polls when no read
+    /// or write transaction is open. It moves pages towards the start of the
+    /// file and truncates trailing free space.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Storage`] when the file size cannot be read or
+    /// `redb` cannot compact the file.
+    pub fn compact(&mut self) -> Result<CompactionReport, AgentError> {
+        let before_bytes = self.file_bytes()?;
+        let compacted = self
+            .db
+            .compact()
+            .map_err(|error| AgentError::Storage(format!("cannot compact outbox: {error}")))?;
+        let after_bytes = self.file_bytes()?;
+        Ok(CompactionReport {
+            before_bytes,
+            after_bytes,
+            compacted,
+        })
+    }
+
+    /// Compacts the file when it is large and mostly free space.
+    ///
+    /// Returns `None` when the file is below 4 MiB or `redb` reports no more
+    /// than twice the stored payload plus 512 KiB of fragmented or free space.
+    /// The floor and slack absorb `redb`'s metadata and geometric growth, so a
+    /// queue near its cap is not rewritten repeatedly while space is still
+    /// returned after a burst drains.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::Storage`] when the file size, the storage stats
+    /// or the compaction cannot be read or completed.
+    pub fn compact_if_needed(&mut self) -> Result<Option<CompactionReport>, AgentError> {
+        let before_bytes = self.file_bytes()?;
+        if before_bytes < COMPACT_MIN_FILE_BYTES {
+            return Ok(None);
+        }
+        let (stored_bytes, fragmented_bytes) = self.storage_usage()?;
+        let healthy_bytes = stored_bytes
+            .saturating_mul(2)
+            .saturating_add(COMPACT_SLACK_BYTES);
+        if fragmented_bytes <= healthy_bytes {
+            return Ok(None);
+        }
+        self.compact().map(Some)
+    }
+
+    fn file_bytes(&self) -> Result<u64, AgentError> {
+        fs::metadata(&self.path)
+            .map(|metadata| metadata.len())
+            .map_err(AgentError::from)
+    }
+
+    fn storage_usage(&self) -> Result<(u64, u64), AgentError> {
+        let transaction = self
+            .db
+            .begin_write()
+            .map_err(|error| AgentError::Storage(error.to_string()))?;
+        let stats = transaction
+            .stats()
+            .map_err(|error| AgentError::Storage(error.to_string()))?;
+        let usage = (stats.stored_bytes(), stats.fragmented_bytes());
+        transaction
+            .abort()
+            .map_err(|error| AgentError::Storage(error.to_string()))?;
+        Ok(usage)
+    }
+
     /// Forgets every record. Used by the durability probe and tests.
     ///
     /// # Errors
@@ -680,6 +781,85 @@ mod tests {
         assert!(!is_security_event(EventKind::AgentStarted));
         assert!(!is_security_event(EventKind::AgentStopped));
         assert!(!is_security_event(EventKind::AgentResync));
+    }
+
+    #[test]
+    fn compaction_reclaims_space_after_acknowledgement_and_keeps_remaining_events() {
+        let temp = TempDir::new();
+        let mut outbox = Outbox::open(
+            &temp.db(),
+            OutboxLimits::new(1000, Duration::from_secs(86_400)),
+        )
+        .expect("open");
+        let mut large = event(EventKind::DeviceConnected);
+        large.device.as_mut().expect("device").name = "x".repeat(48_000);
+        let mut last_seq = 0;
+        for _ in 0..32 {
+            last_seq = outbox.enqueue(&large).expect("enqueue");
+        }
+        let before_bytes = fs::metadata(temp.db()).expect("metadata").len();
+        assert!(
+            before_bytes >= 1_048_576,
+            "file stayed small: {before_bytes}"
+        );
+
+        // Compaction is skipped while nearly all of the file is live data.
+        assert!(
+            outbox.compact_if_needed().expect("check").is_none(),
+            "a mostly live file must not be rewritten"
+        );
+
+        outbox
+            .acknowledge_through(last_seq - 1)
+            .expect("acknowledge");
+        let report = outbox
+            .compact_if_needed()
+            .expect("check")
+            .expect("sparse file must be compacted");
+        assert!(report.compacted, "redb must perform a pass");
+        assert_eq!(report.before_bytes, before_bytes);
+        assert!(
+            report.after_bytes < before_bytes / 2,
+            "expected compaction to reclaim space: before={before_bytes} after={}",
+            report.after_bytes
+        );
+        assert!(
+            report.after_bytes < 4 * 1024 * 1024,
+            "a sparse outbox must shrink back near its floor: after={}",
+            report.after_bytes
+        );
+
+        let remaining = outbox.peek(10).expect("peek");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].seq, last_seq);
+        assert_eq!(remaining[0].event, large);
+
+        let next_seq = outbox
+            .enqueue(&event(EventKind::AgentStopped))
+            .expect("enqueue after compaction");
+        assert_eq!(next_seq, last_seq + 1);
+        drop(outbox);
+
+        let reopened = Outbox::open(&temp.db(), limits()).expect("reopen");
+        let events = reopened.peek(10).expect("peek");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].seq, last_seq);
+        assert_eq!(events[1].seq, next_seq);
+        assert_eq!(events[1].event.kind, EventKind::AgentStopped);
+    }
+
+    #[test]
+    fn compaction_does_nothing_for_a_small_outbox() {
+        let temp = TempDir::new();
+        let mut outbox = Outbox::open(&temp.db(), limits()).expect("open");
+        outbox
+            .enqueue(&event(EventKind::AgentStarted))
+            .expect("enqueue");
+        assert!(
+            outbox.compact_if_needed().expect("check").is_none(),
+            "a tiny file must not be compacted"
+        );
+        assert_eq!(outbox.len().expect("len"), 1);
     }
 
     /// Measurement, not a correctness test.

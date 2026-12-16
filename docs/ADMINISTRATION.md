@@ -352,6 +352,9 @@ Retention notes and limitations:
 - Static dashboard text assets are gzip-compressed (`Content-Encoding: gzip`, `Vary: Accept-Encoding`)
   when the client offers gzip; API responses, fonts, images and assets under 256 bytes remain
   unencoded (D-067).
+- The agent compacts `outbox.redb` at startup and hourly when the file is at least 4 MiB and `redb`
+  reports more than twice the stored payload plus 512 KiB of fragmented or free space. Queued events
+  survive compaction; a smaller or mostly live file keeps its high-water mark (D-070).
 
 ---
 

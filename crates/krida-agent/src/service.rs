@@ -56,6 +56,9 @@ const TICK_INTERVAL: Duration = Duration::from_millis(250);
 /// How often the loop checks the shutdown flag while a tick is not due.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
+/// How often the runtime checks whether the outbox file should be compacted.
+const COMPACTION_CHECK_SECS: i64 = 3_600;
+
 /// The control surface a service manager or a console signal drives.
 ///
 /// Both flags are atomic and independent: a paused agent still answers a stop,
@@ -132,6 +135,8 @@ pub struct Counters {
     pub config_rejections: u64,
     /// Enumerations that failed.
     pub snapshot_failures: u64,
+    /// Outbox compactions that reclaimed space.
+    pub compactions: u64,
 }
 
 /// What one tick did.
@@ -177,6 +182,7 @@ pub struct Runtime<S: DeviceSource> {
     paths: crate::config::ResolvedPaths,
     pending: VecDeque<QueuedEvent>,
     next_health_at: Option<DateTime<Utc>>,
+    next_compaction_at: Option<DateTime<Utc>>,
     next_config_check_at: Option<DateTime<Utc>>,
     last_sample: Option<HealthSnapshot>,
     overflowed: bool,
@@ -256,6 +262,7 @@ impl<S: DeviceSource> Runtime<S> {
             paths,
             pending: VecDeque::new(),
             next_health_at: Some(now),
+            next_compaction_at: Some(now),
             next_config_check_at: None,
             last_sample: None,
             overflowed: false,
@@ -414,6 +421,11 @@ impl<S: DeviceSource> Runtime<S> {
             );
         }
 
+        // Compaction needs exclusive database access and rewrites the file, so
+        // it runs after the link poll has closed its transactions and only when
+        // its own hourly timer is due.
+        self.compact_outbox_if_due(now);
+
         Ok(TickReport {
             enqueued,
             resynced: step.resynced,
@@ -558,6 +570,32 @@ impl<S: DeviceSource> Runtime<S> {
             ),
         );
         Ok(())
+    }
+
+    fn compact_outbox_if_due(&mut self, now: DateTime<Utc>) {
+        if self
+            .next_compaction_at
+            .is_some_and(|due| now.signed_duration_since(due).num_seconds() < 0)
+        {
+            return;
+        }
+        self.next_compaction_at = Some(now + chrono::Duration::seconds(COMPACTION_CHECK_SECS));
+        match self.outbox.compact_if_needed() {
+            Ok(Some(report)) if report.after_bytes < report.before_bytes => {
+                self.counters.compactions = self.counters.compactions.saturating_add(1);
+                info!(
+                    before_bytes = report.before_bytes,
+                    after_bytes = report.after_bytes,
+                    "compacted the outbox"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                // A failed compaction must not stop monitoring or delivery; the
+                // file stays valid and the next hourly check tries again.
+                warn!(error = %error, "outbox compaction check failed; will retry");
+            }
+        }
     }
 
     fn schedule_config_check(&mut self, now: DateTime<Utc>) {
@@ -1061,6 +1099,68 @@ mod tests {
         assert!(report.snapshot_failed);
         assert_eq!(runtime.counters().snapshot_failures, 1);
         assert!(!runtime.tick(at(3)).expect("tick").snapshot_failed);
+    }
+
+    #[test]
+    fn the_runtime_compacts_a_sparse_outbox_on_its_first_tick() {
+        use krida_core::device::{DeviceCategory, DeviceSnapshot, IdentityTier};
+
+        let fixture = Fixture::new();
+        let config = fixture.config();
+        fixture.write_config(&config);
+        let paths = config.resolve_paths().expect("paths");
+        fs::create_dir_all(&paths.data_dir).expect("data dir");
+        let large = QueuedEvent::now(
+            EventKind::DeviceConnected,
+            Some(DeviceSnapshot {
+                key: "serial:BIG".to_owned(),
+                tier: IdentityTier::Serial,
+                category: DeviceCategory::Storage,
+                name: "x".repeat(48_000),
+                vendor_id: 0x1234,
+                product_id: 0x5678,
+                port: None,
+            }),
+            at(0),
+        );
+        {
+            let outbox = Outbox::open(&paths.outbox_db, config.outbox_limits()).expect("outbox");
+            let mut last_seq = 0;
+            for _ in 0..32 {
+                last_seq = outbox.enqueue(&large).expect("enqueue");
+            }
+            outbox
+                .acknowledge_through(last_seq - 1)
+                .expect("acknowledge");
+        }
+        let before = fs::metadata(&paths.outbox_db).expect("metadata").len();
+        assert!(before >= 1_048_576, "file stayed small: {before}");
+
+        let mut runtime = Runtime::open(
+            MockDeviceSource::with_devices(vec![]),
+            &fixture.config_path,
+            config,
+            at(0),
+        )
+        .expect("open");
+        runtime.tick(at(0)).expect("tick");
+        assert_eq!(runtime.counters().compactions, 1);
+        let after = fs::metadata(&paths.outbox_db).expect("metadata").len();
+        assert!(
+            after < before / 2,
+            "runtime did not reclaim space: before={before} after={after}"
+        );
+        let remaining = runtime.outbox().peek(10).expect("peek");
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining[0].event, large);
+        assert_eq!(remaining[1].event.kind, EventKind::AgentStarted);
+
+        runtime.tick(at(1)).expect("tick");
+        assert_eq!(
+            runtime.counters().compactions,
+            1,
+            "compaction must wait for the hourly check"
+        );
     }
 
     #[test]

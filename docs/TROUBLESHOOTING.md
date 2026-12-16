@@ -151,8 +151,10 @@ absent.
   agent's `credential.bin` ACL. A revoked PC is different: it cannot rotate back into a live credential.
 - If the PC was decommissioned or renamed, revoke its credential so stale state is explicit.
 - `OUTBOX FULL`/overflow: security events are not evicted by the cap; low-value telemetry is evicted up
-  to limits and loss is counted. Drain requires server connectivity. The outbox high-water budget is
-  documented (~38 MiB at 50 000 events); space is never returned after compaction (known limitation).
+  to limits and loss is counted. Drain requires server connectivity. The outbox file is compacted at
+  startup and hourly when it is at least 4 MiB and `redb` reports more than twice the stored payload
+  plus 512 KiB of fragmented or free space (D-070). A smaller or mostly live file may keep its
+  high-water mark; the documented budget is ~38 MiB at 50 000 events.
 
 ---
 
@@ -292,15 +294,17 @@ dumps.
 Some behaviour is documented and intentional for v1.0.0; do not treat it as a defect:
 
 - MSI and binaries are unsigned; SmartScreen/Defender may warn. Verify SHA-256 sidecars.
-- No dashboard UI for user/token administration yet (API workflows in
-  [ADMINISTRATION.md](ADMINISTRATION.md)); no password reset endpoint.
+- There is no password reset/recovery endpoint, email channel or account reactivation; operator
+  accounts, enrolment tokens and self-service password change are available in the dashboard
+  (ADMINISTRATION.md), and password recovery needs another owner account.
 - No email/Telegram notifications; alerts are in-dashboard/live only.
 - No customer app or customer login; sessions are desk-managed labels.
 - Browser coverage is Chromium (Edge/Chrome); Firefox/WebKit and NVDA/TalkBack are **Not tested**.
 - Physical USB removal/replug, real multi-machine venue LAN, native PostgreSQL backup/restore, one-hour
   idle CPU and multi-hour soak remain **Not tested** as listed in [PROJECT_STATUS.md](PROJECT_STATUS.md).
-- Session rows are never deleted after expiry; `tamper_suspected` has no producer; outbox space is not
-  reclaimed after compaction.
+- Session rows are never deleted after expiry; `tamper_suspected` has no producer; outbox compaction is
+  threshold-based (a file below 4 MiB or mostly live keeps its high-water mark) and was not measured at
+  the full 50 000-event cap.
 
 When escalating, include: KRIDA version (`/healthz` and `agent.toml`/binary version), Windows version,
 exact symptom and timestamps (UTC), relevant redacted log excerpts, `healthz` output and the output of

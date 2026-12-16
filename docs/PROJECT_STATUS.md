@@ -2198,9 +2198,12 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     closed the `cargo deny check` findings: `CDLA-Permissive-2.0` is allow-listed and
     `RUSTSEC-2026-0543` is explicitly ignored with rationale (D-059), while `chrono` remains
     unmaintained.
-15. **The outbox never shrinks.** `redb` does not return space after eviction, so the file keeps its
-    high-water mark until it is deleted. Stage 12 quantified it: 765 bytes/event over 10 000 events, so
-    the default 50 000-event cap corresponds to roughly 38 MiB on a gaming PC if the cap is reached.
+15. **Outbox compaction is threshold-based (resolved post-1.0.0).** `redb` kept its high-water mark
+    after eviction; Stage 12 quantified it at 765 bytes/event over 10 000 events, so the default
+    50 000-event cap corresponded to roughly 38 MiB. The runtime now compacts the file at startup and
+    hourly when it is at least 4 MiB and `redb` reports more than twice the stored payload plus 512 KiB
+    of fragmented or free space (D-070, §26). A file under those thresholds or one that is mostly live
+    keeps its high-water mark, and the compaction pause at the full cap is not measured.
 16. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
     mistyped edit that parses is applied and the previous value is gone.
 17. **The one-hour idle measurement is not done.** Stage 12 ran 808.5 s (13.5 min) and measured 0.52 %
@@ -2217,9 +2220,10 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     against ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5).
     The Stage 12 load runs under 100 simulated PCs completed with zero failures and zero loss, but no
     per-batch p50/p95 distribution was collected, so the cause is still not isolated.
-21. **Agent credentials never expire server-side.** Rotation is driven by the agent's file age, so an
-    agent that never polls, or a file whose mtime keeps being preserved, can hold the same secret
-    indefinitely. Revocation is the only server-side control today (D-034).
+21. **Agent credentials expire at a server ceiling (resolved post-1.0.0).** The server enforces
+    `KRIDA_CREDENTIAL_MAX_AGE_HOURS` (default 1440 h / 60 days) and accepts an expired but unrevoked
+    credential only for rotation (D-069, §25). Revocation remains the immediate control, and expiry does
+    not detect a cloned credential used alongside the real agent.
 22. **The active agent log cannot be opened by a naive reader.** The running agent holds the file, so
     `ReadAllText` and friends fail until it stops; a share-mode-aware reader works (§7.6). An operator
     tailing the log with a tool that assumes shared access will see an error, not a stream.
@@ -2374,7 +2378,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Sessions record no price, so there is no billing | Low — duration and end reason are recorded; invoices are not a feature | later |
 | Bluetooth identity resolution | Low | 03 follow-up |
 | One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low - budget open, tick/enumeration review if confirmed | post-1.0.0 |
-| Outbox compaction (high-water budget documented: ~38 MiB at the 50 000-event cap) | Low - space is never returned | post-1.0.0 |
 | CI on GitHub | Medium | as soon as credentials allow |
 | Export truncation beyond the disclosed cap | Low - the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | post-1.0.0 |
 | Health history has no release-build or multi-reader measurement | Low - 124 ms worst sample on debug | post-1.0.0 |
@@ -2415,8 +2418,8 @@ post-1.0.0.
 
 Closed post-1.0.0: static asset compression (`Content-Encoding: gzip` for marked dashboard assets with
 `Vary: Accept-Encoding`, D-067) was removed from the table and verified in §23. Server-driven credential
-expiry (D-069) was removed and verified in §25. The dashboard refresh and accessibility audit are
-recorded in §22.
+expiry (D-069) was removed and verified in §25. Outbox compaction (D-070) was removed and verified in
+§26. The dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2435,9 +2438,9 @@ next work is the highest-impact open items in §19, in this order:
    physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, one-hour idle
    CPU, multi-hour soak and dashboard/live-channel under load.
 4. **Product gaps that affect daily operation:** dashboard user/token administration, self-service
-   password change (D-068, §24) and server-driven credential expiry (D-069, §25) were completed
-   post-1.0.0; remaining gaps are outbox compaction and the concurrency/measurement gaps listed in §19.
-   (Static asset compression was completed post-1.0.0 — D-067, §23.)
+   password change (D-068, §24), server-driven credential expiry (D-069, §25) and outbox compaction
+   (D-070, §26) were completed post-1.0.0; remaining gaps are the concurrency/measurement gaps listed
+   in §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2708,3 +2711,65 @@ or client-side authorisation control was added. Decision record: D-069.*
   (server unit, agent unit, real-PostgreSQL HTTP integration) are the evidence.
 - The three pre-existing ignored tests and the triaged `cargo audit` advisories are unchanged by this
   scope.
+
+---
+
+## 26. Post-1.0.0 agent outbox compaction (2026-12-16)
+
+*Not a new stage: closes the §19 "Outbox compaction" item. The agent runtime now compacts
+`outbox.redb` at startup and hourly when the file is mostly free space, returning space after a backlog
+drains. No database schema, protocol, configuration knob, new route, CSP rule or client-side
+authorisation control was added. Decision record: D-070.*
+
+### What changed
+
+- **Outbox API.** `crates/krida-agent/src/outbox.rs` gains `CompactionReport`, `Outbox::compact()`
+  wrapping `redb` 2.6.4 `Database::compact()`, and `Outbox::compact_if_needed()`. A file below 4 MiB
+  is skipped; for a larger file, `DatabaseStats` is read in a write transaction that is aborted without
+  writing, and compaction runs only when `fragmented_bytes > stored_bytes * 2 + 512 KiB`. The floor
+  and slack absorb `redb`'s fixed metadata and geometric growth, so a fresh or mostly live outbox is
+  not rewritten hourly.
+- **Runtime scheduling.** `crates/krida-agent/src/service.rs` checks compaction on the first tick and
+  every hour thereafter (`COMPACTION_CHECK_SECS = 3_600`), immediately after the link poll has closed
+  its transactions. `Counters::compactions` increments only when `after_bytes < before_bytes`; a
+  successful shrink logs `before_bytes` and `after_bytes` at info level, and a failed check logs a
+  warning and retries at the next hourly check without stopping monitoring or delivery.
+- **Tests.** Three new agent unit tests: compaction reclaims space after acknowledgement, preserves the
+  remaining event and sequence continuity across reopen, and skips a mostly live file; a tiny outbox is
+  not compacted; and the runtime compacts a sparse outbox on its first tick, preserves queued events and
+  waits for the hourly check before another attempt.
+- **Docs.** `DECISIONS.md` (D-070 and D-023 negative note), `ARCHITECTURE.md`, `TESTING_STRATEGY.md`
+  (§6.4), `ADMINISTRATION.md`, `TROUBLESHOOTING.md` and this status document updated. Stale §18
+  limitation 21 (credential expiry, resolved by D-069 in §25) and the stale troubleshooting note about
+  dashboard administration were corrected at the same time.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted compaction tests | **Passed** — 3 passed | `outbox::tests::compaction_reclaims_space_after_acknowledgement_and_keeps_remaining_events`, `outbox::tests::compaction_does_nothing_for_a_small_outbox`, `service::tests::the_runtime_compacts_a_sparse_outbox_on_its_first_tick` |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 407 passed, 0 failed, 3 ignored | 119 agent (1 ignored), 124 core, 92 server unit (2 ignored), 18 engine, 48 http, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs decode cleanly |
+| Compaction at the full 50 000-event cap / real venue disk | **Not tested** | Unit and runtime tests use a temporary debug-build file; the rewrite pause at cap is unmeasured |
+| Live service compaction | **Not tested** | The runtime test drives the same loop in-process; no elevated service lifecycle restart with a drained outbox was run |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- Compaction is threshold-based: a file below 4 MiB or with fragmentation no more than twice the stored
+  payload plus 512 KiB keeps its high-water mark. The documented ~38 MiB budget at the 50 000-event cap
+  still bounds the worst case.
+- Compaction pauses the single runtime loop during the rewrite. The pause at the full 50 000-event cap
+  and on a real venue disk was **Not tested**; `redb` also requires exclusive database access, so
+  compaction runs only between transport polls.
+- The failure branch (warning and next-hour retry) is implemented but was not exercised by an injected
+  I/O failure test.
+- No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
+  triaged `cargo audit` advisories are unchanged by this scope.

@@ -304,7 +304,8 @@ transaction.
   expected rate of a handful of device events per minute is nothing.
 - *Negative*: `redb` does not hand space back to the filesystem after a delete, so the file grows to
   a high-water mark and stays there — at the 50 000-event cap and 765 bytes per event that is roughly
-  38 MB. A file that must be opened by one process at a time also means `probe` cannot read the
+  38 MB. (Post-1.0.0: the runtime now compacts the file at startup and hourly when it is mostly free
+  space; D-070.) A file that must be opened by one process at a time also means `probe` cannot read the
   outbox while the service holds it; the CLI reports `outbox_unavailable` with the reason instead of
   pretending the queue is empty.
 - *Revisit if*: a later stage needs a queryable local store. At that point the right answer is a
@@ -2013,3 +2014,53 @@ every route would make the ceiling meaningless.
   proving an expired credential is refused on heartbeat and ingest with `credential_expired`, does not
   refresh `last_seen_at`, may rotate, stops working after rotation, and yields a working fresh credential
   even though `enrolled_at` stays old.
+
+---
+
+## D-070: The runtime compacts the outbox hourly when `redb` reports mostly free space
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** D-023 recorded that `redb` reuses freed pages but does not return tail space after a
+delete, so the outbox keeps its high-water file size. Stage 12 quantified the growth at roughly 38 MiB
+for the default 50 000-event cap. That is acceptable while the queue is full, but a gaming PC that
+queues through a long outage and then drains would keep that footprint until the file is deleted. `redb`
+2.6.4 provides `Database::compact(&mut self)`, which moves pages down and truncates trailing free space,
+but it requires exclusive database access and rewrites the file; running it on every tick, or on a
+freshly created file whose fixed layout is already about 1.5 MiB, would waste I/O without reclaiming
+anything.
+
+**Decision.**
+
+- Add `Outbox::compact(&mut self) -> Result<CompactionReport, AgentError>` wrapping
+  `Database::compact()`. The report records `before_bytes`, `after_bytes` and whether `redb` performed
+  a pass; `redb` can report a pass even when the file cannot shrink further.
+- Add `Outbox::compact_if_needed(&mut self)`. It skips files smaller than **4 MiB**. For a larger file,
+  it reads `DatabaseStats` through a write transaction that is aborted without writing, and compacts
+  only when `fragmented_bytes > stored_bytes * 2 + 512 KiB`. The floor and slack absorb `redb`'s fixed
+  metadata, geometric growth and mostly-live pages, so a queue near its cap is not rewritten hourly.
+- The runtime checks compaction on an hourly timer (`COMPACTION_CHECK_SECS = 3_600`), with the first
+  check on the startup tick, immediately after the transport poll has closed its transactions. A
+  compaction counts in `Counters::compactions` only when `after_bytes < before_bytes`; a no-op pass is
+  silent. A failed check logs a warning and is retried at the next hourly check without stopping
+  monitoring or delivery.
+- No configuration knob, schema change or protocol change is introduced.
+
+**Consequences.**
+
+- *Positive:* a file that grew during a backlog returns close to its layout floor after the queue drains,
+  while data still queued is preserved byte-for-byte and sequence numbering continues after reopen.
+- *Positive:* a fresh, small or mostly-live outbox is not rewritten; startup and hourly checks cost a
+  metadata read in the common case.
+- *Negative:* a file below 4 MiB or with fragmentation under the threshold keeps its high-water mark.
+  Compaction pauses the single runtime loop during the rewrite; that pause was not measured at the full
+  50 000-event cap.
+- *Tested:* `outbox::tests::compaction_reclaims_space_after_acknowledgement_and_keeps_remaining_events`
+  grows the file past the threshold with 32 large events, verifies a fully-live file is not compacted,
+  acknowledges all but one, asserts the sparse file shrinks below half and under 4 MiB, verifies the
+  remaining event and next sequence number, and reopens the database;
+  `outbox::tests::compaction_does_nothing_for_a_small_outbox`; and
+  `service::tests::the_runtime_compacts_a_sparse_outbox_on_its_first_tick` verifies the first-tick
+  compaction, data preservation and hourly deferral. `PROJECT_STATUS.md` §26 records the gate.
+- *Revisit if:* a release measurement at the 50 000-event cap shows the compaction pause is material, or
+  operators need to tune the threshold.
