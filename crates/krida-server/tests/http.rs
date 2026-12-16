@@ -1588,6 +1588,134 @@ async fn a_live_ticket_is_required_and_single_use() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket() {
+    use futures_util::SinkExt as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let presented = ticket(&app, &cookie).await;
+    let addr = serve(app.clone()).await;
+
+    // Four clients present the same ticket at once, as a reconnect racing a
+    // page that has not finished tearing its old handshake down would.
+    let attempts =
+        futures_util::future::join_all((0..4).map(|_| connect_live(addr, &presented))).await;
+    let mut connected = Vec::new();
+    let mut refused = 0usize;
+    for attempt in attempts {
+        match attempt {
+            Ok(socket) => connected.push(socket),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                assert_eq!(
+                    response.status(),
+                    StatusCode::UNAUTHORIZED,
+                    "the losing redemptions must be refused as unauthorized"
+                );
+                refused += 1;
+            }
+            Err(other) => panic!("expected an upgrade or a 401 refusal, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        connected.len(),
+        1,
+        "a single-use ticket may admit exactly one socket"
+    );
+    assert_eq!(refused, 3);
+
+    let mut winner = connected.pop().expect("winning socket");
+    assert_eq!(next_message(&mut winner).await["type"], "hello");
+    assert_eq!(harness.state.live.connection_count(), 1);
+
+    // The ticket stays dead after the winning redemption.
+    match connect_live(addr, &presented).await {
+        Ok(_) => panic!("a redeemed ticket must not open a second socket"),
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        Err(other) => panic!("expected an HTTP 401 replay refusal, got {other:?}"),
+    }
+
+    let _ = winner
+        .send(tokio_tungstenite::tungstenite::Message::Close(None))
+        .await;
+    wait_for_connections(&harness.state.live, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects() {
+    use futures_util::SinkExt as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let addr = serve(app.clone()).await;
+
+    let first_ticket = ticket(&app, &cookie).await;
+    let mut first = connect_live(addr, &first_ticket)
+        .await
+        .expect("first live socket");
+    assert_eq!(next_message(&mut first).await["type"], "hello");
+    assert_eq!(harness.state.live.connection_count(), 1);
+
+    // Drop the TCP connection without a WebSocket close frame. The server is
+    // still healthy; only the client's link disappeared.
+    drop(first);
+    wait_for_connections(&harness.state.live, 0).await;
+
+    // The ticket used by the dropped connection is dead; a reconnect must ask
+    // for a fresh one, exactly as the dashboard client does.
+    match connect_live(addr, &first_ticket).await {
+        Ok(_) => panic!("a used ticket must not reconnect after a TCP drop"),
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        Err(other) => panic!("expected an HTTP 401 replay refusal, got {other:?}"),
+    }
+
+    let (status, body, _) = send(&app, "GET", "/healthz", None, None).await;
+    assert_eq!(status, StatusCode::OK, "server health after drop: {body}");
+
+    let second_ticket = ticket(&app, &cookie).await;
+    let mut second = connect_live(addr, &second_ticket)
+        .await
+        .expect("reconnect with a fresh ticket");
+    assert_eq!(next_message(&mut second).await["type"], "hello");
+    assert_eq!(harness.state.live.connection_count(), 1);
+
+    // The replacement socket is subscribed, not merely accepted.
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/settings/policy",
+        Some(&cookie),
+        Some(json!({
+            "enabled": true,
+            "warning_after_secs": 90,
+            "grace_secs": 180
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "policy update failed: {body}");
+    assert_eq!(
+        next_message(&mut second).await,
+        json!({ "type": "fleet.changed", "scope": "settings" })
+    );
+
+    let _ = second
+        .send(tokio_tungstenite::tungstenite::Message::Close(None))
+        .await;
+    wait_for_connections(&harness.state.live, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_live_ticket_cap_is_enforced_and_released() {
     use futures_util::SinkExt as _;
 

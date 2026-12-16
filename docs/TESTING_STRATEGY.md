@@ -735,10 +735,10 @@ against the simulator summary. Full numbers, hardware, build profile and caveats
 | Lost acknowledgement (unit) | Outbox retains the batch, replay reports duplicates, batch settles |
 | Soak (30 agents, 600 s) | See PERFORMANCE.md §5; no growth or loss recorded in the run |
 
-**What it does not measure.** A real 100-PC LAN or Wi-Fi; a dropped TCP connection with the server healthy;
-a database outage during a maintenance sweep specifically; the live-channel caps together with agent
-load (the caps alone are driven in §6.7); and a full
-one-hour idle CPU window (the Stage 12 idle window was shorter and is stated with its actual duration).
+**What it does not measure.** A real 100-PC LAN or Wi-Fi; a release-binary fleet dropped-TCP recovery drill
+(the protocol boundary is covered in §6.8); a database outage during a maintenance sweep specifically; the
+live-channel caps together with agent load (the caps alone are driven in §6.7); and a full one-hour idle
+CPU window (the Stage 12 idle window was shorter and is stated with its actual duration).
 
 ---
 
@@ -966,6 +966,43 @@ They drive the bounds themselves, not simultaneously with simulated agent ingest
 beyond one close-and-replace cycle was not measured, and latency under a full channel was not timed.
 An over-cap handshake still consumes its single-use ticket by design, so the client must request a new
 ticket after a `live_at_capacity` refusal.
+
+### 6.8 Dropped TCP and live-ticket reconnect protocol (post-1.0.0)
+
+**Method.** Three layers, each proving a different boundary:
+
+1. **Agent transport and scheduler over real TCP.**
+   `crates/krida-agent/tests/dropped_tcp.rs::a_dropped_tcp_connection_is_retried_and_queued_events_are_delivered_once`
+   binds a loopback `TcpListener`, builds the real blocking `Transport` and `Link` with a sealed test
+   credential, and enqueues two events. It polls once while the listener accepts the connection, reads
+   the complete `POST /api/v1/agent/events` request with its bearer credential, and shuts the connection
+   down before any response byte. It asserts the poll failed, both events remain in the outbox, the
+   failure counter is 1, no retry happens inside the backoff window (100 ms later), and a poll at +10 s
+   delivers the same two events once: `batch_delivered`, two events, zero duplicates, empty outbox, one
+   batch, two events and one failure recorded. The temporary CA PEM required by `Transport::new` is
+   generated with the `rcgen` dev-dependency; because the URL is loopback `http://`, TLS is not
+   negotiated.
+2. **Server live socket and ticket redemption against real PostgreSQL.**
+   `a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects` opens a ticketed
+   WebSocket through the real router, consumes `hello`, drops the TCP stream without a WebSocket close
+   frame, and waits for `connection_count()` to return to zero while the server remains healthy.
+   Replaying the old ticket answers `401`, `GET /healthz` answers `200`, and a fresh ticket opens a
+   replacement that consumes `hello` and receives `{"type":"fleet.changed","scope":"settings"}` after a
+   policy update. `concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket` races four
+   handshakes presenting the same ticket on a multi-thread runtime: exactly one upgrades and consumes
+   `hello`, three receive `401`, the count is 1, a later replay receives `401`, and closing the winner
+   returns the count to zero.
+3. **Dashboard client reconnect during ticket fetch.** `web/src/lib/ws/client.test.ts` drives
+   `LiveClient` with a fake socket and a deferred ticket promise. A handshake that drops before `open`
+   fetches a fresh ticket on the next attempt; a ticket fetch that resolves or rejects after `stop()`
+   followed by `start()` is ignored, so it neither opens a second socket nor reports an error or
+   schedules a retry. The production fix adds a start/stop generation checked after every await and
+   inside every socket callback and retry timer.
+
+**Limitations.** The agent test uses a plain-HTTP loopback listener rather than the release KRIDA server
+over TLS; the server tests run on the debug build against the in-process router; the client tests use a
+fake socket rather than a browser. A release-binary, multi-agent dropped-TCP drill with database row
+deltas remains **Not tested** (`PERFORMANCE.md` §7).
 
 ---
 

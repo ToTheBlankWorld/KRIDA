@@ -1265,6 +1265,7 @@ version = "1.0.0"
 dependencies = [
  "chrono",
  "krida-core",
+ "rcgen",
  "redb",
  "reqwest",
  "serde",

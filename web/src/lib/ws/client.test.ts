@@ -131,6 +131,93 @@ describe("live client", () => {
     client.stop();
   });
 
+  it("gets a fresh ticket when a handshake drops before the socket opens", async () => {
+    const { client, ticket } = harness();
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The server closes or refuses the handshake after redeeming the ticket.
+    FakeSocket.instances[0]?.drop();
+    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
+
+    expect(ticket).toHaveBeenCalledTimes(2);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(FakeSocket.instances[1]?.url).toBe("ws://test/api/v1/ws?ticket=ticket-1");
+
+    FakeSocket.instances[1]?.open();
+    expect(client.state).toBe("open");
+    client.stop();
+  });
+
+  it("ignores a stale ticket fetch from before stop and restart", async () => {
+    const pending: Array<{
+      resolve: (value: { ticket: string }) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const ticket = vi.fn(
+      () =>
+        new Promise<{ ticket: string }>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        }),
+    );
+    const { client } = harness({ ticket });
+
+    client.start();
+    client.stop();
+    client.start();
+    expect(ticket).toHaveBeenCalledTimes(2);
+
+    // The abandoned attempt resolves after the restart and must not open a
+    // second socket beside the one the new start will create.
+    pending[0]?.resolve({ ticket: "stale-ticket" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.instances).toHaveLength(0);
+
+    pending[1]?.resolve({ ticket: "live-ticket" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(FakeSocket.instances[0]?.url).toBe(
+      "ws://test/api/v1/ws?ticket=live-ticket",
+    );
+
+    FakeSocket.instances[0]?.open();
+    expect(client.state).toBe("open");
+    client.stop();
+  });
+
+  it("does not report or retry a ticket failure from an abandoned start", async () => {
+    const pending: Array<{
+      resolve: (value: { ticket: string }) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const ticket = vi.fn(
+      () =>
+        new Promise<{ ticket: string }>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        }),
+    );
+    const onTransportError = vi.fn();
+    const { client } = harness({ ticket, onTransportError });
+
+    client.start();
+    client.stop();
+    client.start();
+    pending[0]?.reject(new Error("stale failure"));
+    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS * 4);
+
+    expect(onTransportError).not.toHaveBeenCalled();
+    expect(ticket).toHaveBeenCalledTimes(2);
+    expect(FakeSocket.instances).toHaveLength(0);
+
+    pending[1]?.resolve({ ticket: "live-ticket" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(FakeSocket.instances[0]?.url).toBe(
+      "ws://test/api/v1/ws?ticket=live-ticket",
+    );
+    client.stop();
+  });
+
   it("backs off further on each successive failure", async () => {
     const ticket = vi.fn(() => Promise.reject(new Error("no session")));
     const client = new LiveClient({

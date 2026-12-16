@@ -55,6 +55,15 @@ export class LiveClient {
   #attempts = 0;
   #stopped = true;
   #state: LiveState = "idle";
+  /**
+   * Generation of the current start/stop cycle.
+   *
+   * A ticket fetch is asynchronous. If `stop()` and `start()` happen while one
+   * is still in flight, the old fetch resolves after the client has restarted;
+   * without a generation check it would open a second socket beside the new
+   * one, or schedule a retry on behalf of a dead connection.
+   */
+  #generation = 0;
 
   constructor(options: LiveClientOptions) {
     this.#options = options;
@@ -65,12 +74,14 @@ export class LiveClient {
     if (!this.#stopped) return;
     this.#stopped = false;
     this.#attempts = 0;
-    void this.#connect();
+    this.#generation += 1;
+    void this.#connect(this.#generation);
   }
 
   /** Closes the socket and cancels any pending retry. */
   stop(): void {
     this.#stopped = true;
+    this.#generation += 1;
     if (this.#timer !== null) {
       clearTimeout(this.#timer);
       this.#timer = null;
@@ -109,19 +120,20 @@ export class LiveClient {
     }
   }
 
-  async #connect(): Promise<void> {
-    if (this.#stopped) return;
+  async #connect(generation: number): Promise<void> {
+    if (this.#stopped || generation !== this.#generation) return;
     this.#setState(this.#attempts === 0 ? "connecting" : "reconnecting");
 
     let ticket: string;
     try {
       ticket = (await this.#options.ticket()).ticket;
     } catch (error) {
+      if (this.#stopped || generation !== this.#generation) return;
       this.#options.onTransportError?.(error);
-      this.#scheduleReconnect();
+      this.#scheduleReconnect(generation);
       return;
     }
-    if (this.#stopped) return;
+    if (this.#stopped || generation !== this.#generation) return;
 
     const factory =
       this.#options.socketFactory ?? ((url: string) => new WebSocket(url));
@@ -129,35 +141,60 @@ export class LiveClient {
     try {
       socket = factory(this.#options.url(ticket));
     } catch (error) {
+      if (this.#stopped || generation !== this.#generation) return;
       this.#options.onTransportError?.(error);
-      this.#scheduleReconnect();
+      this.#scheduleReconnect(generation);
       return;
     }
 
     this.#socket = socket;
 
     socket.onopen = () => {
-      if (this.#stopped || this.#socket !== socket) return;
+      if (
+        this.#stopped ||
+        generation !== this.#generation ||
+        this.#socket !== socket
+      ) {
+        return;
+      }
       this.#attempts = 0;
       this.#setState("open");
     };
 
     socket.onmessage = (event: MessageEvent) => {
-      if (this.#stopped || this.#socket !== socket) return;
+      if (
+        this.#stopped ||
+        generation !== this.#generation ||
+        this.#socket !== socket
+      ) {
+        return;
+      }
       this.#receive(event.data);
     };
 
     socket.onerror = () => {
       // `onclose` follows in every browser; scheduling here as well would double
       // the retry rate. The close handler owns reconnection.
-      if (this.#socket !== socket) return;
+      if (
+        this.#stopped ||
+        generation !== this.#generation ||
+        this.#socket !== socket
+      ) {
+        return;
+      }
       socket.close();
     };
 
     socket.onclose = () => {
-      if (this.#socket !== socket) return;
+      if (
+        this.#stopped ||
+        generation !== this.#generation ||
+        this.#socket !== socket
+      ) {
+        return;
+      }
       this.#socket = null;
-      this.#scheduleReconnect();
+      this.#scheduleReconnect(generation);
     };
   }
 
@@ -178,8 +215,14 @@ export class LiveClient {
     this.#options.onMessage(message.data);
   }
 
-  #scheduleReconnect(): void {
-    if (this.#stopped || this.#timer !== null) return;
+  #scheduleReconnect(generation: number): void {
+    if (
+      this.#stopped ||
+      generation !== this.#generation ||
+      this.#timer !== null
+    ) {
+      return;
+    }
     const random = this.#options.random ?? Math.random;
     const base = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.#attempts);
     const jitter = base * 0.2 * random();
@@ -187,7 +230,8 @@ export class LiveClient {
     this.#setState("reconnecting");
     this.#timer = setTimeout(() => {
       this.#timer = null;
-      void this.#connect();
+      if (this.#stopped || generation !== this.#generation) return;
+      void this.#connect(generation);
     }, Math.round(base + jitter));
   }
 }

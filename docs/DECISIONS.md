@@ -2249,3 +2249,55 @@ wrote a desk snapshot and audit entry.
   `TESTING_STRATEGY.md` §6.5 and `PROJECT_STATUS.md` §30 record the gate.
 - *Revisit if:* the end handler changes transaction boundaries or side effects, or an integration layer
   replaces the direct HTTP router calls.
+
+---
+
+## D-075: Dropped TCP and live-ticket reconnect are covered at the transport boundary, with a generation guard on the dashboard client
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** The §19 item recorded that the Stage 12 recovery drills killed the server process or stopped
+PostgreSQL, but never dropped a TCP connection while the process stayed healthy, and that a dashboard
+socket reconnect racing ticket redemption was unexercised. `LiveClient` fetched a single-use ticket
+asynchronously; if `stop()` and `start()` occurred while that fetch was in flight, the old fetch could
+resume after the restart, open a second socket beside the new one, or schedule a retry for a dead cycle.
+
+**Decision.**
+
+- Add an explicit start/stop generation to `web/src/lib/ws/client.ts`. Every await continuation, socket
+  callback and retry timer checks the generation, so an abandoned ticket fetch or old socket cannot
+  create a socket or retry after `stop()`/`start()`.
+- Add Vitest coverage in `web/src/lib/ws/client.test.ts` for a fresh ticket when a handshake drops
+  before opening, a stale ticket fetch resolving after stop/restart (no second socket), and a stale
+  ticket fetch rejecting after stop/restart (no transport error or retry).
+- Add `a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects` and
+  `concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket` to
+  `crates/krida-server/tests/http.rs`: drop a live WebSocket's TCP stream without a close frame while
+  the server is healthy, assert the permit returns to zero, old-ticket replay is `401`, `/healthz`
+  remains `200`, and a fresh ticket's socket receives `hello` and a later `fleet.changed`; race four
+  redemptions of one ticket and assert exactly one socket and three `401` refusals.
+- Add `crates/krida-agent/tests/dropped_tcp.rs`, which drives the real `reqwest` transport and `Link`
+  scheduler against a loopback TCP listener that reads the complete event batch, stays up and closes
+  the connection before any response; assert one retry after backoff, two events delivered once, the
+  outbox drained, and the failure/batch counters. `rcgen` is added only as an agent dev-dependency to
+  generate the placeholder CA PEM the transport constructor requires.
+- No schema, protocol, route permission or production dependency changes; the only production change is
+  the `LiveClient` generation guard.
+
+**Consequences.**
+
+- *Positive:* the client can no longer double-connect after a rapid stop/start during a ticket fetch;
+  the server proves dropped-socket permit release and single-use redemption under a concurrent race;
+  the agent's real transport proves retry and outbox retention when a healthy listener drops TCP.
+- *Positive:* `rcgen` was already in `Cargo.lock` for `krida-server`; adding it as a dev-dependency
+  introduces no new crate version and no new advisory.
+- *Negative:* the agent test uses a loopback plain-HTTP listener and a generated placeholder CA, not
+  the full release server and TLS; the server tests run on the debug build over loopback; the browser
+  tests use a fake socket. A release-binary, multi-agent dropped-TCP drill with database row deltas
+  remains **Not tested**.
+- *Tested:* `a_dropped_tcp_connection_is_retried_and_queued_events_are_delivered_once`,
+  `concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket`,
+  `a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects`, and the `LiveClient`
+  client tests; `TESTING_STRATEGY.md` §6.8 and `PROJECT_STATUS.md` §31 record the gate.
+- *Revisit if:* `LiveClient` gains another asynchronous step in the connect path, the live socket stops
+  using single-use tickets, or a release-build network-drop drill is added.

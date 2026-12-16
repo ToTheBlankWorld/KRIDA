@@ -30,6 +30,9 @@ serde_json.workspace = true
 redb = "2.6.4"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 
+[dev-dependencies]
+rcgen = { version = "0.14", features = ["x509-parser"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Devices_DeviceAndDriverInstallation",

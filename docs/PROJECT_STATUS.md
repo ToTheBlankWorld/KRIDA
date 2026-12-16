@@ -930,6 +930,7 @@ The full matrix is in `SECURITY.md` §12.1, Stage 07 block. Summary:
 | Client-side routing is not the authorisation | **Passed** |
 | No token in `localStorage`, no `dangerouslySetInnerHTML` | **Passed** (review) |
 | Ticket/socket caps under concurrent abuse | **Passed** (post-1.0.0: 1 024-ticket race, 503 refusals, redemption release and replay refusal; 64-socket cap, concurrent refusals, delivery to all 64 sockets and permit release; D-073, §29) |
+| Dropped live socket and concurrent ticket redemption | **Passed** (post-1.0.0: TCP stream dropped without a close frame returns the permit to zero while `/healthz` stays `200`, old-ticket replay is `401`, a fresh ticket reconnects and receives `hello` and `fleet.changed`; four concurrent redemptions of one ticket admit one socket and three `401`s; D-075, §31) |
 
 ### 9.5 Performance
 
@@ -1717,8 +1718,13 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
   load remains for Stage 13/14.
 - **Per-batch latency distribution under load** — the load runs prove completion and zero loss, not
   p50/p95 batch latency; the earlier Stage 05 range (16–508 ms) is still not isolated.
-- **A dropped TCP connection while the server stays healthy**, and a WebSocket ticket redemption
-  interrupted by reconnect.
+- **Dropped TCP and WebSocket reconnect were not driven in Stage 12 (protocol boundary resolved post-1.0.0).**
+  A real agent transport now retries after a healthy listener closes the connection before any response,
+  a dropped live TCP stream releases its permit and reconnects on a fresh ticket, and concurrent
+  redemptions of one ticket admit exactly one socket (D-075, §31). A release-binary, multi-agent
+  dropped-TCP drill with database row deltas remains **Not tested**, as does a socket reconnect racing a
+  ticket redemption in a real browser; the dashboard client's generation guard is covered by a fake-socket
+  test.
 - **Database failure during a maintenance sweep** — only stop/restart during active ingestion ran.
 - **Live-channel caps were not driven in Stage 12 (resolved post-1.0.0)** — the 1 024-ticket and
   64-socket bounds are exercised by integration tests (D-073, §29), though not together with simulated
@@ -2282,9 +2288,11 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
 38. **The Stage 12 load model is one process on one host.** The simulator runs one thread per simulated PC
     inside one OS process sharing one clock and one CPU; it does not measure SCM service start, DPAPI
     custody across separate users, or network contention between hosts.
-39. **Recovery cover is partial.** The server-kill and database-restart drills both passed without loss, but
-    a dropped TCP connection while the server stays healthy, a database failure during a maintenance sweep,
-    and a WebSocket reconnect during ticket redemption were not driven.
+39. **Recovery cover is partial.** The server-kill and database-restart drills both passed without loss;
+    the agent transport's dropped-TCP retry, the server's dropped-socket permit release and fresh-ticket
+    reconnect, and concurrent redemption of one ticket are now covered by integration tests (D-075, §31),
+    but a release-binary fleet dropped-TCP drill with database row deltas and a database failure during
+    a maintenance sweep were not driven.
 40. **Soaks were short.** The mixed soak ran 10 minutes and the idle window 13.5 minutes; no multi-hour or
     month-long stability run has been performed.
 41. **No real venue LAN or Wi-Fi load.** All Stage 12 figures are single-host loopback with distinct
@@ -2395,7 +2403,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Health history has no release-build or multi-reader measurement | Low - 124 ms worst sample on debug | post-1.0.0 |
 | No agent on real hardware has sent a health sample | Medium - wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
 | Per-batch latency distribution under load | Medium - Stage 12 proved completion/loss only | post-1.0.0 |
-| Dropped TCP while the server stays healthy; socket reconnect during ticket redemption | Medium - recovery drills covered process/DB restarts only | post-1.0.0 |
 | Database failure during a maintenance sweep | Low - only active-ingestion restart was drilled | post-1.0.0 |
 | Multi-hour soak (mixed and idle) | Low - 10 min mixed / 13.5 min idle in Stage 12 | post-1.0.0 |
 | Dashboard list and live-channel latency under fleet load | Medium - Stage 12 load had no dashboard client | post-1.0.0 |
@@ -2434,8 +2441,10 @@ expiry (D-069) was removed and verified in §25. Outbox compaction (D-070) was r
 §26. Concurrent asset assignment and concurrent session start on one PC were removed and verified in §27
 (D-071). `fleet.changed` delivery on a subscribed socket was removed and verified in §28 (D-072). The
 live-channel 64-socket and 1 024-ticket caps and their release behaviour were removed and verified in
-§29 (D-073). The two-operator session-end race noted in D-071 was verified in §30 (D-074). The dashboard
-refresh and accessibility audit are recorded in §22.
+§29 (D-073). The two-operator session-end race noted in D-071 was verified in §30 (D-074). Dropped TCP
+with a healthy server, concurrent redemption of one live ticket and the dashboard client's stale-ticket
+reconnect guard were removed and verified in §31 (D-075); a release-binary fleet dropped-TCP drill remains
+**Not tested**. The dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2458,8 +2467,9 @@ next work is the highest-impact open items in §19, in this order:
    (D-070, §26) were completed post-1.0.0; the concurrent asset-assignment and session-start races are
    now verified (D-071, §27), `fleet.changed` delivery reaches a subscribed socket (§28, D-072), the
    live-channel ticket and socket caps are verified at their bounds (§29, D-073), the two-operator
-   session-end race is verified (§30, D-074), and the remaining gaps are the measurement gaps listed in
-   §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
+   session-end race is verified (§30, D-074), dropped TCP with a healthy server and the live-ticket
+   reconnect race are covered at the protocol boundary (§31, D-075), and the remaining gaps are the
+   measurement gaps listed in §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -3046,3 +3056,69 @@ documentation changed. Decision record: D-074.*
   row nor adds a desk snapshot or audit row.
 - No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
   triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 31. Post-1.0.0 recovery verification: dropped TCP and live-ticket reconnect (2026-12-16)
+
+*Not a new stage: closes the §19 "Dropped TCP while the server stays healthy; socket reconnect during
+ticket redemption" item at the protocol boundary and fixes the stale-ticket race it exposed in the
+dashboard client. No server schema, protocol frame, route permission, configuration knob or production
+server code changed; the only production change is the `LiveClient` generation guard. Decision record:
+D-075.*
+
+### What changed
+
+- **Dashboard client generation guard.** `web/src/lib/ws/client.ts` adds a start/stop generation to
+  `LiveClient`. Every continuation after a ticket request or socket creation, every socket callback and
+  every retry timer checks that it still belongs to the current cycle, so a ticket fetched before
+  `stop()`/`start()` can neither open a second socket nor report an error or schedule a retry.
+- **Dashboard client tests.** `web/src/lib/ws/client.test.ts` covers a handshake dropping before open
+  and fetching a fresh ticket, a stale ticket promise resolving after stop/restart without opening a
+  second socket, and a stale ticket promise rejecting after stop/restart without a transport error or
+  retry.
+- **Agent transport dropped-TCP test.** `crates/krida-agent/tests/dropped_tcp.rs` drives the real
+  blocking `reqwest` transport and `Link` scheduler against a loopback listener that reads the complete
+  event request, stays healthy and closes before any response. It asserts a retryable failure, both
+  events retained, no retry inside the backoff window, one later delivery of both events, empty outbox,
+  and the expected failure and batch counters. `rcgen` is added only as an agent dev-dependency; it was
+  already locked for `krida-server`, so no new crate version was introduced.
+- **Server live-socket and ticket tests.** `crates/krida-server/tests/http.rs` gains
+  `a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects` (drop a live socket's
+  TCP stream without a close frame, assert permit count returns to zero and `/healthz` stays `200`,
+  old-ticket replay is `401`, and a fresh ticket receives `hello` and a later `fleet.changed`) and
+  `concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket` (four concurrent handshakes on
+  one ticket yield one socket and three `401` refusals).
+- **Docs.** `DECISIONS.md` (D-075), `TESTING_STRATEGY.md` (§6.8 and §5 caveat), `SECURITY.md` (Stage 07
+  dropped-socket row), `PERFORMANCE.md` (§4 caveat, §7 limitation), and this status document (§9.4,
+  §14.7, §18 limitation 39, §19, §20, §31). The §19 item was removed.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted agent dropped-TCP test | **Passed** — 1 passed per run, three consecutive runs | `cargo test -p krida-agent --test dropped_tcp`; about 0.2 s per run |
+| Targeted server live-socket tests | **Passed** — 1 passed per run each, three consecutive runs | `cargo test -p krida-server --features integration --test http concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket` and `... a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects` with `KRIDA_TEST_DATABASE_URL`; about 1.5 s and 1.5–1.9 s per run |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 417 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 124 core, 93 server unit (2 ignored), 18 engine, 56 http (up from 54), 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 152 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | `LiveClient` tests added; gate run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and source decode cleanly |
+| Release-binary fleet dropped-TCP drill with database row deltas | **Not tested** | Agent test uses a loopback plain-HTTP listener and the real transport/scheduler; server tests use the debug build and in-process router; still listed in §19 and `PERFORMANCE.md` §7 |
+| Browser reconnect during a real ticket redemption | **Not tested** | `LiveClient` is covered with a fake socket and deferred ticket promise; no browser run forced the race |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The agent test proves the real transport and scheduler over a loopback plain-HTTP connection, not TLS
+  and not the release KRIDA server.
+- The server tests run on the debug build over loopback against the in-process router, not a release
+  server with a multi-agent fleet and database row-count deltas.
+- The dashboard client test uses a fake socket and deferred ticket promise; it proves the generation
+  guard, not rendering in a browser.
+- `rcgen` is now an agent dev-dependency only; no new locked crate version was added, and the
+  pre-existing ignored tests and triaged `cargo audit` advisories are unchanged by this scope.

@@ -132,10 +132,14 @@ events remain in their outboxes by design.
   the mock reports both as duplicates, and the batch is settled. This is the idempotency claim the Stage 05
   design rests on, exercised without a socket race.
 
-Not covered by these drills: a dropped TCP connection while the server remains healthy (the server-kill
-drill closes connections because the process dies), a database failure during a specific maintenance sweep,
-and a WebSocket ticket redemption interrupted by a client reconnect. Those remain **Not tested** in
-`PROJECT_STATUS.md`.
+Not covered by these release-fleet drills: a dropped TCP connection while the server remains healthy (the
+server-kill drill closes connections because the process dies), a database failure during a specific
+maintenance sweep, and a WebSocket ticket redemption interrupted by a client reconnect. The dropped-TCP
+and ticket-reconnect protocol boundaries are now covered by integration tests (D-075,
+`TESTING_STRATEGY.md` §6.8): a real agent transport retries a request whose connection is closed before
+any response, a live socket whose TCP stream is dropped releases its permit and reconnects on a fresh
+ticket, and concurrent redemptions of one ticket admit exactly one socket. A release-binary, multi-agent
+dropped-TCP drill with database row deltas remains **Not tested** in `PROJECT_STATUS.md`.
 
 ## 5. Soak
 
@@ -229,8 +233,9 @@ the device enumeration path. The one-hour window therefore remains open and is r
 ## 7. Not tested
 
 - A real 100-PC venue LAN or Wi-Fi; every load and recovery run used loopback.
-- A dropped TCP connection while the server process stays healthy, and a socket reconnect while a ticket
-  is being redeemed.
+- A release-binary, multi-agent dropped-TCP drill with database row deltas; the agent transport retry,
+  server dropped-socket permit release/fresh-ticket reconnect and concurrent ticket redemption are
+  covered at the protocol boundary by integration tests (`TESTING_STRATEGY.md` §6.8).
 - Database failure during a maintenance sweep; only a database stop/start during active ingestion ran.
 - 1 024 simultaneous WebSocket tickets or 64 concurrent dashboard sockets together with simulated-agent
   load; the caps alone are correctness-tested (`TESTING_STRATEGY.md` §6.7).
