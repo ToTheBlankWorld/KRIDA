@@ -324,6 +324,7 @@ as the `system` actor with the fact that justified them.
 **Introduced: Stage 07.** React 19 + TypeScript SPA, built with Vite, styled with Tailwind 4, built on Radix UI primitives with a local component library. Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the other seven.
 
 - Served by the Rust server from the same origin as the API. Same-origin avoids CORS entirely and lets the session cookie be `SameSite=Strict` with no cross-site exceptions. The server reads the build from `KRIDA_WEB_DIR` (default `web/dist`); an absent build is a `503`, never a blank page (D-040).
+- Marked text assets of at least 256 bytes are gzip-compressed when the client negotiates gzip, with `Vary: Accept-Encoding`; API responses, fonts, images and tiny assets remain unencoded (D-067).
 - No client-side authorisation decisions. The UI hides controls it knows the user cannot use, but every request is authorised again on the server.
 - Live updates via the WebSocket hub; HTTP is used for all mutations and for initial page loads. A socket message is a *hint to refetch*, never data to render (D-039).
 - No fabricated data. Empty states are explicit; a component that has no backend data shows an empty state, never a plausible-looking placeholder.

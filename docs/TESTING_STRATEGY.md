@@ -563,10 +563,20 @@ Two metrics, two methods, and neither is a claim about venue Wi-Fi.
 - **Result (cold):** first paint **48 ms**, first contentful paint **84 ms**, DOMContentLoaded 65 ms, load
   66 ms, 10 resources, **583 KiB** transferred uncompressed.
 - **What it says and does not say.** It says the shell paints quickly from a local server with no network
-  in between. It does not say a venue laptop on Wi-Fi sees 84 ms: the server does not compress static
-  assets yet (D-040), so the same build would move ~583 KiB where the gzipped bundle is ~173 KiB. The
-  gzip limitation is recorded in `PROJECT_STATUS.md` §12 and is a serving optimisation, not a stage
-  requirement.
+  in between. It does not say a venue laptop on Wi-Fi sees 84 ms: at the time of that measurement the
+  server did not compress static assets (D-040), so the same build would move ~583 KiB where the
+  gzipped bundle was ~173 KiB. Gzip negotiation was added post-1.0.0 (D-067); the historical baseline
+  stays as recorded, and the updated transfer measurement follows.
+
+**Post-1.0.0 compression update (2026-12-16).** The cold-paint figures above are the Stage 07
+debug-build baseline and are kept as recorded. Static assets now negotiate gzip (D-067). A cold load
+of the current built bundle in headless Chrome 159 over loopback TLS against the release server (cache
+disabled) measured document plus recorded resource entries: **623,610 bytes decoded → 202,541 bytes
+encoded** (204,941 bytes including headers). The hashed JavaScript entry moved 537,422 → 165,974
+bytes, CSS 57,394 → 9,851 bytes, the shell 1,199 → 649 bytes, `theme-init.js` 957 → 553 bytes and SVG
+1,023 → 461 bytes; the WOFF2 font stayed identity at 24,532 bytes and `/api/v1/auth/me` stayed identity
+at 60 bytes. This is still a loopback measurement with scratch Node/CDP tooling, not venue Wi-Fi or a
+repeat of the paint timing.
 
 ### 5.8 Inventory list latency (Stage 08)
 

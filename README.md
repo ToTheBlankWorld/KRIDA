@@ -173,6 +173,9 @@ budgets measured by `pnpm bundle:check`: JavaScript **203.7 KiB** (budget 210 Ki
   Alerts, Fleet, Inventory, Events, Audit and Sessions.
 - Added `docs/screenshots/` (23 optimised WebP screenshots, about 1.2 MiB total) and
   refreshed this README with a complete screen gallery.
+- Dashboard text assets now negotiate gzip (`Content-Encoding: gzip`, with
+  `Vary: Accept-Encoding`) when the browser offers it; API responses, fonts, images and
+  assets under 256 bytes remain unencoded.
 - Added unit tests for dialog focus restoration and the mobile navigation drawer; the
   suite is 14 files and 124 tests.
 - No new product capability, hidden monitoring or client-side authorisation was added;

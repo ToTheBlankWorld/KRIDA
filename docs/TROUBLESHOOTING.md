@@ -209,7 +209,9 @@ show it, or a `peripheral_removed` alert does not appear.
   browser cache.
 - If only some screens are missing, check the role permissions: navigation is derived from the same
   matrix; `/audit` is hidden and refused for technicians/viewers.
-- Static assets are uncompressed in v1.0.0; a slow cold load is a known limitation, not corruption.
+- Static dashboard text assets negotiate gzip (`Content-Encoding: gzip`, `Vary: Accept-Encoding`);
+  API responses, fonts, images and assets under 256 bytes stay unencoded. If a proxy or client strips
+  `Accept-Encoding`, the load falls back to identity without corruption (D-067).
 - Firefox/WebKit are not tested for v1.0.0; use Edge or Chrome if you hit a browser-specific issue.
 
 ---
@@ -285,8 +287,8 @@ Some behaviour is documented and intentional for v1.0.0; do not treat it as a de
 - Browser coverage is Chromium (Edge/Chrome); Firefox/WebKit and NVDA/TalkBack are **Not tested**.
 - Physical USB removal/replug, real multi-machine venue LAN, native PostgreSQL backup/restore, one-hour
   idle CPU and multi-hour soak remain **Not tested** as listed in [PROJECT_STATUS.md](PROJECT_STATUS.md).
-- Session rows are never deleted after expiry; static assets are uncompressed; `tamper_suspected` has no
-  producer; outbox space is not reclaimed after compaction.
+- Session rows are never deleted after expiry; `tamper_suspected` has no producer; outbox space is not
+  reclaimed after compaction.
 
 When escalating, include: KRIDA version (`/healthz` and `agent.toml`/binary version), Windows version,
 exact symptom and timestamps (UTC), relevant redacted log excerpts, `healthz` output and the output of

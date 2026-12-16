@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-16 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22 and static asset compression in §23 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -941,7 +941,8 @@ Method and hardware in `TESTING_STRATEGY.md` §5.7.
 | Bundle, gzipped | 184.7 KiB JS, 6.8 KiB CSS, 166.7 KiB entry |
 
 The 84 ms is a loopback figure against an uncompressed debug server. It is not a venue Wi-Fi claim, and
-the stage does not make one.
+the stage does not make one. Static dashboard assets now negotiate gzip post-1.0.0 (D-067); the current
+compressed transfer measurement is recorded in §23 while the Stage 07 baseline above stays historical.
 
 ### 9.6 Defects found during the stage and fixed
 
@@ -965,9 +966,10 @@ the stage does not make one.
 
 ### 9.7 Not tested or blocked in this stage
 
-- **Static assets are not compressed.** A cold load moved 583 KiB where the gzipped bundle is 173 KiB. On
-  loopback that is invisible; on venue Wi-Fi it is not (D-040). Recorded as a limitation in §12 rather
-  than fixed here, because it is a serving optimisation outside the stage's scope.
+- **Static assets were not compressed in Stage 07.** A cold load moved 583 KiB where the gzipped bundle
+  was 173 KiB. On loopback that is invisible; on venue Wi-Fi it is not (D-040). Recorded as a limitation
+  in §12 rather than fixed here, because it was a serving optimisation outside the stage's scope.
+  **Resolved post-1.0.0:** dashboard assets now negotiate gzip (D-067, §23).
 - **The ticket and socket caps are code, not measurements.** No load test has driven 1 024 tickets or 64
   sockets. They are bounds in a `Mutex`-guarded map, not a proven backpressure story.
 - **First paint is measured on loopback only**, in headless Chromium, against the debug server. No venue
@@ -2168,9 +2170,10 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
 4. **Session-scoped severity is not implemented.** "In session" versus "outside session" is one of the
    roadmap's severity inputs, but the product has no gaming-session domain to compare an event against
    (§8.7). Severity is currently per rule, per venue.
-5. **Static assets are served uncompressed.** A cold dashboard load moved 583 KiB where the gzipped
-   bundle is 173 KiB. On loopback that is invisible; on venue Wi-Fi it is not, and the server does not
-   negotiate `Content-Encoding` (D-040).
+5. **Static assets are compressed (resolved post-1.0.0).** The Stage 07 baseline moved 583 KiB where the
+   gzipped bundle was 173 KiB because the server did not negotiate `Content-Encoding` (D-040). Marked
+   dashboard text assets now use gzip when offered and keep `Vary: Accept-Encoding`; API responses,
+   fonts, images and assets under 256 bytes remain unencoded (D-067, §23).
 6. **`tamper_suspected` has a rule and no producer.** The row exists so the settings surface is complete;
    the inventory rules that would raise it are a later stage (§8.7).
 7. **Hub correlation is a ten-second time window.** A hub and an unrelated device removed seconds apart on
@@ -2356,7 +2359,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Server-driven credential expiry | Low - agent-driven rotation covers the compliant case | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
-| Static asset compression (`Content-Encoding`) | Medium - 583 KiB cold vs 173 KiB gzipped | post-1.0.0 |
 | Live channel caps under load (64 sockets, 1 024 tickets) | Low - bounds exist, not driven | post-1.0.0 |
 | `fleet.changed` delivery on a subscribed socket | Low - publish and parse are covered, the round trip is not | post-1.0.0 |
 | Concurrent assignment of one asset (row lock not raced) | Low - `FOR UPDATE` is the mechanism, not a proven race | post-1.0.0 |
@@ -2412,6 +2414,10 @@ the unprivileged documentation review did not re-run elevated service/MSI, nativ
 physical hardware, AT/cross-browser or long-duration performance checks, and those remain listed for
 post-1.0.0.
 
+Closed post-1.0.0: static asset compression (`Content-Encoding: gzip` for marked dashboard assets with
+`Vary: Accept-Encoding`, D-067) was removed from the table and verified in §23. The dashboard refresh and
+accessibility audit are recorded in §22.
+
 ---
 
 ## 20. Next recommended task
@@ -2428,9 +2434,10 @@ next work is the highest-impact open items in §19, in this order:
 3. **Real venue validation:** deploy on a multi-machine LAN with DNS/TLS name checks, exercise a
    physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, one-hour idle
    CPU, multi-hour soak and dashboard/live-channel under load.
-4. **Product gaps that affect daily operation:** configure `Content-Encoding` compression, add
-   dashboard user/token/password administration (replacing API-only workflows), add server-driven
-   credential expiry and outbox compaction, and close the concurrency/measurement gaps listed in §19.
+4. **Product gaps that affect daily operation:** add dashboard user/token/password administration
+   (replacing API-only workflows), add server-driven credential expiry and outbox compaction, and close
+   the concurrency/measurement gaps listed in §19. (Static asset compression was completed post-1.0.0 —
+   D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2502,3 +2509,56 @@ in D-066.*
   checks on gradient/overlay surfaces) and are not counted as passes or failures.
 - No new capability, remote control, hidden monitoring or client-side authorisation was introduced by this
   refresh.
+
+---
+
+## 23. Post-1.0.0 static asset compression (2026-12-16)
+
+*Not a new stage: closes the D-040 deferred serving optimisation and the §19 open item. No API contract,
+database migration, route permission or CSP rule changed. Decision record: D-067.*
+
+### What changed
+
+- `crates/krida-server/src/routes/web.rs`: `MIN_COMPRESS_BYTES = 256`, a `CompressibleAsset` marker
+  attached by `asset_response`, and a `should_compress` predicate requiring the marker plus a
+  text/JSON/SVG content type.
+- `crates/krida-server/src/routes/mod.rs`: `tower-http` `CompressionLayer` (the `compression-gzip`
+  feature was already enabled in the server manifest) with
+  `SizeAbove::new(web::MIN_COMPRESS_BYTES).and(web::should_compress)`, placed inside `security_headers`
+  so all defensive headers remain outermost.
+- `crates/krida-server/Cargo.toml` (and `Cargo.lock`): `flate2 = "1"` added as a dev-dependency for gzip
+  decoding in the integration test; the crate was already present in the lockfile.
+- `crates/krida-server/tests/http.rs`: `dashboard_assets_are_compressed_only_when_marked_and_accepted`
+  checks gzip encoding and decoding, `Vary: Accept-Encoding`, identity fallback for absent/`identity`/`br`
+  offers, shell and asset CSP/cache headers, unchanged fonts and tiny files, unencoded `/healthz`, and
+  missing-asset JSON 404s.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Unit test `routes::web::tests::only_marked_compressible_assets_are_compressed` | **Passed** | `routes::web` suite 6 passed |
+| Integration test `dashboard_assets_are_compressed_only_when_marked_and_accepted` | **Passed** | Real router, temporary dashboard, real database; gzip decoded with `flate2`; `http` suite 45 passed |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 395 passed, 0 failed, 3 ignored | Full workspace; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | Exit 0 (policy unchanged; `cargo audit` remains triaged-failing per the pre-existing advisories in `TESTING_STRATEGY.md` §5.4.1) |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 14 files, 124 tests; JS 203.7 KiB / 210, CSS 9.7 KiB / 20, entry 162.3 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script test suite |
+| Release-server gzip negotiation (curl, loopback TLS) | **Passed** | GET of the hashed JS entry with `Accept-Encoding: gzip`: `200`, `content-encoding: gzip`, `vary: accept-encoding`, `content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'`, immutable cache header, `x-content-type-options: nosniff`, chunked transfer; GET `/healthz` with gzip: identity, `content-length: 72` |
+| Release-server cold-load measurement in headless Chrome 159 | **Passed** — 623,610 bytes decoded → 202,541 bytes encoded; 204,941 bytes total transfer including headers | Loopback TLS, cache disabled, release server with `web/dist`; JS 537,422 → 165,974, CSS 57,394 → 9,851, shell 1,199 → 649, `theme-init.js` 957 → 553, SVG 1,023 → 461, WOFF2 24,532 identity, `/api/v1/auth/me` 60 identity |
+| Security headers / CSP on compressed assets | **Passed** | Compressed asset response keeps its CSP, immutable cache control and `nosniff`; shell keeps its application CSP and `no-store`; `security_headers` remains outermost |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs decode cleanly |
+| Real venue LAN / Wi-Fi transfer timing | **Not tested** | Loopback only; no physical venue network available |
+| Brotli or other `Content-Encoding` negotiation | **Not implemented** | Only gzip is enabled; clients offering only `br` receive identity |
+| Browser audit/capture as checked-in CI automation | **Not implemented** | Compression measurement used scratch Node/CDP tooling outside the repository |
+
+### Known limitations
+
+- Only gzip is enabled; Brotli is not offered. Assets below 256 bytes, fonts, images and all API
+  responses remain identity-encoded by design.
+- The transfer measurement is a loopback release-server figure with manual scratch tooling, not a venue
+  Wi-Fi or first-paint claim; physical multi-machine LAN timing remains **Not tested**.
+- `cargo audit` remains triaged-failing on the previously documented advisories; no new dependency
+  entered the built graph (only a dev-dependency lockfile edge), and `cargo deny check` passes.

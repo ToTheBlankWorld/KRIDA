@@ -1478,6 +1478,166 @@ async fn the_dashboard_is_served_from_the_same_origin_with_a_working_policy() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+#[tokio::test]
+async fn dashboard_assets_are_compressed_only_when_marked_and_accepted() {
+    use std::io::Read as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("krida-static-gzip-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(root.join("assets")).expect("assets dir");
+    let shell = format!(
+        "<!doctype html><html><head>{}</head><body><div id=\"root\"></div><script type=\"module\" src=\"/assets/app.js\"></script></body></html>",
+        "<meta name=\"viewport\" content=\"width=device-width\">".repeat(12)
+    );
+    std::fs::write(root.join("index.html"), &shell).expect("index");
+    let script = "console.log('krida compression check');\n".repeat(64);
+    std::fs::write(root.join("assets").join("app.js"), &script).expect("script");
+    let font = [0x77u8, 0x4f, 0x46, 0x32].repeat(512);
+    std::fs::write(root.join("assets").join("font.woff2"), &font).expect("font");
+    std::fs::write(root.join("assets").join("tiny.txt"), "tiny").expect("tiny");
+
+    let harness = Harness::with_web_dir(&base, root.clone()).await;
+    let app = harness.router();
+
+    // A gzip-capable client gets the asset compressed and still receives the
+    // exact bytes after decoding.
+    let (status, headers, compressed) =
+        raw_get_encoding(&app, "/assets/app.js", Some("gzip")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .expect("cache")
+            .contains("immutable"),
+        "hashed build output must stay cacheable"
+    );
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("csp")
+            .contains("default-src 'none'"),
+        "a script asset keeps the API policy"
+    );
+    assert!(
+        headers[header::VARY]
+            .to_str()
+            .expect("vary")
+            .to_ascii_lowercase()
+            .contains("accept-encoding"),
+        "the negotiated encoding must be part of the cache key"
+    );
+    assert!(
+        compressed.len() < script.len(),
+        "gzip must reduce the transfer: {} vs {}",
+        compressed.len(),
+        script.len()
+    );
+    let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+    let mut decoded = String::new();
+    decoder
+        .read_to_string(&mut decoded)
+        .expect("gzip body decodes");
+    assert_eq!(decoded, script);
+
+    // Without a supported gzip offer the asset is sent unchanged, but caches
+    // are still told that the representation varies by encoding.
+    for accept in [None, Some("identity"), Some("br")] {
+        let (status, headers, plain) = raw_get_encoding(&app, "/assets/app.js", accept).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            headers.get(header::CONTENT_ENCODING).is_none(),
+            "{accept:?} must not receive a compressed asset"
+        );
+        assert!(
+            headers[header::VARY]
+                .to_str()
+                .expect("vary")
+                .to_ascii_lowercase()
+                .contains("accept-encoding")
+        );
+        assert_eq!(plain, script.as_bytes());
+    }
+
+    // The shell is compressed too, and keeps the application policy and no-store.
+    let (status, headers, compressed) = raw_get_encoding(&app, "/", Some("gzip")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("csp")
+            .contains("script-src 'self'")
+    );
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .expect("cache")
+            .contains("no-store")
+    );
+    let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+    let mut decoded = String::new();
+    decoder
+        .read_to_string(&mut decoded)
+        .expect("gzip shell decodes");
+    assert_eq!(decoded, shell);
+
+    // Already-compressed formats and tiny assets are left alone.
+    let (status, headers, bytes) = raw_get_encoding(&app, "/assets/font.woff2", Some("gzip")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(bytes, font);
+    let (status, headers, bytes) = raw_get_encoding(&app, "/assets/tiny.txt", Some("gzip")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(bytes, b"tiny");
+
+    // The API is not compressed, even when the client asks for gzip.
+    let (status, headers, bytes) = raw_get_encoding(&app, "/healthz", Some("gzip")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    assert!(serde_json::from_slice::<Value>(&bytes).is_ok());
+
+    // Missing assets keep the JSON 404 contract, unencoded.
+    let (status, headers, bytes) = raw_get_encoding(&app, "/assets/missing.js", Some("gzip")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["code"], "not_found");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Sends a GET with an optional `Accept-Encoding` and keeps the raw body bytes.
+async fn raw_get_encoding(
+    app: &axum::Router,
+    uri: &str,
+    accept_encoding: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut builder = Request::builder().method("GET").uri(uri);
+    if let Some(encoding) = accept_encoding {
+        builder = builder.header(header::ACCEPT_ENCODING, encoding);
+    }
+    let request = builder.body(Body::empty()).expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
 /// Sends a GET and keeps the response headers, which the JSON helper discards.
 async fn raw_get(app: &axum::Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, Value) {
     let request = Request::builder()

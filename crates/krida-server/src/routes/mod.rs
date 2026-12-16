@@ -26,6 +26,8 @@ use axum::{Json, Router};
 use krida_core::meta::{PRODUCT_NAME, VERSION};
 use krida_core::protocol::ApiError as ApiErrorBody;
 use serde_json::json;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{Predicate, SizeAbove};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::{MakeSpan, TraceLayer};
@@ -73,6 +75,13 @@ pub fn router(state: AppState) -> Router {
             REQUEST_TIMEOUT,
         ))
         .layer(TraceLayer::new_for_http().make_span_with(RequestSpan))
+        // Only the dashboard assets marked by `web::asset_response` are
+        // compressed, and only when the client negotiates gzip. API responses
+        // keep their unencoded contract.
+        .layer(
+            CompressionLayer::new()
+                .compress_when(SizeAbove::new(web::MIN_COMPRESS_BYTES).and(web::should_compress)),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::ratelimit::guard,

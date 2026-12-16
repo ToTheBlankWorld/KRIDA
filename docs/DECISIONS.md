@@ -919,7 +919,8 @@ is unit-tested against both.
 - *Deferred:* the server does not compress static assets. A cold load transferred 583 KiB uncompressed
   where the bundle is 173 KiB gzipped; on a gigabit LAN that is ~5 ms and on Wi-Fi it is noticeable. This
   is recorded as a limitation in `PROJECT_STATUS.md` §11 rather than fixed here, because it is a serving
-  optimisation and not part of the stage's scope.
+  optimisation and not part of the stage's scope. **Resolved post-1.0.0:** dashboard assets now negotiate
+  gzip; see D-067 and `PROJECT_STATUS.md` §23.
 
 ---
 
@@ -1845,3 +1846,40 @@ screenshots and explicit test and audit evidence.
 - *Neutral:* `axe-core` is a devDependency only; the two font packages add to the dependency graph and
   shipped assets, not to runtime network calls. A future browser-test CI job would formalise the
   current manual harness.
+
+---
+
+## D-067: Dashboard assets are gzip-compressed at the same origin, and only marked assets
+
+**Status:** Accepted · **Post-1.0.0** (2026-12-16)
+
+**Context.** D-040 deferred compression because it was not a Stage 07 requirement, leaving a cold
+dashboard load around 583 KiB where the gzipped bundles were around 173 KiB. On a venue LAN or Wi-Fi
+that is the largest remaining daily-use cost of the dashboard. A generic compression layer applied to
+every response would change the API response contract (framing and `Content-Length`), add
+`Vary: Accept-Encoding` to dynamic responses and spend CPU compressing data that is not beneficial
+(already-compressed fonts and images) or, worse, dynamic authenticated content.
+
+**Decision.** Enable `tower-http` `CompressionLayer` with the `compression-gzip` feature and a predicate
+that requires both `SizeAbove::new(web::MIN_COMPRESS_BYTES)` (256 bytes) and `web::should_compress`.
+`web::asset_response` attaches a `CompressibleAsset` marker extension; `should_compress` checks that
+marker and a text, JSON or SVG content type. `index.html`, `theme-init.js`, JavaScript, CSS, SVG and
+source maps are therefore eligible; `.woff2`, images, API JSON and error bodies are not. The layer sits
+inside `security_headers` so every defensive header remains outermost, and `tower-http` sets
+`Content-Encoding: gzip` plus `Vary: Accept-Encoding` only when gzip is negotiated. Clients that omit
+`Accept-Encoding` or offer only another coding receive identity bytes.
+
+**Consequences.**
+
+- *Positive:* built dashboard transfer is gzip-negotiated without a reverse proxy. A headless Chrome
+  cold load over loopback TLS against the release server moved 623,610 bytes decoded to 202,541 bytes
+  encoded (document plus recorded resource entries, including `/api/v1/auth/me` and the font).
+- *Positive:* API responses remain unencoded with their existing framing, so the API contract does not
+  change and no dynamic authenticated response is compressed (no BREACH-style compression oracle).
+- *Positive:* immutable cache and security headers are unchanged; `Vary: Accept-Encoding` keeps shared
+  caches from serving a gzip representation to a client that cannot decode it.
+- *Negative:* only gzip is enabled (no Brotli), and assets below 256 bytes stay identity because gzip
+  overhead exceeds the saving.
+- *Tested:* unit predicate test plus an integration test that decodes gzip with `flate2`, checks
+  identity negotiation for absent, `identity` and `br`, checks the shell and asset headers, and asserts
+  fonts, tiny files, `/healthz` and missing-asset 404s stay unencoded.

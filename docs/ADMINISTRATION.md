@@ -275,8 +275,9 @@ Retention notes and limitations:
 - The maintenance sweep purges history older than the configured windows; the API cannot read deleted
   history. **Operator session rows are not deleted after expiry** - expired sessions cannot be used, but
   the table grows until housekeeping is added (known limitation).
-- Static dashboard assets are served uncompressed in v1.0.0 (known limitation; see
-  [PROJECT_STATUS.md](PROJECT_STATUS.md)).
+- Static dashboard text assets are gzip-compressed (`Content-Encoding: gzip`, `Vary: Accept-Encoding`)
+  when the client offers gzip; API responses, fonts, images and assets under 256 bytes remain
+  unencoded (D-067).
 
 ---
 

@@ -10,17 +10,69 @@
 //! - an unknown path that looks like a file returns `404`, because returning HTML
 //!   for a missing `.js` makes the browser parse a page as JavaScript;
 //! - hashed assets are immutable for a year while `index.html` is never cached,
-//!   so a deploy is picked up on the next navigation without a hard refresh.
+//!   so a deploy is picked up on the next navigation without a hard refresh;
+//! - marked text assets are served gzip-compressed when the client accepts it,
+//!   while API responses stay uncompressed and unchanged.
 
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::http::{Extensions, HeaderMap, Method, StatusCode, Uri, Version, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
 use crate::state::AppState;
+
+/// Smallest dashboard asset worth compressing, in bytes.
+///
+/// Below this a gzip header and trailer cost more than the saved bytes. The
+/// value is shared with the router's [`tower_http::compression::predicate::SizeAbove`]
+/// predicate so the policy lives in one place.
+pub const MIN_COMPRESS_BYTES: u16 = 256;
+
+/// Marks a response produced by [`asset_response`] as a compressible dashboard
+/// asset.
+///
+/// The compression predicate keys on this marker rather than on the content
+/// type alone, so an API JSON response can never be compressed by accident even
+/// though it shares `application/json` with a source map.
+#[derive(Clone, Copy, Debug)]
+pub struct CompressibleAsset;
+
+/// Compression predicate for dashboard assets.
+///
+/// Only responses marked with [`CompressibleAsset`] and carrying a text-based
+/// (or JSON/SVG) media type are compressed. Images and fonts are already
+/// compressed, and API responses are deliberately excluded so their contract
+/// and framing stay unchanged.
+pub(crate) fn should_compress(
+    _status: StatusCode,
+    _version: Version,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> bool {
+    extensions.get::<CompressibleAsset>().is_some()
+        && headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(is_compressible_type)
+}
+
+/// Whether a media type benefits from gzip.
+fn is_compressible_type(content_type: &str) -> bool {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    media_type.starts_with("text/")
+        || matches!(
+            media_type.as_str(),
+            "application/json" | "application/manifest+json" | "image/svg+xml"
+        )
+}
 
 /// The file served for `/` and for client-side routes.
 const INDEX: &str = "index.html";
@@ -182,6 +234,7 @@ fn asset_response(relative: &Path, bytes: Vec<u8>, cache: &'static str, head: bo
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type(relative))
         .header(header::CACHE_CONTROL, cache)
+        .extension(CompressibleAsset)
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -200,6 +253,7 @@ fn not_found_json() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
 
     #[test]
     fn the_root_is_the_application_shell() {
@@ -250,5 +304,37 @@ mod tests {
             content_type(Path::new("blob.bin")),
             "application/octet-stream"
         );
+    }
+
+    fn predicate_result(content_type: &str, marked: bool) -> bool {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(content_type).expect("content type"),
+        );
+        let mut extensions = Extensions::new();
+        if marked {
+            extensions.insert(CompressibleAsset);
+        }
+        should_compress(StatusCode::OK, Version::HTTP_11, &headers, &extensions)
+    }
+
+    #[test]
+    fn only_marked_compressible_assets_are_compressed() {
+        assert!(predicate_result("text/javascript; charset=utf-8", true));
+        assert!(predicate_result("text/css; charset=utf-8", true));
+        assert!(predicate_result("text/html; charset=utf-8", true));
+        assert!(predicate_result("application/json; charset=utf-8", true));
+        assert!(predicate_result("image/svg+xml", true));
+        assert!(
+            !predicate_result("text/javascript; charset=utf-8", false),
+            "an unmarked JSON or script response is not a dashboard asset"
+        );
+        assert!(
+            !predicate_result("application/json; charset=utf-8", false),
+            "API JSON must keep its unencoded contract"
+        );
+        assert!(!predicate_result("font/woff2", true));
+        assert!(!predicate_result("image/png", true));
     }
 }
