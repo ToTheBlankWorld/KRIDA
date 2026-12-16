@@ -233,9 +233,12 @@ the same PC: remove any stale `credential.bin`, issue a fresh enrolment token, s
 let the service reload (or restart it). The PC keeps its history and devices; it appears in the fleet
 with revoked status.
 
-The agent also rotates its own credential periodically (`rotate_after_hours = 720`, 30 days default) so
-a copied credential stops working without interrupting the real agent. Server-driven credential expiry
-is not implemented; the rotation policy is agent-driven.
+The agent rotates its own credential periodically (`rotate_after_hours = 720`, 30 days default) so
+a copied credential stops working without interrupting the real agent. The server independently enforces
+an age ceiling (`KRIDA_CREDENTIAL_MAX_AGE_HOURS`, 1440 h / 60 days default): once a credential reaches the
+ceiling, ordinary agent calls return `401 credential_expired`, and the agent rotates on its next poll
+without operator re-enrolment. Lower the ceiling to force rotation sooner; an expired credential can
+still call the rotation endpoint, while a revoked credential cannot.
 
 ---
 
@@ -318,6 +321,7 @@ The Windows service reads `%ProgramData%\KRIDA-Server\server.env` at start-up. I
 | `KRIDA_SESSION_TTL_HOURS` | Operator session lifetime in hours (12; range 1-720) |
 | `KRIDA_HEARTBEAT_SECS` | Agent heartbeat interval in seconds (15; range 5-3600) |
 | `KRIDA_OFFLINE_AFTER_SECS` | Silence before a PC is considered offline (45; must be >= heartbeat interval) |
+| `KRIDA_CREDENTIAL_MAX_AGE_HOURS` | Maximum age of an agent credential before ordinary calls require rotation (1440; range 1-8760; rotation is still accepted while expired) |
 | `KRIDA_COOKIE_SECURE` | `true` (default) sends Secure cookies; never set false on a LAN deployment unless you accept plaintext cookies |
 | `KRIDA_WEB_DIR` | Built dashboard directory (`web/dist` for console; installed service points at Program Files) |
 | `KRIDA_LOG_DIR` | Directory for daily rolling server logs (unset for console stdout) |
@@ -328,12 +332,14 @@ The Windows service reads `%ProgramData%\KRIDA-Server\server.env` at start-up. I
 upper-case ASCII letters/digits/underscores; a malformed file stops startup. **Re-running
 `install-server.ps1` rewrites `server.env` from its parameters**, so manual edits are overwritten on
 upgrade; keep a copy of your intended settings and pass matching parameters or re-apply edits after
-install. The retention settings are also parameters on `install-server.ps1`.
+install. The retention settings and the credential age ceiling are also parameters on
+`install-server.ps1` (`-HealthRetentionDays`, `-EventRetentionDays`, `-CredentialMaxAgeHours`).
 
 Agent configuration (`C:\ProgramData\KRIDA\agent.toml`) is preserved across MSI upgrade/uninstall. The
 template in the bundle documents presence settle times (2000/3000/15000 ms), outbox cap (50 000 events,
 30 days), health sample (60 s, 10 % free-disk warning), logging (info, 14 files), reload (30 s),
-heartbeat (15 s), request timeout (5 s), batch size (50), retry (2-300 s) and rotation (720 h). Changing
+heartbeat (15 s), request timeout (5 s), batch size (50), retry (2-300 s) and rotation (720 h). The server
+ceiling may force rotation sooner; the agent handles that automatically. Changing
 `data_dir` or logging directory requires an agent restart; most other settings reload every 30 s. An
 invalid file is logged and the previous configuration stays in force. A configuration path cannot escape
 `data_dir`.

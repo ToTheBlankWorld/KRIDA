@@ -148,7 +148,8 @@ credential → heartbeat → event delivery), token hygiene (replay, expiry), ro
 restored and rejected), offline drain (queue with the server down, drain on return, replay the same
 outbox and prove the delta is `delivered − duplicates`), revocation (agent reports and stops), and
 pinning (an agent pinned to an unrelated CA never completes a handshake). 47 checks, `PASS`/`FAIL` per
-assertion, non-zero exit on any failure.
+assertion, non-zero exit on any failure. Post-1.0.0 server-driven expiry (D-069) is verified separately
+by the unit and real-PostgreSQL integration protocol in §6.3.
 
 Rules that make the run trustworthy rather than merely green:
 
@@ -813,6 +814,34 @@ no-axe CSP probe checked `/administration`, its dialogs, `/settings` and `/inven
 debug build serving the production dashboard bundle. A wrong-current-password attempt was tested once and
 verified; the full `429` lockout path is covered by server tests, not by repeatedly timing out the browser
 harness.
+
+### 6.3 Server-driven credential expiry protocol (post-1.0.0)
+
+**Method.** Three layers, each proving a different claim:
+
+1. **Server boundary and config (unit).** `auth::tests::credential_expiry_triggers_at_the_ceiling_and_not_before`
+   compares one second before the ceiling, exactly at the ceiling and a server clock behind the issue time;
+   `config` tests the default (1440 h), a configured value (24 h) and rejection of `0`, `8761` and
+   non-numeric values; `error::tests::an_expired_agent_credential_maps_to_a_distinct_401_code` pins the
+   `credential_expired` envelope.
+2. **Agent reaction (unit).** `transport` tests classify the code against revoked/unknown 401s and prove
+   `CredentialExpired` is not re-enrolment-triggering; `link::tests::a_server_expired_credential_is_rotated_instead_of_rejected`
+   starts with a stored credential, answers the first heartbeat with `CredentialExpired`, asserts the file
+   survives and the link stays `Online`, then polls after the one-second pause and asserts the replacement
+   secret is on disk and counted.
+3. **Real HTTP + PostgreSQL (integration).** `an_expired_agent_credential_is_refused_except_for_rotation`
+   enrols a PC, records `last_seen_at`, backdates `pcs.enrolled_at` by 61 days in the test schema, and
+   asserts heartbeat and ingest both answer `401` with `code: credential_expired` while `last_seen_at` is
+   unchanged; rotation succeeds with the expired credential; the replaced credential then answers plain
+   `unauthorized`; and the fresh credential heartbeats successfully even though `enrolled_at` remains old,
+   proving the issue time comes from `credential_rotated_at`. The revocation integration test separately
+   proves a revoked credential cannot rotate. The test uses the harness's configured 60-day ceiling, so
+   the boundary is exercised against the real extractor and SQL query, not a mock.
+
+**Limitations.** The smoke harness still exercises agent-initiated file-age rotation and does not restart a
+pre-expiry agent against a changed server ceiling; the server expiry path is covered by the unit and
+integration layers above, not by a physical service restart. Clock skew is tested as a pure function plus
+the server-timestamp SQL lookup, not by changing the host clock.
 
 ---
 

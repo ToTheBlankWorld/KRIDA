@@ -16,6 +16,9 @@ use tracing::error;
 pub enum ApiError {
     /// No valid session or credential was presented.
     Unauthorized,
+    /// The agent credential authenticated, but is older than the configured
+    /// maximum age and must be rotated before normal calls are accepted.
+    CredentialExpired,
     /// A credential was presented but rejected, with a specific reason.
     Denied {
         /// Stable code, for example `invalid_enrollment_token`.
@@ -86,6 +89,13 @@ impl IntoResponse for ApiError {
                 ApiErrorBody {
                     code: "unauthorized".to_owned(),
                     message: "Authentication required.".to_owned(),
+                },
+            ),
+            Self::CredentialExpired => (
+                StatusCode::UNAUTHORIZED,
+                ApiErrorBody {
+                    code: "credential_expired".to_owned(),
+                    message: "The agent credential has expired and must be rotated.".to_owned(),
                 },
             ),
             Self::Denied { code, message } => (
@@ -165,6 +175,14 @@ mod tests {
         let (status, body) = render(ApiError::Unauthorized).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert!(body.contains("unauthorized"));
+    }
+
+    #[tokio::test]
+    async fn an_expired_agent_credential_maps_to_a_distinct_401_code() {
+        let (status, body) = render(ApiError::CredentialExpired).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.contains("credential_expired"), "{body}");
+        assert!(!body.contains("unauthorized"), "{body}");
     }
 
     #[tokio::test]

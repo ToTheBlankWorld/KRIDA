@@ -42,8 +42,9 @@ the problem without describing the implementation.
 - `0002_credential_lookup.sql` adds `pcs_credential_hash_key` (unique, because a digest identifies
   exactly one PC) and a partial index on `last_seen_at` for online rows, which is the only set the
   offline sweep examines.
-- The extractor resolves the credential with `find_pc_id_by_credential`, which performs no writes.
-  Liveness is written by the handler, after validation, once per accepted request.
+- The extractor resolves the credential with `find_agent_credential` (extended by D-069 to include the
+  credential issue time), which performs no writes. Liveness is written by the handler, after
+  validation, once per accepted request.
 
 **Consequences.**
 
@@ -634,7 +635,7 @@ old credential or the new one.
 
 ## D-034: Rotation is driven by file age, revocation replaces the digest, and `Rejected` is terminal
 
-**Status:** Accepted · **Stage:** 05
+**Status:** Accepted · **Stage:** 05 · *extended post-1.0.0 by D-069 (server-driven ceiling)*
 
 **Context.** Three lifecycle questions had to be answered together, because each one decides what the
 agent does on the next poll: when does a credential expire, what happens to queued events when it is
@@ -654,7 +655,8 @@ revoked, and how does an agent stop being a load generator once it is no longer 
 - **Failure is a state machine.** `Disabled` → `Unenrolled` → `Online`, plus `Rejected` when the server
   answers 401. `Rejected` is terminal: the agent deletes the sealed file, logs that enrolment is
   required, and stops calling. A 401 with no configured token is re-enrolment-impossible and therefore
-  terminal too, rather than a retry loop.
+  terminal too, rather than a retry loop. (D-069 adds one non-terminal 401: `credential_expired` keeps
+  the credential and forces rotation instead of deletion.)
 
 **Consequences.**
 
@@ -667,13 +669,16 @@ revoked, and how does an agent stop being a load generator once it is no longer 
   registry or backup tool that rewrites the file would trigger an early rotation — harmless, because
   rotation is cheap.
 - *Negative*: a clock jump forward ages the credential and triggers a rotation; a jump backward delays
-  one. Neither breaks authentication, because the server does not expire the old secret on its own.
+  one. Before D-069 neither broke authentication because the server did not expire the old secret on
+  its own; now the server's independent `KRIDA_CREDENTIAL_MAX_AGE_HOURS` ceiling still forces rotation
+  even if the agent's local clock is wrong.
 - *Verified*: the smoke harness ages the file by two days, observes the rotation, confirms the server
   recorded `credential_rotated_at`, restores the pre-rotation file and observes the 401, the deletion
   and the absence of further heartbeats (`PROJECT_STATUS.md` §7).
-- *Deferred*: a scheduled *server-driven* expiry (the server refusing a credential older than N days)
-  is not built. It would let an operator force rotation without wall-clock cooperation from the agent,
-  and it belongs with the same rotation policy work as Stage 11's credential hardening.
+- *Deferred (now implemented by D-069)*: a scheduled *server-driven* expiry (the server refusing a
+  credential older than N days) was not built in Stage 05. Post-1.0.0 it is enforced by the server's
+  credential age ceiling, with `POST /api/v1/agent/credential/rotate` still accepting an expired but
+  unrevoked credential so the agent can recover without operator re-enrolment.
 
 ---
 
@@ -1948,3 +1953,63 @@ still reports a CSP violation for it, so a clean CSP console was impossible with
   0 violations on the six new states (23 states across audits); separate CSP probe 0 violations on
   `/administration` and its dialogs, `/settings` and `/inventory`. Bundle: JS 207.6 KiB (budget 210),
   CSS 9.7 KiB (budget 20), entry 166.0 KiB (budget 180).
+
+---
+
+## D-069: The server enforces a credential age ceiling and accepts an expired credential only for rotation
+
+**Status:** Accepted · **Post-1.0.0** (2026-12-16)
+
+**Context.** D-034 left rotation entirely to the agent's local `credential.bin` file age, with the server
+never expiring an agent credential. That covers a compliant agent with a sane clock, but a stopped agent,
+a clock jump, or an operator wanting to force rotation on a schedule had no server-side enforcement. A
+plain 401 is not enough to add expiry: the agent treats every 401 as a revoked/unknown credential,
+deletes its sealed file and stops or re-enrols, so expiring a credential without a distinct signal would
+turn a routine rotation into fleet-wide re-provisioning. Conversely, accepting an expired credential on
+every route would make the ceiling meaningless.
+
+**Decision.**
+
+- Add `KRIDA_CREDENTIAL_MAX_AGE_HOURS` (default **1440 h / 60 days**, validated at startup to `1..=8760`;
+  `Config.credential_max_age`). The agent's own default rotation remains 720 h (30 days), so the server
+  ceiling leaves one full missed agent rotation before it intervenes. The installer writes the variable
+  from its `-CredentialMaxAgeHours` parameter (default 1440).
+- Compute credential age from a server timestamp only: `COALESCE(credential_rotated_at, enrolled_at)`,
+  selected together with the PC id by `store::find_agent_credential` for an unrevoked credential. A
+  credential is expired when `now - issued_at >= max_age`; the boundary counts as expired, and a future
+  timestamp caused by server clock skew is not treated as expired. No agent-supplied time is involved.
+- `AgentAuth` (heartbeat, events and any future ordinary agent route) rejects an expired credential
+  with `401` and the distinct stable code `credential_expired` (`ApiError::CredentialExpired`).
+  Extraction still performs no writes, so an expired or otherwise rejected request cannot refresh
+  `last_seen_at`.
+- `AgentCredential` is the unexpired-agnostic extractor that requires a valid, unrevoked credential and
+  returns its issue time; only `POST /api/v1/agent/credential/rotate` uses it. An expired but unrevoked
+  credential may therefore rotate, proving possession of the secret it is replacing. A revoked or
+  replaced credential remains `401 unauthorized` and cannot rotate.
+- The agent's transport parses the exact `credential_expired` code into
+  `TransportError::CredentialExpired`, distinct from `Unauthorized`: it is not retryable in the network
+  sense but is not terminal — `needs_enrolment()` is false. `Link` keeps the credential and sets
+  `rotation_required`; the next poll (after a one-second pause) forces `try_rotate` regardless of the
+  local file clock. A successful rotation clears the flag, replaces the sealed file and installs the
+  new secret; a failed rotation leaves it set for retry. Revoked/unknown credentials keep the existing
+  delete-and-re-enrol or terminal `Rejected` behaviour.
+
+**Consequences.**
+
+- *Positive:* an operator can force rotation by lowering the ceiling without waiting for agent clocks,
+  while a compliant agent rotates itself first and never notices the ceiling. Existing enrolled PCs
+  older than the ceiling recover by rotating on their next poll rather than needing re-enrolment.
+- *Positive:* the ceiling does not weaken revocation: every lookup still filters `revoked_at IS NULL`,
+  and a revoked credential cannot rotate. Refused calls cannot fake liveness.
+- *Positive:* no schema migration was needed; `pcs.enrolled_at` and `pcs.credential_rotated_at` already
+  carry the server-side issue time.
+- *Negative:* a stolen credential remains a bearer secret until revoked; expiry bounds its lifetime only
+  to the configured ceiling and does not detect a clone in use alongside the real agent (T-05).
+- *Negative:* a tighter ceiling than the agent's `rotate_after_hours` causes one refused heartbeat or
+  batch per rotation (one-second pause, then rotation, then the next call succeeds). That is deliberate
+  and test-pinned.
+- *Tested:* server unit tests for the expiry boundary/config validation/401 code, agent unit tests for
+  code classification and `Link` rotation-not-rejection, and a real-PostgreSQL HTTP integration test
+  proving an expired credential is refused on heartbeat and ingest with `credential_expired`, does not
+  refresh `last_seen_at`, may rotate, stops working after rotation, and yields a working fresh credential
+  even though `enrolled_at` stays old.

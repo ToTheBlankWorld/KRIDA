@@ -38,6 +38,10 @@ pub enum TransportError {
     /// The credential is missing, revoked or unknown. Retrying cannot help:
     /// the PC must be enrolled again by an operator.
     Unauthorized,
+    /// The server accepted the credential's identity but refuses it until it is
+    /// rotated (the server's credential age ceiling was reached). The agent
+    /// keeps the credential and calls `rotate` next; it does not re-enrol.
+    CredentialExpired,
     /// The server understood the request and refused it at the application
     /// layer, for example an expired enrolment token.
     Refused {
@@ -57,7 +61,10 @@ impl TransportError {
     /// Whether retrying the same request can succeed later.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
-        !matches!(self, Self::Unauthorized | Self::Refused { .. })
+        !matches!(
+            self,
+            Self::Unauthorized | Self::CredentialExpired | Self::Refused { .. }
+        )
     }
 
     /// Whether the agent must be re-provisioned rather than retried.
@@ -65,6 +72,7 @@ impl TransportError {
     pub fn needs_enrolment(&self) -> bool {
         match self {
             Self::Unauthorized => true,
+            Self::CredentialExpired => false,
             Self::Refused { code, .. } => code == "invalid_enrollment_token",
             _ => false,
         }
@@ -75,6 +83,7 @@ impl TransportError {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Unauthorized => "unauthorized",
+            Self::CredentialExpired => "credential_expired",
             Self::Refused { .. } => "refused",
             Self::Network(_) => "network",
             Self::Protocol(_) => "protocol",
@@ -86,6 +95,12 @@ impl std::fmt::Display for TransportError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unauthorized => write!(formatter, "the server rejected the agent credential"),
+            Self::CredentialExpired => {
+                write!(
+                    formatter,
+                    "the server requires the agent credential to be rotated"
+                )
+            }
             Self::Refused { code, message } => write!(formatter, "{code}: {message}"),
             Self::Network(detail) => write!(formatter, "network error: {detail}"),
             Self::Protocol(detail) => write!(formatter, "protocol error: {detail}"),
@@ -347,23 +362,40 @@ fn decode<T: DeserializeOwned>(response: reqwest::blocking::Response) -> Result<
             .map_err(|error| TransportError::Protocol(error.to_string()));
     }
 
+    Err(classify_failure(status, &body))
+}
+
+/// Maps a non-success HTTP response to the agent's failure classification.
+///
+/// A 401 is usually a revoked or unknown credential, which is terminal until
+/// re-enrolment. The single exception is the server's `credential_expired`
+/// code: the server recognises the credential but requires rotation before it
+/// accepts ordinary calls, so the agent must keep the secret and rotate rather
+/// than delete it.
+fn classify_failure(status: reqwest::StatusCode, body: &str) -> TransportError {
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(TransportError::Unauthorized);
+        if let Ok(error) = serde_json::from_str::<WireError>(body)
+            && error.code == "credential_expired"
+        {
+            return TransportError::CredentialExpired;
+        }
+        return TransportError::Unauthorized;
     }
 
-    // The server answers every refusal with the same envelope, so a refused
-    // request keeps its machine-readable code instead of collapsing into "400".
-    if let Ok(error) = serde_json::from_str::<WireError>(&body) {
-        return Err(TransportError::Refused {
+    // The server answers every other refusal with the same envelope, so a
+    // refused request keeps its machine-readable code instead of collapsing
+    // into "400".
+    if let Ok(error) = serde_json::from_str::<WireError>(body) {
+        return TransportError::Refused {
             code: error.code,
             message: error.message,
-        });
+        };
     }
 
-    Err(TransportError::Protocol(format!(
+    TransportError::Protocol(format!(
         "HTTP {} with an unrecognised body",
         status.as_u16()
-    )))
+    ))
 }
 
 /// Exponential backoff with jitter.
@@ -483,6 +515,44 @@ mod tests {
             }
             .is_retryable()
         );
+    }
+
+    #[test]
+    fn an_expired_credential_is_rotated_not_re_enrolled() {
+        assert!(!TransportError::CredentialExpired.is_retryable());
+        assert!(!TransportError::CredentialExpired.needs_enrolment());
+        assert_eq!(
+            TransportError::CredentialExpired.as_str(),
+            "credential_expired"
+        );
+    }
+
+    #[test]
+    fn a_401_expired_code_is_distinguished_from_a_dead_credential() {
+        let expired = r#"{"code":"credential_expired","message":"rotate"}"#;
+        let revoked = r#"{"code":"unauthorized","message":"Authentication required."}"#;
+        let token = r#"{"code":"invalid_enrollment_token","message":"bad"}"#;
+
+        assert_eq!(
+            classify_failure(reqwest::StatusCode::UNAUTHORIZED, expired),
+            TransportError::CredentialExpired
+        );
+        assert_eq!(
+            classify_failure(reqwest::StatusCode::UNAUTHORIZED, revoked),
+            TransportError::Unauthorized
+        );
+        assert_eq!(
+            classify_failure(reqwest::StatusCode::UNAUTHORIZED, "not json"),
+            TransportError::Unauthorized
+        );
+        assert!(matches!(
+            classify_failure(reqwest::StatusCode::BAD_REQUEST, token),
+            TransportError::Refused { code, .. } if code == "invalid_enrollment_token"
+        ));
+        assert!(matches!(
+            classify_failure(reqwest::StatusCode::INTERNAL_SERVER_ERROR, "oops"),
+            TransportError::Protocol(_)
+        ));
     }
 
     #[test]

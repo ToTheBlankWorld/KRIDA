@@ -91,5 +91,6 @@ retry_base_secs = 2
 retry_max_secs = 300
 # Replace the credential once it is this old. The replacement is installed by
 # the agent itself, so a credential copied off a machine stops working without
-# interrupting the real one.
+# interrupting the real one. The server may force an earlier rotation with its
+# KRIDA_CREDENTIAL_MAX_AGE_HOURS ceiling; the agent handles that automatically.
 rotate_after_hours = 720

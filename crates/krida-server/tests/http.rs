@@ -62,6 +62,7 @@ impl Harness {
             session_ttl: std::time::Duration::from_secs(3600),
             heartbeat_interval_secs: 15,
             offline_after: std::time::Duration::from_secs(45),
+            credential_max_age: std::time::Duration::from_secs(24 * 60 * 3600),
             cookie_secure: false,
             tls: None,
             web_dir,
@@ -832,6 +833,104 @@ async fn an_agent_can_rotate_its_credential_and_the_old_one_stops_working() {
         .find(|entry| entry["action"] == "agent.credential.rotate")
         .expect("the rotation must be audited");
     assert_eq!(rotation["actor_kind"], "agent");
+}
+
+#[tokio::test]
+async fn an_expired_agent_credential_is_refused_except_for_rotation() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    let (pc_id, credential, _token) = enrol(&app, &cookie, "Expiring PC").await;
+    assert_eq!(heartbeat(&app, &credential).await, StatusCode::OK);
+    let seen_before: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT last_seen_at FROM pcs WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(&pc_id).expect("pc id"))
+            .fetch_one(&harness.pool)
+            .await
+            .expect("last seen");
+
+    // Move the credential's issue time past the harness ceiling (60 days).
+    // enrolled_at is the issue time of a credential that has never rotated.
+    sqlx::query("UPDATE pcs SET enrolled_at = now() - interval '61 days' WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(&pc_id).expect("pc id"))
+        .execute(&harness.pool)
+        .await
+        .expect("backdate credential");
+
+    let value = format!("Bearer {credential}");
+    let (status, body, _) = send_with(
+        &app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((header::AUTHORIZATION.as_str(), value.as_str())),
+        Some(json!({
+            "protocol_version": 1,
+            "agent_version": "0.1.0",
+            "uptime_secs": 1,
+            "device_count": 0,
+            "outbox_depth": 0
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        body["code"], "credential_expired",
+        "the agent needs a distinct code to know it should rotate: {body}"
+    );
+
+    // Events are refused by the same expiry check, not accepted first.
+    let (status, body, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({ "protocol_version": 1, "events": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "credential_expired");
+
+    // A rejected expired request must not count as liveness.
+    let seen_after: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT last_seen_at FROM pcs WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(&pc_id).expect("pc id"))
+            .fetch_one(&harness.pool)
+            .await
+            .expect("last seen");
+    assert_eq!(
+        seen_after, seen_before,
+        "refused requests must not refresh last_seen_at"
+    );
+
+    // Rotation must accept the expired credential: that is the only way back.
+    let (status, rotated) = rotate(&app, &credential).await;
+    assert_eq!(status, StatusCode::OK, "rotation of an expired credential");
+    assert_ne!(rotated, credential);
+
+    // The replaced credential is now simply unauthorised, not "expired".
+    let stale = format!("Bearer {credential}");
+    let (status, body, _) = send_with(
+        &app,
+        "POST",
+        "/api/v1/agent/heartbeat",
+        Some((header::AUTHORIZATION.as_str(), stale.as_str())),
+        Some(json!({
+            "protocol_version": 1,
+            "agent_version": "0.1.0",
+            "uptime_secs": 1,
+            "device_count": 0,
+            "outbox_depth": 0
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "unauthorized");
+
+    // The fresh credential works even though enrolled_at is still 61 days old:
+    // after a rotation the issue time is credential_rotated_at.
+    assert_eq!(heartbeat(&app, &rotated).await, StatusCode::OK);
 }
 
 #[tokio::test]

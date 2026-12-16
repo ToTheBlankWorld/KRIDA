@@ -145,6 +145,7 @@ What the script does:
    KRIDA_COOKIE_SECURE=true
    KRIDA_HEALTH_RETENTION_DAYS=90
    KRIDA_EVENT_RETENTION_DAYS=365
+   KRIDA_CREDENTIAL_MAX_AGE_HOURS=1440
    ```
 
    The file format is `KEY=VALUE`: blank lines and lines beginning `#` are ignored, keys are uppercase

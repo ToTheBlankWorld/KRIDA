@@ -51,6 +51,7 @@ impl Db {
             session_ttl: std::time::Duration::from_secs(3600),
             heartbeat_interval_secs: 15,
             offline_after: std::time::Duration::from_secs(45),
+            credential_max_age: std::time::Duration::from_secs(24 * 60 * 3600),
             cookie_secure: false,
             tls: None,
             web_dir: std::path::PathBuf::from("web/dist"),

@@ -38,6 +38,15 @@ pub const DEFAULT_HEARTBEAT_SECS: u32 = 15;
 /// raise an alert, short enough that a stolen machine is noticed quickly.
 pub const DEFAULT_OFFLINE_AFTER_SECS: u64 = 45;
 
+/// Default maximum age of an agent credential, in hours (60 days).
+///
+/// The agent rotates its own credential after 30 days by default, so the server
+/// ceiling leaves one full missed rotation cycle before it refuses the
+/// credential. Lowering it forces a rotation sooner than the agent's local
+/// file clock would ask for; raising it beyond 60 days is an explicit operator
+/// choice, not the default.
+pub const DEFAULT_CREDENTIAL_MAX_AGE_HOURS: u64 = 24 * 60;
+
 /// Default time host health samples are kept, in days.
 ///
 /// An agent samples once a minute, so 90 days is about 130 000 rows per PC. A
@@ -85,6 +94,8 @@ pub struct Config {
     pub heartbeat_interval_secs: u32,
     /// Silence after which a PC is considered offline.
     pub offline_after: Duration,
+    /// Maximum age of an agent credential before the server requires rotation.
+    pub credential_max_age: Duration,
     /// Whether the session cookie carries the Secure attribute.
     ///
     /// Defaults to true. A LAN deployment over plain HTTP must set
@@ -195,6 +206,15 @@ impl Config {
             bail!("KRIDA_OFFLINE_AFTER_SECS must not be shorter than the heartbeat interval");
         }
 
+        let credential_max_age_hours = parse_u64(
+            &lookup,
+            "KRIDA_CREDENTIAL_MAX_AGE_HOURS",
+            DEFAULT_CREDENTIAL_MAX_AGE_HOURS,
+        )?;
+        if !(1..=24 * 365).contains(&credential_max_age_hours) {
+            bail!("KRIDA_CREDENTIAL_MAX_AGE_HOURS must be between 1 and 8760");
+        }
+
         let cookie_secure = match lookup("KRIDA_COOKIE_SECURE") {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "yes" => true,
@@ -241,6 +261,7 @@ impl Config {
             heartbeat_interval_secs: u32::try_from(heartbeat_interval_secs)
                 .context("heartbeat interval out of range")?,
             offline_after: Duration::from_secs(offline_after_secs),
+            credential_max_age: Duration::from_secs(credential_max_age_hours * 3600),
             cookie_secure,
             web_dir,
             health_retention_days: u32::try_from(health_retention_days)
@@ -436,6 +457,35 @@ mod tests {
             Some(Path::new("C:/ProgramData/KRIDA-Server/logs"))
         );
         assert!(config.cookie_secure);
+        assert_eq!(
+            config.credential_max_age,
+            Duration::from_secs(DEFAULT_CREDENTIAL_MAX_AGE_HOURS * 3600)
+        );
+
+        // A configured ceiling is honoured, and values outside the documented
+        // range stop the server rather than being clamped.
+        fs::write(
+            &path,
+            "KRIDA_DATABASE_URL=postgres://krida@127.0.0.1/krida\nKRIDA_BIND=127.0.0.1:18443\nKRIDA_CREDENTIAL_MAX_AGE_HOURS=24\n",
+        )
+        .expect("write env file");
+        let config = Config::from_file(&path).expect("valid credential age");
+        assert_eq!(config.credential_max_age, Duration::from_secs(24 * 3600));
+
+        for invalid in ["0", "8761", "not-a-number"] {
+            fs::write(
+                &path,
+                format!(
+                    "KRIDA_DATABASE_URL=postgres://krida@127.0.0.1/krida\nKRIDA_BIND=127.0.0.1:18443\nKRIDA_CREDENTIAL_MAX_AGE_HOURS={invalid}\n"
+                ),
+            )
+            .expect("write env file");
+            let error = Config::from_file(&path).expect_err("invalid credential age must fail");
+            assert!(
+                error.to_string().contains("KRIDA_CREDENTIAL_MAX_AGE_HOURS"),
+                "{error}"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

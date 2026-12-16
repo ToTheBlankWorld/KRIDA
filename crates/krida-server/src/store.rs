@@ -347,31 +347,39 @@ pub async fn insert_pc(
     Ok(())
 }
 
-/// Returns only the PC id for a credential, without touching liveness.
-///
-/// [`find_pc_by_credential`] is the authenticated-read path and also marks the
-/// PC as seen. Extraction runs before the handler validates its body, so a
-/// request that is about to be rejected must not be able to extend the window
-/// in which the PC counts as online. The write is therefore deferred to the
-/// point where the request is known to be well formed.
-pub async fn find_pc_id_by_credential(
-    pool: &PgPool,
-    digest: &[u8],
-) -> anyhow::Result<Option<PcId>> {
-    let row = sqlx::query("SELECT id FROM pcs WHERE credential_hash = $1 AND revoked_at IS NULL")
-        .bind(digest)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.map(|row| PcId::from_uuid(row.get("id"))))
+/// An authenticated agent credential and when it was issued.
+#[derive(Clone, Copy, Debug)]
+pub struct AgentCredentialRecord {
+    /// The PC this credential belongs to.
+    pub pc_id: PcId,
+    /// When the current credential was issued: the last rotation, or the
+    /// original enrolment when the credential has never been rotated.
+    pub issued_at: DateTime<Utc>,
 }
 
-/// Resolves an agent credential digest to its PC.
-pub async fn find_pc_by_credential(pool: &PgPool, digest: &[u8]) -> anyhow::Result<Option<PcId>> {
-    let row = sqlx::query("SELECT id FROM pcs WHERE credential_hash = $1 AND revoked_at IS NULL")
-        .bind(digest)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.map(|row| PcId::from_uuid(row.get("id"))))
+/// Resolves an agent credential digest to its PC and credential age basis.
+///
+/// The query performs no writes: extraction runs before the handler validates
+/// its body, so a request that is about to be rejected must not extend the
+/// PC's online window (D-015). `COALESCE` is deliberate: a credential that has
+/// never been rotated was issued at enrolment, and one that has been rotated
+/// was issued at the rotation. Both columns are server timestamps, never
+/// agent-supplied, and a revoked PC is excluded before expiry is considered.
+pub async fn find_agent_credential(
+    pool: &PgPool,
+    digest: &[u8],
+) -> anyhow::Result<Option<AgentCredentialRecord>> {
+    let row = sqlx::query(
+        "SELECT id, COALESCE(credential_rotated_at, enrolled_at) AS credential_issued_at \
+         FROM pcs WHERE credential_hash = $1 AND revoked_at IS NULL",
+    )
+    .bind(digest)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| AgentCredentialRecord {
+        pc_id: PcId::from_uuid(row.get("id")),
+        issued_at: row.get("credential_issued_at"),
+    }))
 }
 
 /// Replaces a PC's credential digest.

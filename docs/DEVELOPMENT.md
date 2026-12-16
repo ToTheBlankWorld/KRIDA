@@ -444,6 +444,7 @@ rules are part of the gate and stop working.
 | `KRIDA_SESSION_TTL_HOURS` | `12` | Dashboard session lifetime, 1–720 |
 | `KRIDA_HEARTBEAT_SECS` | `15` | Interval advertised to agents, 5–3600 |
 | `KRIDA_OFFLINE_AFTER_SECS` | `45` | Silence before a PC is offline; must be ≥ the heartbeat interval |
+| `KRIDA_CREDENTIAL_MAX_AGE_HOURS` | `1440` | Maximum age of an agent credential before ordinary routes answer `401 credential_expired`, 1–8760 h; rotation remains accepted until revoked (D-069) |
 | `KRIDA_COOKIE_SECURE` | `true` | `Secure` attribute on the session cookie (deployment keeps `true`; loopback development with plain HTTP sets `false`) |
 | `KRIDA_HEALTH_RETENTION_DAYS` | `90` | Days of host health samples kept, 1–3650; the sweep deletes older rows (D-048) |
 | `KRIDA_EVENT_RETENTION_DAYS` | `365` | Days of event history kept, 1–3650; the sweep deletes older rows (D-048) |

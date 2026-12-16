@@ -16,6 +16,7 @@ use argon2::password_hash::{
 };
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
+use chrono::{DateTime, Utc};
 use krida_core::ids::{PcId, SessionId, UserId};
 use krida_core::rbac::{Permission, Role};
 use sha2::{Digest, Sha256};
@@ -223,6 +224,43 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
+/// A valid, unrevoked agent credential without the expiry check.
+///
+/// Ordinary agent endpoints require [`AgentAuth`], which rejects a credential
+/// older than `KRIDA_CREDENTIAL_MAX_AGE_HOURS`. Rotation is the one endpoint
+/// that must accept an expired credential: the agent proves possession with
+/// the secret it is replacing, and without that exception an expired
+/// credential could never be rotated back into a live one.
+#[derive(Debug, Clone, Copy)]
+pub struct AgentCredential {
+    /// The PC this credential belongs to.
+    pub pc_id: PcId,
+    /// When the credential was issued.
+    pub issued_at: DateTime<Utc>,
+}
+
+impl FromRequestParts<AppState> for AgentCredential {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = bearer_token(parts).ok_or(ApiError::Unauthorized)?;
+        let digest = digest_of(&token);
+
+        let record = crate::store::find_agent_credential(&state.db, &digest)
+            .await
+            .map_err(ApiError::Internal)?
+            .ok_or(ApiError::Unauthorized)?;
+
+        Ok(Self {
+            pc_id: record.pc_id,
+            issued_at: record.issued_at,
+        })
+    }
+}
+
 /// Authenticated agent, bound to exactly one PC record.
 #[derive(Debug, Clone, Copy)]
 pub struct AgentAuth {
@@ -237,16 +275,35 @@ impl FromRequestParts<AppState> for AgentAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = bearer_token(parts).ok_or(ApiError::Unauthorized)?;
-        let digest = digest_of(&token);
+        let credential = AgentCredential::from_request_parts(parts, state).await?;
 
-        let pc_id = crate::store::find_pc_id_by_credential(&state.db, &digest)
-            .await
-            .map_err(ApiError::Internal)?
-            .ok_or(ApiError::Unauthorized)?;
+        if credential_expired(
+            credential.issued_at,
+            Utc::now(),
+            state.config.credential_max_age,
+        ) {
+            return Err(ApiError::CredentialExpired);
+        }
 
-        Ok(Self { pc_id })
+        Ok(Self {
+            pc_id: credential.pc_id,
+        })
     }
+}
+
+/// Whether a credential issued at `issued_at` is past the configured ceiling.
+///
+/// A timestamp in the future yields a negative age and is not expired; that can
+/// only come from clock skew on the server itself, and treating it as expired
+/// would lock out every agent until the clock was fixed.
+#[must_use]
+pub(crate) fn credential_expired(
+    issued_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    max_age: std::time::Duration,
+) -> bool {
+    let max_age_secs = i64::try_from(max_age.as_secs()).unwrap_or(i64::MAX);
+    now.signed_duration_since(issued_at) >= chrono::Duration::seconds(max_age_secs)
 }
 
 #[cfg(test)]
@@ -290,6 +347,29 @@ mod tests {
     fn digest_is_stable_and_distinguishes_inputs() {
         assert_eq!(digest_of("abc"), digest_of("abc"));
         assert_ne!(digest_of("abc"), digest_of("abd"));
+    }
+
+    #[test]
+    fn credential_expiry_triggers_at_the_ceiling_and_not_before() {
+        let issued = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .expect("timestamp")
+            .with_timezone(&Utc);
+        let max_age = std::time::Duration::from_secs(24 * 3600);
+
+        assert!(!credential_expired(
+            issued,
+            issued + chrono::Duration::seconds(24 * 3600 - 1),
+            max_age
+        ));
+        assert!(credential_expired(
+            issued,
+            issued + chrono::Duration::seconds(24 * 3600),
+            max_age
+        ));
+        assert!(
+            !credential_expired(issued, issued - chrono::Duration::seconds(60), max_age),
+            "a server clock behind the issue time must not lock agents out"
+        );
     }
 
     #[test]

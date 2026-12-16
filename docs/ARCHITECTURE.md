@@ -415,8 +415,10 @@ credential lookup, never from a body field.
 
 The agent stores the credential sealed by DPAPI in its data directory, with an ACL applied to the empty
 temporary file before the secret is written and an atomic rename into place. It rotates the secret when
-that file is older than `server.rotate_after_hours`, and a revoked PC is told to stop rather than to
-retry (DECISIONS D-033, D-034).
+that file is older than `server.rotate_after_hours`, and the server also enforces
+`KRIDA_CREDENTIAL_MAX_AGE_HOURS` (default 60 days): an older credential is refused on ordinary routes with
+`401 credential_expired` and may only call the rotation endpoint, so the agent rotates rather than
+re-enrolling. A revoked PC is told to stop rather than to retry (DECISIONS D-033, D-034, D-069).
 
 ### 5.3 TLS and certificate strategy
 
@@ -545,7 +547,7 @@ Consequently the event classifications and alert defaults below are the target m
 - JSON over HTTPS. `Content-Type: application/json` is required; its absence is a distinct error code, not a parse failure.
 - **Implemented (S05):** JSON over TLS, terminated with the venue certificate; a plaintext listener is refused on any non-loopback address. The agent pins the venue CA and enforces HTTPS off loopback.
 - **Implemented:** the protocol version travels in the request body (`protocol_version`), not in a header. A batch with the wrong version returns `400 unsupported_protocol`. The planned header-based negotiation with `426 Upgrade Required` is **not** implemented.
-- **Implemented:** errors are `application/json` with `{"code": "…", "message": "…"}`. Stable codes: `unauthorized`, `permission_denied`, `not_found`, `malformed_payload`, `missing_content_type`, `invalid_request`, `invalid_enrollment_token`, `unsupported_protocol`, `internal_error`. RFC 9457 `problem+json` was considered and **not** adopted; the custom envelope is smaller and the codes are the contract.
+- **Implemented:** errors are `application/json` with `{"code": "…", "message": "…"}`. Stable codes: `unauthorized`, `credential_expired`, `permission_denied`, `not_found`, `malformed_payload`, `missing_content_type`, `invalid_request`, `invalid_enrollment_token`, `unsupported_protocol`, `internal_error`. RFC 9457 `problem+json` was considered and **not** adopted; the custom envelope is smaller and the codes are the contract.
 - **Not implemented:** `X-Request-Id` propagation. Requests are traced by `tracing` spans, but no request identifier is echoed to the client yet.
 - Request size limits are the framework defaults; explicit caps are carried by Stage 11.
 - Timestamps are RFC 3339 with UTC offset; the server is authoritative for time but stores agent-reported occurrence times alongside its own receive time.
@@ -559,13 +561,20 @@ Consequently the event classifications and alert defaults below are the target m
 | POST | `/agent/events` | agent secret | **Implemented** — batched events, idempotent per event id |
 | PUT | `/agent/inventory` | agent secret | Not implemented |
 | GET | `/agent/config` | agent secret | Not implemented |
-| POST | `/agent/credential/rotate` | agent secret | **Implemented (S05)** — returns a new secret once and replaces the digest; the old secret stops working immediately |
+| POST | `/agent/credential/rotate` | agent secret (expired but unrevoked accepted) | **Implemented (S05)** — returns a new secret once and replaces the digest; the old secret stops working immediately; D-069 lets an expired credential rotate so it can recover |
 
 Agent authentication: `Authorization: Bearer <secret>`. The server hashes the presented secret with
 SHA-256 and resolves the PC with a single indexed lookup on `pcs.credential_hash`. A digest comparison
 is constant-time by construction: the lookup is a B-tree probe, so the server cannot leak the secret
 byte-by-byte through response timing. The secret itself is never stored, only its digest — the database
 does not contain anything that can be replayed.
+
+The same lookup carries `COALESCE(credential_rotated_at, enrolled_at)` and enforces the server's
+credential age ceiling (`KRIDA_CREDENTIAL_MAX_AGE_HOURS`, default 1440 h). An expired but unrevoked
+credential is refused on heartbeat, ingest and any other ordinary agent route with `401
+credential_expired`, a distinct code the agent answers by rotating instead of deleting its credential.
+`POST /agent/credential/rotate` is the one route that accepts an expired credential (proving possession
+of the secret being replaced); revoked or replaced secrets are still `401 unauthorized` (D-069).
 
 The PC identity used for writes is taken from the credential, never from the request body. A batch
 containing an event for a different `pc_id` is refused with `403` before any row is written.
@@ -854,7 +863,8 @@ KRIDA is installed in a venue that is running a business. Downtime has a cost an
 | Server restart mid-ingest | Transaction rollback | Batch is atomic — all or nothing | Agent retries the batch; dedupe makes it safe |
 | Clock skew | Agent-reported vs received time | Both stored; skew metric surfaced | Documented NTP requirement |
 | Outbox full | Size cap reached | Evict low-value telemetry; raise local condition | Operator resolves via documented procedure |
-| Credential revoked | `401 credential_revoked` | Agent stops sending and logs a clear local error | Operator re-enrols the PC |
+| Credential revoked | `401 unauthorized` | Agent deletes its sealed credential, logs a clear local error and re-enrols if a token remains, otherwise stops in `Rejected` | Operator re-enrols the PC |
+| Credential expired (server ceiling) | `401 credential_expired` | Agent keeps the credential, pauses briefly, rotates via `/agent/credential/rotate` and continues with the new secret | Automatic rotation (D-069); no operator action unless rotation keeps failing |
 
 ---
 

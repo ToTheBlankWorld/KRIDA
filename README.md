@@ -308,7 +308,8 @@ guides cover release bundles, portable evaluation and API-only demo seeding.
 KRIDA handles authentication credentials, device fingerprints and a complete history of
 who did what in the venue. It is treated as security-sensitive infrastructure software:
 
-- every agent has a unique credential — no shared secret is ever embedded in a binary;
+- every agent has a unique credential — no shared secret is ever embedded in a binary — rotated
+  automatically and subject to a server-enforced maximum age;
 - agent provisioning is token-based, single-use and expires;
 - communication is encrypted with TLS, including on the local network;
 - authorization is enforced server-side on every request, with a strict Content Security

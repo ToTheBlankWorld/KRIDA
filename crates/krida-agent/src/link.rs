@@ -117,6 +117,9 @@ pub struct Link<A: AgentApi> {
     next_heartbeat_at: Option<DateTime<Utc>>,
     /// Timestamp of the credential file, used to decide when to rotate.
     credential_written_at: Option<SystemTime>,
+    /// Set when the server answered `credential_expired`: the local file clock
+    /// cannot be trusted to ask for rotation, so the next poll rotates at once.
+    rotation_required: bool,
     counters: LinkCounters,
 }
 
@@ -179,6 +182,7 @@ impl AgentLink {
             next_attempt_at: None,
             next_heartbeat_at: None,
             credential_written_at: written_at,
+            rotation_required: false,
             counters: LinkCounters::default(),
         })
     }
@@ -211,6 +215,7 @@ impl<A: AgentApi> Link<A> {
             next_attempt_at: None,
             next_heartbeat_at: None,
             credential_written_at: None,
+            rotation_required: false,
             counters: LinkCounters::default(),
         }
     }
@@ -404,6 +409,7 @@ impl<A: AgentApi> Link<A> {
                 self.credential_written_at = std::fs::metadata(&self.credential_path)
                     .and_then(|meta| meta.modified())
                     .ok();
+                self.rotation_required = false;
                 self.counters.rotations = self.counters.rotations.saturating_add(1);
                 self.backoff.reset();
                 self.next_attempt_at = None;
@@ -544,6 +550,20 @@ impl<A: AgentApi> Link<A> {
         }
 
         self.counters.failures = self.counters.failures.saturating_add(1);
+
+        if matches!(error, TransportError::CredentialExpired) {
+            // The credential is still ours; the server simply requires a fresh
+            // one. Rotate on the next poll (short one-second pause avoids a
+            // tight loop if a rotation call itself is answered this way).
+            self.rotation_required = true;
+            self.next_attempt_at = Some(now + chrono::Duration::seconds(1));
+            tracing::warn!(
+                error = %error,
+                "the server requires the credential to be rotated; scheduling rotation"
+            );
+            return;
+        }
+
         let delay = self.backoff.next_delay();
         self.next_attempt_at = Some(now + chrono_duration(delay));
         tracing::warn!(
@@ -568,6 +588,7 @@ impl<A: AgentApi> Link<A> {
         }
         self.credential = None;
         self.credential_written_at = None;
+        self.rotation_required = false;
         if let Some(api) = self.api.as_mut() {
             api.set_credential(None);
         }
@@ -614,8 +635,13 @@ impl<A: AgentApi> Link<A> {
     ///
     /// Age comes from the file's modification time: the credential is written
     /// exactly once per rotation, so the timestamp is the rotation time, and
-    /// nothing extra has to be stored or trusted.
+    /// nothing extra has to be stored or trusted. A server `credential_expired`
+    /// answer sets `rotation_required` instead, so rotation is forced even when
+    /// the local clock or file timestamp says the credential is still young.
     fn rotation_due(&self, now: DateTime<Utc>) -> bool {
+        if self.rotation_required {
+            return true;
+        }
         let Some(written) = self.credential_written_at else {
             return false;
         };
@@ -1074,6 +1100,57 @@ mod tests {
         assert!(!report.enrolled);
         assert_eq!(link.state(), LinkState::Rejected);
         assert_eq!(link.api.as_ref().expect("api").calls(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_server_expired_credential_is_rotated_instead_of_rejected() {
+        let scratch = Scratch::new("server expired");
+        let outbox = scratch.outbox();
+        let pc_id = PcId::new();
+        let credential = Credential::new(pc_id, "old-secret".repeat(3));
+        credential.save(&scratch.credential_path()).expect("save");
+
+        let mock = Mock::new();
+        mock.fail_heartbeat(TransportError::CredentialExpired);
+        let mut link = Link::with_api(
+            mock,
+            server(None),
+            Some(credential),
+            scratch.credential_path(),
+        );
+
+        // First poll: the server refuses the credential but keeps the PC
+        // enrolled, so the agent must keep the secret and schedule rotation.
+        let report = link.poll(t0(), &outbox, 0, 0, None);
+        assert!(report.failed, "{report:?}");
+        assert!(!report.rotated);
+        assert_eq!(link.state(), LinkState::Online);
+        assert_eq!(link.pc_id(), Some(pc_id));
+        assert!(
+            scratch.credential_path().exists(),
+            "an expired credential must not be deleted like a revoked one"
+        );
+        assert_eq!(link.counters().rotations, 0);
+
+        // The server-imposed rotation happens on the next poll after the
+        // short pause, even though the local file age says it is not due.
+        let report = link.poll(t0() + chrono::Duration::seconds(2), &outbox, 0, 0, None);
+        assert!(report.rotated, "{report:?}");
+        assert_eq!(link.state(), LinkState::Online);
+        assert_eq!(link.counters().rotations, 1);
+        let rotated = Credential::load(&scratch.credential_path())
+            .expect("load")
+            .expect("present");
+        assert_eq!(
+            rotated.secret(),
+            "rotated-secret".repeat(2),
+            "the replacement credential must be what is stored on disk"
+        );
+        assert!(
+            !report.failed,
+            "a successful rotation is not reported as a failed poll"
+        );
     }
 
     #[cfg(windows)]

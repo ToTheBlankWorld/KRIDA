@@ -141,9 +141,14 @@ absent.
   `KRIDA_HEARTBEAT_SECS = 15`, offline threshold `KRIDA_OFFLINE_AFTER_SECS = 45`. If the server advertises
   a longer interval, its answer wins. Making the offline threshold shorter than the heartbeat interval
   is refused.
-- If the PC credential was revoked, the agent receives `401`, deletes `credential.bin` and either
-  re-enrols if an `enrollment_token` is still configured or stops calling in the terminal `Rejected`
-  state. Issue a new token, then configure/re-enrol (or restart the agent after configuring the token).
+- If the PC credential was revoked, the agent receives `401 unauthorized`, deletes `credential.bin` and
+  either re-enrols if an `enrollment_token` is still configured or stops calling in the terminal
+  `Rejected` state. Issue a new token, then configure/re-enrol (or restart the agent after configuring
+  the token).
+- If the credential reached the server's `KRIDA_CREDENTIAL_MAX_AGE_HOURS` ceiling, the agent log reports
+  `credential_expired` and schedules a rotation; it should recover automatically on the next poll without
+  deleting `credential.bin` or re-enrolling. If it keeps failing, check connectivity, server logs and the
+  agent's `credential.bin` ACL. A revoked PC is different: it cannot rotate back into a live credential.
 - If the PC was decommissioned or renamed, revoke its credential so stale state is explicit.
 - `OUTBOX FULL`/overflow: security events are not evicted by the cap; low-value telemetry is evicted up
   to limits and loss is counted. Drain requires server connectivity. The outbox high-water budget is
@@ -265,7 +270,10 @@ dumps.
   do not run old binaries against a database already migrated by a newer version without restoring the
   matching backup.
 - **Agents do not reconnect after server upgrade:** within the same major/protocol version they continue
-  using their credential and pinned CA; no re-enrolment is needed. If the CA was replaced, agents pin the
+  using their credential and pinned CA; no re-enrolment is needed. A credential older than the server's
+  `KRIDA_CREDENTIAL_MAX_AGE_HOURS` ceiling is rotated automatically on the first poll (`401
+  credential_expired` → rotation), so a server deployed with a stricter ceiling does not require fleet
+  re-enrolment. If the CA was replaced, agents pin the
   old CA and will fail TLS; that requires fleet CA redistribution/re-enrolment (not automated). Check
   certificate SANs and expiry after `rotate-server`.
 - **Agent MSI upgrade:** `MajorUpgrade` replaces binary and service; `agent.toml` and `credential.bin`

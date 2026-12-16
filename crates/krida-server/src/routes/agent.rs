@@ -15,7 +15,7 @@ use krida_core::protocol::{
 };
 use tracing::{info, warn};
 
-use crate::auth::{AgentAuth, digest_of, generate_secret};
+use crate::auth::{AgentAuth, AgentCredential, digest_of, generate_secret};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::JsonBody;
 use crate::sessions;
@@ -205,9 +205,9 @@ async fn ingest(
 /// anywhere on the server: like enrolment, this is a hand-off, not a lookup.
 async fn rotate_credential(
     State(state): State<AppState>,
-    agent: AgentAuth,
+    agent: AgentCredential,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let (credential, digest) = generate_secret().map_err(ApiError::Internal)?;
+    let (secret, digest) = generate_secret().map_err(ApiError::Internal)?;
 
     let rotated = store::rotate_credential(&state.db, agent.pc_id, &digest)
         .await
@@ -237,5 +237,5 @@ async fn rotate_credential(
     .await
     .map_err(ApiError::Internal)?;
 
-    Ok(Json(serde_json::json!({ "credential": credential })))
+    Ok(Json(serde_json::json!({ "credential": secret })))
 }

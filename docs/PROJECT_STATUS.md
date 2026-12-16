@@ -2356,7 +2356,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | `chrono` migration to clear RUSTSEC-2026-0543 | Low — currently a reviewed `deny.toml` ignore (D-059); no fixed release | later |
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
 | Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
-| Server-driven credential expiry | Low - agent-driven rotation covers the compliant case | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
 | Live channel caps under load (64 sockets, 1 024 tickets) | Low - bounds exist, not driven | post-1.0.0 |
@@ -2415,8 +2414,9 @@ physical hardware, AT/cross-browser or long-duration performance checks, and tho
 post-1.0.0.
 
 Closed post-1.0.0: static asset compression (`Content-Encoding: gzip` for marked dashboard assets with
-`Vary: Accept-Encoding`, D-067) was removed from the table and verified in §23. The dashboard refresh and
-accessibility audit are recorded in §22.
+`Vary: Accept-Encoding`, D-067) was removed from the table and verified in §23. Server-driven credential
+expiry (D-069) was removed and verified in §25. The dashboard refresh and accessibility audit are
+recorded in §22.
 
 ---
 
@@ -2434,10 +2434,10 @@ next work is the highest-impact open items in §19, in this order:
 3. **Real venue validation:** deploy on a multi-machine LAN with DNS/TLS name checks, exercise a
    physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, one-hour idle
    CPU, multi-hour soak and dashboard/live-channel under load.
-4. **Product gaps that affect daily operation:** dashboard user/token administration and self-service
-   password change were completed post-1.0.0 (D-068, §24); remaining gaps are server-driven credential
-   expiry, outbox compaction, and the concurrency/measurement gaps listed in §19. (Static asset
-   compression was completed post-1.0.0 — D-067, §23.)
+4. **Product gaps that affect daily operation:** dashboard user/token administration, self-service
+   password change (D-068, §24) and server-driven credential expiry (D-069, §25) were completed
+   post-1.0.0; remaining gaps are outbox compaction and the concurrency/measurement gaps listed in §19.
+   (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2635,5 +2635,76 @@ migration, CSP relaxation or client-side authorisation control was added. Decisi
 - The browser harness is manual scratch tooling outside the repository; Chromium only, debug server
   build serving the production bundle. The 35-check run is evidence for the exercised flows, not a
   checked-in E2E suite.
+- The three pre-existing ignored tests and the triaged `cargo audit` advisories are unchanged by this
+  scope.
+
+---
+
+## 25. Post-1.0.0 server-driven agent credential expiry (2026-12-16)
+
+*Not a new stage: closes the D-034 deferred item and the §20 item 4 "server-driven credential expiry".
+The server adds a credential age ceiling and a distinct `401 credential_expired` code; the agent keeps
+an expired credential and rotates instead of deleting it. No database migration, new route, CSP change
+or client-side authorisation control was added. Decision record: D-069.*
+
+### What changed
+
+- **Server config.** `KRIDA_CREDENTIAL_MAX_AGE_HOURS` (default `DEFAULT_CREDENTIAL_MAX_AGE_HOURS = 1440`
+  h / 60 days, validated `1..=8760`) in `crates/krida-server/src/config.rs`. The agent's own default
+  rotation remains 720 h (30 days), leaving one missed agent rotation before the ceiling intervenes.
+  `install-server.ps1` gains `-CredentialMaxAgeHours` (default 1440, validated) and writes the variable
+  to `server.env`.
+- **Server authentication.** `store::find_agent_credential` selects
+  `COALESCE(credential_rotated_at, enrolled_at)` together with the PC id for an unrevoked credential
+  (still a no-write extractor query). `AgentAuth` applies `credential_expired(issued_at, now, max_age)`
+  with a `>=` boundary and rejects an expired credential with `ApiError::CredentialExpired`
+  (`401`, stable code `credential_expired`). `AgentCredential` is the expiry-agnostic extractor used
+  only by `POST /api/v1/agent/credential/rotate`, so an expired but unrevoked credential can rotate;
+  revoked and replaced credentials remain `401 unauthorized`. Read-only extraction means refused
+  requests do not refresh `last_seen_at`. The now-unused `find_pc_id_by_credential` lookup was removed.
+- **Agent handling.** `TransportError::CredentialExpired` is parsed from the exact 401 body code; it
+  is not network-retryable and not re-enrolment-triggering. `Link` keeps the credential and sets
+  `rotation_required`, forcing `try_rotate` on the next poll after a one-second pause even when the
+  local file timestamp says the credential is young. A successful rotation clears the flag and
+  installs the replacement; revoked/unknown credentials keep the existing delete-and-re-enrol or
+  terminal `Rejected` behaviour.
+- **Tests.** New server unit tests for the expiry boundary, config default/override/range rejection
+  and the `credential_expired` envelope; agent unit tests for 401 code classification and
+  `Link` rotating-not-rejecting; a real-PostgreSQL HTTP integration test proving refusal on heartbeat
+  and ingest, no liveness refresh, permitted rotation, invalidation of the replaced secret, and a
+  working fresh credential while `enrolled_at` remains old. The existing revocation test still proves
+  a revoked credential cannot rotate.
+- **Docs.** `DECISIONS.md` (D-069, D-034 and D-015 notes), `ARCHITECTURE.md`, `SECURITY.md`,
+  `ADMINISTRATION.md`, `DEVELOPMENT.md`, `DEPLOYMENT.md`, `TROUBLESHOOTING.md`, `TESTING_STRATEGY.md`,
+  `agent.toml.example`, `README.md` and this status document updated.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 404 passed, 0 failed, 3 ignored | 116 agent (1 ignored), 124 core, 92 server unit (2 ignored), 18 engine, 48 http, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| Targeted expiry tests | **Passed** | `link::tests::a_server_expired_credential_is_rotated_instead_of_rejected` (1), `transport` classification tests (2), `auth::tests::credential_expiry_triggers_at_the_ceiling_and_not_before`, `error::tests::an_expired_agent_credential_maps_to_a_distinct_401_code`, `http::an_expired_agent_credential_is_refused_except_for_rotation` and the revocation rotation refusal test |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite; AST parse includes updated `install-server.ps1` |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs decode cleanly |
+| Live agent against a lowered server ceiling | **Not tested** | Unit + real-PostgreSQL integration cover the protocol; the smoke harness still exercises only agent-initiated file-age rotation, and no service restart against a changed ceiling was run |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The ceiling bounds credential lifetime but does not detect a cloned credential used alongside the
+  real agent; revocation and audit review remain the response (T-05).
+- A ceiling tighter than the agent's `rotate_after_hours` deliberately causes one refused heartbeat
+  or batch per rotation before the agent rotates on the next poll.
+- Rotating an expired credential still proves possession of that credential; an attacker holding a
+  stolen secret before expiry can rotate it as the agent would. The server filters `revoked_at`, so a
+  revoked secret cannot rotate.
+- The live smoke/service path for a server-forced rotation was not exercised; the three test layers
+  (server unit, agent unit, real-PostgreSQL HTTP integration) are the evidence.
 - The three pre-existing ignored tests and the triaged `cargo audit` advisories are unchanged by this
   scope.

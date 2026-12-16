@@ -51,6 +51,7 @@ param(
     [string]$TlsNames = $env:KRIDA_TLS_NAMES,
     [int]$HealthRetentionDays = 90,
     [int]$EventRetentionDays = 365,
+    [int]$CredentialMaxAgeHours = 1440,
     [switch]$SkipFirewall,
     [switch]$SkipStart,
     [string]$ReportPath = (Join-Path $env:TEMP 'krida-server-install.log')
@@ -121,6 +122,9 @@ try {
         throw "built dashboard not found at $WebDir (index.html missing); run pnpm build in web/"
     }
     if (-not $PkiDir) { $PkiDir = Join-Path $DataDir 'pki' }
+    if ($CredentialMaxAgeHours -lt 1 -or $CredentialMaxAgeHours -gt 8760) {
+        throw "CredentialMaxAgeHours must be between 1 and 8760, got '$CredentialMaxAgeHours'"
+    }
     $bindParts = $Bind -split ':'
     if ($bindParts.Count -lt 2) { throw "Bind must be address:port, got '$Bind'" }
     $bindAddress = $bindParts[0]
@@ -243,7 +247,8 @@ try {
         "KRIDA_LOG_DIR=$logDir",
         'KRIDA_COOKIE_SECURE=true',
         "KRIDA_HEALTH_RETENTION_DAYS=$HealthRetentionDays",
-        "KRIDA_EVENT_RETENTION_DAYS=$EventRetentionDays"
+        "KRIDA_EVENT_RETENTION_DAYS=$EventRetentionDays",
+        "KRIDA_CREDENTIAL_MAX_AGE_HOURS=$CredentialMaxAgeHours"
     )
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($envPath, ($envLines -join "`r`n") + "`r`n", $utf8)
