@@ -532,6 +532,7 @@ Stage 08 added the asset register and its inventory surface (`PROJECT_STATUS.md`
 | Inventory reads do not raise alerts | Code review: the routes write `assets` and `audit_log` only; the alert producers are the sweep and the event pipeline, neither reachable from this surface | **Passed** |
 | The `attention` predicate and the badge agree | Automated: the list filtered by `attention=true` equals the rows whose `needs_attention` is true, and the row leaves the filter once it is assigned where it actually is | **Passed** |
 | Concurrency: two operators assign one unit at once | Automated: `concurrent_assignments_of_one_peripheral_are_serialised` holds the asset row lock, observes two HTTP assignments waiting on it, releases, and asserts both succeed with the audit chain `previous_pc_id` `null` → first PC → second PC and the stored assignment on the second PC (D-071) | **Passed** |
+| Fleet changes reach a subscribed socket | Automated: `fleet_changes_reach_a_subscribed_dashboard_socket` opens a ticketed WebSocket, consumes `hello`, then asserts `fleet.changed` frames with scopes `assets` (register and assign), `sessions` (start), `settings` (policy change) and `pcs` (revoke); a refused duplicate registration emits no frame before the next successful mutation's `sessions` frame (D-072) | **Passed** |
 | Register with a serial that the agent reports case-differently | Automated: `kb-001` matches `serial:KB-001` | **Passed** |
 
 Stage 09 added host health history, event search and the export surface (`PROJECT_STATUS.md` §11):

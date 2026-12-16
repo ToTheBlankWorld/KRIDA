@@ -1070,7 +1070,7 @@ The fleet screen's device table gained a "Register" action that the server may r
 | Inventory renders at 100 units | Browser run (100-PC, 198-device, 100-asset fixture): 100 units across two pages at the 50-row default, "Plugged in, unassigned" badges on the registered-and-reported rows, and a pager that reports 100 | **Passed** |
 | "Needs attention" selects the disagreement | Browser run: the filter narrowed 100 → 98 — the two units above PC-098 are in stock and reported by nobody, which is not a disagreement — and dropped to 97 after one assignment in the UI | **Passed** |
 | An assignment made in the UI updates both screens | Browser run: assigning `PERF-001` to `PC-PERF-001` toasted the PC name, changed the badge to "In place", and the PC detail showed the unit under "Registered to this PC" with "Assigned" and "In place" | **Passed** |
-| `fleet.changed` refreshes without a manual reload | The mutation publishes the frame (`live::announce_fleet`) and the client invalidates the fleet and inventory queries on receipt (`live.test.ts` pins the message shape). No test asserts the frame reaches a subscribed socket, and no browser run watched a second tab | **Partially implemented** |
+| `fleet.changed` refreshes without a manual reload | Automated: `fleet_changes_reach_a_subscribed_dashboard_socket` drives a subscribed WebSocket through an asset registration, assignment, session start, policy change and PC revocation, asserting `fleet.changed` frames for `assets`, `sessions`, `settings` and `pcs`, and that a refused duplicate registration emits no frame before the next successful mutation. The client invalidates the fleet and inventory queries on receipt (`live.test.ts` pins the message shape). A second browser tab was not watched | **Passed** |
 | The live channel still delivers alerts | Automated: `an_alert_reaches_the_dashboard_as_it_is_raised_and_changed` is unchanged and still asserts frame ↔ REST shape agreement | **Passed** |
 
 ### 10.4 Security tests
@@ -2250,9 +2250,10 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     screenshots per run; nothing compares them between commits.
 31. **The register is filled one unit at a time.** A venue with existing stock has no bulk entry, import or
     export yet; entering 100 peripherals means 100 dialogs (or 100 API calls).
-32. **`fleet.changed` has no delivery test.** The frame is published on every inventory mutation and the
-    client invalidates its caches on receipt, but no test drives a subscribed socket through an inventory
-    change, so delivery rests on the alert path's coverage.
+32. **`fleet.changed` delivery was untested until post-1.0.0 (closed).** The frame is published on every
+    inventory mutation and the client invalidates its caches on receipt;
+    `fleet_changes_reach_a_subscribed_dashboard_socket` now drives a subscribed socket through every
+    scope and asserts refused mutations announce nothing (§28, D-072).
 33. **Inventory serial matching has not met a real Windows serial.** The normaliser is unit-tested and the
     fixtures use synthetic serials; no run has compared a real `USB\VID…` serial string against the register.
 34. **A session is bookkeeping, not an enforceable rental.** It records who rented which PC and for how long;
@@ -2365,7 +2366,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
 | Session-scoped alert severity | Medium — sessions exist now, but severity is still per kind; distinguishing "went quiet mid-rental" from "went quiet overnight" needs a rule change | later |
 | Live channel caps under load (64 sockets, 1 024 tickets) | Low - bounds exist, not driven | post-1.0.0 |
-| `fleet.changed` delivery on a subscribed socket | Low - publish and parse are covered, the round trip is not | post-1.0.0 |
 | Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
@@ -2420,7 +2420,8 @@ Closed post-1.0.0: static asset compression (`Content-Encoding: gzip` for marked
 `Vary: Accept-Encoding`, D-067) was removed from the table and verified in §23. Server-driven credential
 expiry (D-069) was removed and verified in §25. Outbox compaction (D-070) was removed and verified in
 §26. Concurrent asset assignment and concurrent session start on one PC were removed and verified in §27
-(D-071). The dashboard refresh and accessibility audit are recorded in §22.
+(D-071). `fleet.changed` delivery on a subscribed socket was removed and verified in §28 (D-072). The
+dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2441,8 +2442,9 @@ next work is the highest-impact open items in §19, in this order:
 4. **Product gaps that affect daily operation:** dashboard user/token administration, self-service
    password change (D-068, §24), server-driven credential expiry (D-069, §25) and outbox compaction
    (D-070, §26) were completed post-1.0.0; the concurrent asset-assignment and session-start races are
-   now verified (D-071, §27), and the remaining gaps are the measurement gaps listed in §19. (Static
-   asset compression was completed post-1.0.0 — D-067, §23.)
+   now verified (D-071, §27), `fleet.changed` delivery reaches a subscribed socket (§28, D-072), and the
+   remaining gaps are the measurement gaps listed in §19. (Static asset compression was completed
+   post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -2841,5 +2843,63 @@ rule changed; only the integration suite and documentation changed. Decision rec
   `ON CONFLICT DO NOTHING`. The tests add evidence, not new locking.
 - Two operators ending one session at once, and the live-channel socket/ticket caps under load, remain
   untested and stay in §19.
+- No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
+  triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 28. Post-1.0.0 live delivery: `fleet.changed` on a subscribed socket (2026-12-16)
+
+*Not a new stage: closes the §19 "`fleet.changed` delivery on a subscribed socket" item. A real ticketed
+WebSocket integration test now drives every announcement scope through the product HTTP API and asserts
+the exact frame on the subscribed socket. No production code, schema, protocol, route permission,
+configuration knob or dependency changed; only the integration suite and documentation changed.
+Decision record: D-072.*
+
+### What changed
+
+- **Round-trip socket test.** `crates/krida-server/tests/http.rs` gains
+  `fleet_changes_reach_a_subscribed_dashboard_socket`. It enrols two PCs, opens a ticketed WebSocket
+  against the real router on an ephemeral loopback port, consumes the `hello` frame, then asserts the
+  exact next frame for each successful mutation:
+  - `POST /api/v1/inventory` and `POST /api/v1/inventory/{id}/assign` → `fleet.changed` with scope
+    `assets`;
+  - `POST /api/v1/sessions` → scope `sessions`;
+  - `PATCH /api/v1/settings/policy` → scope `settings`;
+  - `POST /api/v1/pcs/{id}/revoke` → scope `pcs`.
+- **Refused mutation publishes nothing.** A duplicate-serial `POST /api/v1/inventory` returns
+  `409 serial_taken`; its response is awaited before the session start, so any frame it wrongly emitted
+  would arrive ahead of `sessions` and fail the assertion. No sleep or timeout-based absence check is
+  used. The test uses a separate PC for the session so an assigned asset without an agent report does
+  not raise a desk-equipment alert ahead of the fleet frame.
+- **Docs.** `DECISIONS.md` (D-072), `TESTING_STRATEGY.md` (§6.6), `SECURITY.md` (Stage 08 row for fleet
+  change delivery), and this status document (§10.3, §18 limitation 32, §19, §20, §28). The §19 row was
+  removed.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted live delivery test | **Passed** — 1 passed per run, three consecutive runs | `cargo test -p krida-server --features integration --test http fleet_changes_reach_a_subscribed_dashboard_socket` with `KRIDA_TEST_DATABASE_URL`; about 1.7 s per run |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 410 passed, 0 failed, 3 ignored | 119 agent (1 ignored), 124 core, 92 server unit (2 ignored), 18 engine, 51 http (up from 50), 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` (duplicate-crate warnings unchanged) |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning documented in `TESTING_STRATEGY.md` §5.4.1; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 149 tests; JS 207.6 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | No frontend source changed; gate re-run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and test source decode cleanly |
+| Second live browser tab receiving `fleet.changed` | **Not tested** | The server-side socket round trip is covered; React Query cache invalidation on receipt rests on `web/src/lib/api/live.test.ts` and code review |
+| Live channel caps under load (64 sockets, 1 024 tickets) | **Not tested** | Still an open §19 item |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The test observes the server socket, not a second browser window; it proves the frame is published
+  with the right scope and delivered to a subscriber, not that a React screen visibly updates.
+- Only one publisher per scope is driven (asset register and assign, session start, policy change, PC
+  revoke); the remaining routes call the same `announce_fleet` helper with the same static scope.
+- Live-channel socket and ticket caps under load remain untested and stay in §19.
 - No new dependency was added; `Cargo.lock` is unchanged. The three pre-existing ignored tests and the
   triaged `cargo audit` advisories are unchanged by this scope.

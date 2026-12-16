@@ -1632,6 +1632,138 @@ async fn an_alert_reaches_the_dashboard_as_it_is_raised_and_changed() {
 }
 
 #[tokio::test]
+async fn fleet_changes_reach_a_subscribed_dashboard_socket() {
+    use futures_util::SinkExt as _;
+
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &cookie, "PC-FLEET-LIVE").await;
+    // A separate PC starts the session so the assigned unit above does not
+    // trigger a desk-equipment alert ahead of the fleet frame under test.
+    let (session_pc, _, _) = enrol(&app, &cookie, "PC-FLEET-SESSION").await;
+    let addr = serve(app.clone()).await;
+    let mut socket = connect_live(addr, &ticket(&app, &cookie).await)
+        .await
+        .expect("socket");
+    assert_eq!(next_message(&mut socket).await["type"], "hello");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({
+            "label": "LIVE-KB",
+            "category": "keyboard",
+            "serial": "LIVE-KB-01"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "register failed: {body}");
+    let asset_id = body["id"].as_str().expect("asset id").to_owned();
+    let changed = next_message(&mut socket).await;
+    assert_eq!(
+        changed,
+        json!({ "type": "fleet.changed", "scope": "assets" }),
+        "{changed}"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{asset_id}/assign"),
+        Some(&cookie),
+        Some(json!({ "pc_id": pc_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "assign failed: {body}");
+    let changed = next_message(&mut socket).await;
+    assert_eq!(
+        changed,
+        json!({ "type": "fleet.changed", "scope": "assets" }),
+        "{changed}"
+    );
+
+    // A refused mutation must not announce anything. Its response is awaited
+    // before the next successful mutation, so a frame it published would arrive
+    // ahead of that mutation's `sessions` frame and fail the assertion below.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({
+            "label": "LIVE-KB-DUPLICATE",
+            "category": "keyboard",
+            "serial": "LIVE-KB-01"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "serial_taken", "{body}");
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/sessions",
+        Some(&cookie),
+        Some(json!({ "pc_id": session_pc, "customer": "Table 9 - Live" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "session start failed: {body}");
+    let changed = next_message(&mut socket).await;
+    assert_eq!(
+        changed,
+        json!({ "type": "fleet.changed", "scope": "sessions" }),
+        "{changed}"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "PATCH",
+        "/api/v1/settings/policy",
+        Some(&cookie),
+        Some(json!({
+            "enabled": true,
+            "warning_after_secs": 90,
+            "grace_secs": 180
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "policy update failed: {body}");
+    let changed = next_message(&mut socket).await;
+    assert_eq!(
+        changed,
+        json!({ "type": "fleet.changed", "scope": "settings" }),
+        "{changed}"
+    );
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/pcs/{pc_id}/revoke"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "revoke failed: {body}");
+    let changed = next_message(&mut socket).await;
+    assert_eq!(
+        changed,
+        json!({ "type": "fleet.changed", "scope": "pcs" }),
+        "{changed}"
+    );
+
+    let _ = socket
+        .send(tokio_tungstenite::tungstenite::Message::Close(None))
+        .await;
+}
+
+#[tokio::test]
 async fn live_delivery_is_fast_enough_for_the_alert_to_beat_the_customer() {
     let Some(base) = require_database() else {
         return;

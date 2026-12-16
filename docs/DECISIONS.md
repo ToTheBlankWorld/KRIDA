@@ -2109,3 +2109,44 @@ lock or index were removed.
   `PROJECT_STATUS.md` §27 record the gate.
 - *Revisit if:* PostgreSQL permissions or the session-start SQL shape make the `pg_stat_activity`
   observation unstable, or if an integration layer replaces the direct HTTP router calls.
+
+---
+
+## D-072: Fleet-change announcements are verified at the server socket boundary
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** Stage 08 added `fleet.changed` to the live channel: inventory, session, settings and PC
+routes call `live::announce_fleet` after a successful mutation, and the dashboard invalidates its query
+caches on receipt. The client parser was pinned by `web/src/lib/api/live.test.ts`, and alert delivery was
+covered end to end by `an_alert_reaches_the_dashboard_as_it_is_raised_and_changed`, but the §19 open
+item recorded that no test drove a subscribed socket through a `fleet.changed` mutation.
+
+**Decision.**
+
+- Add `fleet_changes_reach_a_subscribed_dashboard_socket` to the real-PostgreSQL HTTP integration suite.
+  It opens a ticketed WebSocket through the real router on an ephemeral loopback port, consumes `hello`,
+  and drives asset registration, assignment, a refused duplicate registration, a session start, a policy
+  update and a PC revocation through HTTP.
+- Assert the next frame on the same socket matches the exact `fleet.changed` JSON and scope for each
+  successful mutation (`assets`, `sessions`, `settings`, `pcs`), and place the refused mutation before
+  the session start so any erroneous frame from it would arrive ahead of `sessions` and fail.
+- Keep the check server-side and deterministic rather than adding a second browser tab or a timing
+  sleep; the existing client test pins the parse contract, and the channel carries no row payload to
+  compare beyond `type` and `scope`.
+- No production code, schema, protocol, route permission, configuration or dependency changes.
+
+**Consequences.**
+
+- *Positive:* the server-side round trip from mutation to subscribed frame is now exercised for every
+  defined scope, and a broken `announce_fleet` call or misplaced publish becomes a failing test rather
+  than a missing refresh in a real tab.
+- *Positive:* the failed-mutation ordering check catches an announcement made before validation or on
+  an error path without relying on a timeout.
+- *Negative:* the test still does not watch a second browser tab, so React Query invalidation on frame
+  receipt remains covered only by the client unit test and code review.
+- *Negative:* live-channel socket/ticket caps under load remain untested in §19.
+- *Tested:* `fleet_changes_reach_a_subscribed_dashboard_socket`; `TESTING_STRATEGY.md` §6.6 and
+  `PROJECT_STATUS.md` §28 record the gate.
+- *Revisit if:* a second dashboard browser scenario is added to the automated end-to-end harness, or
+  if `fleet.changed` gains a payload that needs contract assertions beyond `type` and `scope`.

@@ -901,6 +901,32 @@ multi-machine deployment. The tests rely on PostgreSQL exposing `pg_stat_activit
 server whose test role cannot inspect other sessions would need the observation query changed to
 `pg_locks`.
 
+### 6.6 Fleet-change live delivery protocol (post-1.0.0)
+
+**Method.** `fleet_changes_reach_a_subscribed_dashboard_socket` in `crates/krida-server/tests/http.rs`
+opens a real ticketed WebSocket against the router on an ephemeral loopback port and consumes the
+server's `hello` frame before changing anything. It then drives the product's HTTP API and asserts the
+exact JSON frame that arrives next on that same socket:
+
+1. **Asset registration and assignment.** `POST /api/v1/inventory` is followed by
+   `{"type":"fleet.changed","scope":"assets"}`, and a second frame with the same scope arrives after
+   `POST /api/v1/inventory/{id}/assign`.
+2. **Refused mutation.** A duplicate-serial `POST /api/v1/inventory` returns `409 serial_taken` and must
+   publish nothing. Its HTTP response is awaited before the next mutation, so a leaked frame would be
+   read as the next message and fail the assertion expecting `sessions`.
+3. **Session start.** `POST /api/v1/sessions` on a PC without registered equipment arrives as
+   `{"type":"fleet.changed","scope":"sessions"}` with no incidental desk-alert frame ahead of it.
+4. **Policy and revocation.** `PATCH /api/v1/settings/policy` arrives with scope `settings`, and
+   `POST /api/v1/pcs/{id}/revoke` arrives with scope `pcs`.
+
+`next_message` bounds each frame wait at five seconds, so a missing publish fails rather than hanging.
+The client's `liveMessageSchema` parse is already pinned by `web/src/lib/api/live.test.ts`; this test
+covers the server delivery half through the real socket, router and database.
+
+**Limitations.** This is a server-side socket test, not a second browser tab: it does not observe React
+Query cache invalidation in a live UI. The channel's 64-socket and 1 024-ticket caps under load remain
+**Not tested**.
+
 ---
 
 ## 7. Test data
