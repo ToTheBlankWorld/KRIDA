@@ -218,10 +218,13 @@ async fn export_audit(
     user.require(Permission::ViewAudit)?;
     user.require(Permission::ExportData)?;
 
-    let filter = query.filter(MAX_EXPORT_ROWS, 0)?;
-    let rows = store::list_audit(&state.db, filter)
+    let filter = query.filter(MAX_EXPORT_ROWS + 1, 0)?;
+    let mut rows = store::list_audit(&state.db, filter)
         .await
         .map_err(ApiError::Internal)?;
+    let cap = usize::try_from(MAX_EXPORT_ROWS).unwrap_or(usize::MAX);
+    let truncated = rows.len() > cap;
+    rows.truncate(cap);
 
     let mut body =
         String::from("created_at,actor_kind,actor_email,action,target_type,target_id,metadata\n");
@@ -236,6 +239,9 @@ async fn export_audit(
             entry.metadata.to_string(),
         ]));
     }
+    if truncated {
+        super::events::push_truncation_marker(&mut body, 7, MAX_EXPORT_ROWS, "audit entry");
+    }
 
     store::record_audit(
         &state.db,
@@ -244,6 +250,7 @@ async fn export_audit(
         None,
         &json!({
             "rows": rows.len(),
+            "truncated": truncated,
             "action": filter.action,
             "actor": filter.actor,
             "target": filter.target,

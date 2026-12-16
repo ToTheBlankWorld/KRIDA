@@ -1275,7 +1275,9 @@ in `TESTING_STRATEGY.md` §5.9.
 The worst sample is 124 ms, inside the 250 ms budget, and the payload never exceeds 23 KiB because the
 server buckets the series. `90d` is the slowest request because its buckets aggregate the whole 129 601-row
 history for that PC even though it returns 90 points — that is a deliberate trade for a trend chart, not a
-regression. The export is a single 231 ms response for 2 000 rows; nothing measured the 20 000-row cap.
+regression. The export is a single 231 ms response for 2 000 rows; the 20 000-row cap and truncation
+marker are correctness-tested post-1.0.0 (D-076, §32), while latency at the cap under concurrent load
+remains **Not tested**.
 
 ### 11.6 Defects found during the stage and fixed
 
@@ -1303,8 +1305,10 @@ regression. The export is a single 231 ms response for 2 000 rows; nothing measu
 
 - **No release-build measurement.** Every number above is a debug build, which bounds nothing except
   relative comparisons.
-- **The 20 000-row export cap is untested.** The constant is applied and the query is bounded, but no filter
-  matching more than 20 000 rows was exported, and the file carries no truncation marker (D-049).
+- **The 20 000-row export cap was untested (resolved post-1.0.0).** Both exports now seed 20 001 matching
+  rows and assert exactly 20 000 data rows plus a final `# TRUNCATED` marker row, with the audit entries
+  recording `rows = 20000` and `truncated = true` (D-076, §32). Latency at the cap under concurrent load
+  remains **Not tested**.
 - **Concurrent history readers are unmeasured.** One client issued the requests; throughput is unknown.
 - **Retention was not exercised over real elapsed time.** The purge is covered by a test that writes rows on
   both sides of the boundary and sweeps once; no server ran for 90 days.
@@ -2399,7 +2403,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Bluetooth identity resolution | Low | 03 follow-up |
 | One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low - budget open, tick/enumeration review if confirmed | post-1.0.0 |
 | CI on GitHub | Medium | as soon as credentials allow |
-| Export truncation beyond the disclosed cap | Low - the cap is stated on both screens and the audit screen names the shortfall; the file itself carries no marker | post-1.0.0 |
 | Health history has no release-build or multi-reader measurement | Low - 124 ms worst sample on debug | post-1.0.0 |
 | No agent on real hardware has sent a health sample | Medium - wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
 | Per-batch latency distribution under load | Medium - Stage 12 proved completion/loss only | post-1.0.0 |
@@ -2444,7 +2447,10 @@ live-channel 64-socket and 1 024-ticket caps and their release behaviour were re
 §29 (D-073). The two-operator session-end race noted in D-071 was verified in §30 (D-074). Dropped TCP
 with a healthy server, concurrent redemption of one live ticket and the dashboard client's stale-ticket
 reconnect guard were removed and verified in §31 (D-075); a release-binary fleet dropped-TCP drill remains
-**Not tested**. The dashboard refresh and accessibility audit are recorded in §22.
+**Not tested**. Export truncation at the 20 000-row cap was removed and verified in §32 (D-076): the file
+carries a final `# TRUNCATED` marker row and both endpoints are tested at 20 001 matching rows. Export
+latency at the cap under load remains **Not tested**. The dashboard refresh and accessibility audit are
+recorded in §22.
 
 ---
 
@@ -2468,8 +2474,9 @@ next work is the highest-impact open items in §19, in this order:
    now verified (D-071, §27), `fleet.changed` delivery reaches a subscribed socket (§28, D-072), the
    live-channel ticket and socket caps are verified at their bounds (§29, D-073), the two-operator
    session-end race is verified (§30, D-074), dropped TCP with a healthy server and the live-ticket
-   reconnect race are covered at the protocol boundary (§31, D-075), and the remaining gaps are the
-   measurement gaps listed in §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
+   reconnect race are covered at the protocol boundary (§31, D-075), capped exports mark a shortened file
+   and are tested at 20 001 rows (§32, D-076), and the remaining gaps are the measurement gaps listed in
+   §19. (Static asset compression was completed post-1.0.0 — D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; schedule the `sqlx` 0.8 → 0.9.1 upgrade and `chrono` migration.
 
@@ -3121,4 +3128,64 @@ D-075.*
 - The dashboard client test uses a fake socket and deferred ticket promise; it proves the generation
   guard, not rendering in a browser.
 - `rcgen` is now an agent dev-dependency only; no new locked crate version was added, and the
+  pre-existing ignored tests and triaged `cargo audit` advisories are unchanged by this scope.
+
+---
+
+## 32. Post-1.0.0 export verification: 20 000-row cap and truncation marker (2026-12-16)
+
+*Not a new stage: closes the §19 "Export truncation beyond the disclosed cap" item. Both exports now
+query one row beyond the cap and append a visible final marker row when the result is shortened, and
+both endpoints are exercised at 20 001 matching rows through the real HTTP router and PostgreSQL. No
+schema, route permission, filter or dependency changed. Decision record: D-076.*
+
+### What changed
+
+- **Server export marker.** `crates/krida-server/src/routes/events.rs` and
+  `crates/krida-server/src/routes/history.rs` request `MAX_EXPORT_ROWS + 1` rows from their existing
+  bounded queries, keep at most 20 000, and append a CSV row whose first cell is `# TRUNCATED` and whose
+  second cell states the cap and asks the operator to narrow the filter. The marker has the same column
+  count as the export header (six for events, seven for audit) and goes through the existing CSV
+  escaping guard. `events.export` and `audit.export` audit metadata now carry `rows` (the rows written)
+  and `truncated`.
+- **Dashboard warning.** `web/src/routes/EventsPage.tsx` and `web/src/routes/AuditPage.tsx` now say that
+  a shortened file ends with a `TRUNCATED` row.
+- **Real-database cap test.** `an_export_past_the_cap_stops_at_the_limit_and_marks_the_file_truncated`
+  in `crates/krida-server/tests/http.rs` seeds 20 001 matching events and 20 001 matching audit entries,
+  then asserts each export has the unchanged header, exactly 20 000 data rows, a final six/seven-column
+  `# TRUNCATED` row, and the audit metadata `rows = 20000`, `truncated = true`. A unit test checks the
+  marker shape for both column counts; the existing small-export test confirms complete files have no
+  marker.
+- **Docs.** `DECISIONS.md` (D-049 closure note and new D-076), `TESTING_STRATEGY.md` (§6.9),
+  `SECURITY.md` (Stage 09 export row), and this status document (§11.5, §11.7, §19, §20, §32). The §19
+  row was removed.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| Targeted export-cap test | **Passed** — 1 passed per run, three consecutive runs | `cargo test -p krida-server --features integration --test http an_export_past_the_cap_stops_at_the_limit_and_marks_the_file_truncated` with `KRIDA_TEST_DATABASE_URL`; 3.56–3.62 s test time per run |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 419 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 124 core, 94 server unit (up from 93; 2 ignored), 18 engine, 57 http (up from 56), 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0 |
+| `cargo deny check` | **Passed** | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo audit` | **Failed (triaged, unchanged)** — 2 vulnerabilities, 1 allowed warning | Pre-existing `libsqlite3-sys`/`rsa` advisories and `chrono` unmaintained warning; no new advisory from this scope |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 15 files, 152 tests; JS 207.7 KiB / 210, CSS 9.7 KiB / 20, entry 166.0 KiB / 180 | Copy change only; gate run against the final tree |
+| `git diff --check` and secret/mojibake scan | **Passed** | No whitespace errors, no secrets in diff, changed UTF-8 docs and source decode cleanly |
+| Latency of a 20 000-row export under concurrent load | **Not tested** | The test proves correctness and the marker at the cap; the only export timing remains the earlier debug 2 000-row 231 ms measurement |
+| Browser download of a truncated CSV | **Not tested** | Server-side body and headers are asserted; no browser run downloaded a capped file |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The cap query now reads at most one row beyond the old 20 000-row bound (20 001 rows); no latency
+  claim accompanies the change.
+- A machine parser of an export must treat a row whose first cell is `# TRUNCATED` as the marker when
+  the file was shortened; the marker row deliberately has the same column count as the header so a
+  spreadsheet displays it clearly.
+- The cap test runs on the debug build over loopback with synthetic rows and does not measure export
+  latency under load.
+- No new dependency, migration or protocol frame was added; `Cargo.lock` is unchanged and the
   pre-existing ignored tests and triaged `cargo audit` advisories are unchanged by this scope.

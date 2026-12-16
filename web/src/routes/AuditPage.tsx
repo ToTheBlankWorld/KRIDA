@@ -195,8 +195,9 @@ export function AuditPage() {
           {truncated && canExport && (
             <p className="mt-1 text-xs text-warning" role="status">
               This filter matches {audit.data.total.toLocaleString()} entries. The CSV
-              stops at {audit.data.export_limit.toLocaleString()} rows, so narrow the
-              date range or the search before exporting.
+              stops at {audit.data.export_limit.toLocaleString()} rows and marks a
+              shortened file with a TRUNCATED row, so narrow the date range or the
+              search before exporting.
             </p>
           )}
         </>

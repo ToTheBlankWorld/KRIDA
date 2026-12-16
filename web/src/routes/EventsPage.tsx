@@ -185,7 +185,7 @@ export function EventsPage() {
             <p className="text-xs text-muted">
               Showing {plural(events.data.events.length, "event")}. {retentionNote(events.data.retention)}
               {canExport
-                ? ` Exports stop at ${events.data.export_limit.toLocaleString()} rows, so narrow the filters for a file that holds everything.`
+                ? ` Exports stop at ${events.data.export_limit.toLocaleString()} rows and a shortened file ends with a TRUNCATED row, so narrow the filters for a file that holds everything.`
                 : ""}
             </p>
             <div className="flex gap-2">

@@ -3751,6 +3751,107 @@ async fn event_history_filters_by_free_text_and_exports_the_same_rows() {
 }
 
 #[tokio::test]
+async fn an_export_past_the_cap_stops_at_the_limit_and_marks_the_file_truncated() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &cookie, "History-Cap").await;
+
+    // Seed one row more than the cap so the export must detect truncation
+    // without loading an unbounded table.
+    sqlx::query(
+        "INSERT INTO device_events (id, pc_id, kind, occurred_at, payload) \
+         SELECT gen_random_uuid(), $1::uuid, 'agent_started', \
+                timestamptz '2026-01-01T00:00:00+00' + (g || ' milliseconds')::interval, \
+                jsonb_build_object('n', g) \
+         FROM generate_series(1, 20001) AS g",
+    )
+    .bind(&pc_id)
+    .execute(&harness.pool)
+    .await
+    .expect("seed events past the export cap");
+
+    let (status, _, body) = raw_get_cookie(
+        &app,
+        &format!("/api/v1/events/export?pc_id={pc_id}"),
+        &cookie,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(
+        lines.len(),
+        20_002,
+        "header + 20 000 rows + one truncation marker"
+    );
+    assert_eq!(
+        lines[0],
+        "occurred_at,received_at,pc,kind,device_id,payload"
+    );
+    assert!(
+        lines[20_001].starts_with("# TRUNCATED,"),
+        "the final row must say the file is truncated: {}",
+        lines[20_001]
+    );
+    assert_eq!(lines[20_001].split(',').count(), 6);
+    let (recorded, recorded_truncated): (i64, bool) = sqlx::query_as(
+        "SELECT (metadata->>'rows')::bigint, (metadata->>'truncated')::boolean \
+         FROM audit_log WHERE action = 'events.export' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("events.export audit entry");
+    assert_eq!(recorded, 20_000);
+    assert!(recorded_truncated);
+
+    // The audit export uses the same cap and marker rule. Seed more matching
+    // entries directly because audit_log is append-only by database trigger.
+    sqlx::query(
+        "INSERT INTO audit_log (id, actor_kind, action, metadata, created_at) \
+         SELECT gen_random_uuid(), 'system', 'export.cap-test', '{}'::jsonb, \
+                timestamptz '2026-01-01T00:00:00+00' + (g || ' milliseconds')::interval \
+         FROM generate_series(1, 20001) AS g",
+    )
+    .execute(&harness.pool)
+    .await
+    .expect("seed audit rows past the export cap");
+
+    let (status, _, body) =
+        raw_get_cookie(&app, "/api/v1/audit/export?action=export.cap-test", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(
+        lines.len(),
+        20_002,
+        "header + 20 000 rows + one truncation marker"
+    );
+    assert_eq!(
+        lines[0],
+        "created_at,actor_kind,actor_email,action,target_type,target_id,metadata"
+    );
+    assert!(
+        lines[20_001].starts_with("# TRUNCATED,"),
+        "the final row must say the file is truncated: {}",
+        lines[20_001]
+    );
+    assert_eq!(lines[20_001].split(',').count(), 7);
+    let (recorded, recorded_truncated): (i64, bool) = sqlx::query_as(
+        "SELECT (metadata->>'rows')::bigint, (metadata->>'truncated')::boolean \
+         FROM audit_log WHERE action = 'audit.export' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("audit.export audit entry");
+    assert_eq!(recorded, 20_000);
+    assert!(recorded_truncated);
+}
+
+#[tokio::test]
 async fn exporting_history_needs_a_separate_permission_from_reading_it() {
     let Some(base) = require_database() else {
         return;

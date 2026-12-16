@@ -203,13 +203,18 @@ async fn export_events(
 
     let parsed = ParsedQuery {
         before: None,
-        limit: MAX_EXPORT_ROWS,
+        // Ask for one row past the cap so the file can say when it was cut,
+        // rather than guessing from a full page.
+        limit: MAX_EXPORT_ROWS + 1,
         ..ParsedQuery::parse(&query)?
     };
 
-    let rows = store::list_events(&state.db, parsed.filter())
+    let mut rows = store::list_events(&state.db, parsed.filter())
         .await
         .map_err(ApiError::Internal)?;
+    let cap = usize::try_from(MAX_EXPORT_ROWS).unwrap_or(usize::MAX);
+    let truncated = rows.len() > cap;
+    rows.truncate(cap);
 
     let mut body = String::from("occurred_at,received_at,pc,kind,device_id,payload\n");
     for event in &rows {
@@ -222,6 +227,9 @@ async fn export_events(
             event.payload.to_string(),
         ]));
     }
+    if truncated {
+        push_truncation_marker(&mut body, 6, MAX_EXPORT_ROWS, "event");
+    }
 
     store::record_audit(
         &state.db,
@@ -230,6 +238,7 @@ async fn export_events(
         None,
         &json!({
             "rows": rows.len(),
+            "truncated": truncated,
             "pc_id": parsed.pc_id.map(|id| id.to_string()),
             "kind": parsed.kind,
             "since": parsed.since,
@@ -243,6 +252,25 @@ async fn export_events(
 
     let filename = format!("krida-events-{}.csv", Utc::now().format("%Y%m%dT%H%M%SZ"));
     Ok(csv_response(&filename, body))
+}
+
+/// Appends a visible marker row when an export hit its row cap.
+///
+/// The marker occupies the first cell of a row with the same column count as the
+/// header, so a spreadsheet shows it as an obvious final row and a CSV reader
+/// can detect it without confusing it with a data row. It is added only after
+/// the bounded query returned one row beyond the cap.
+pub(crate) fn push_truncation_marker(body: &mut String, columns: usize, cap: i64, noun: &str) {
+    let mut fields = vec![String::new(); columns];
+    if let Some(first) = fields.first_mut() {
+        *first = "# TRUNCATED".to_owned();
+    }
+    if let Some(second) = fields.get_mut(1) {
+        *second = format!(
+            "export stopped at {cap} rows; at least one matching {noun} was omitted; narrow the filter"
+        );
+    }
+    body.push_str(&csv_row(&fields));
 }
 
 /// Escapes one CSV field per RFC 4180.
@@ -332,7 +360,7 @@ fn parse_cursor(raw: &str) -> ApiResult<(DateTime<Utc>, EventId)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{csv_field, csv_row};
+    use super::{csv_field, csv_row, push_truncation_marker};
 
     /// A spreadsheet must not execute a cell that an enrolled machine chose.
     #[test]
@@ -375,5 +403,19 @@ mod tests {
         assert_eq!(row, "'=cmd,plain\n");
         let row = csv_row(&["a,b".to_owned(), "\"q\"".to_owned()]);
         assert_eq!(row, "\"a,b\",\"\"\"q\"\"\"\n");
+    }
+
+    #[test]
+    fn truncation_marker_has_the_same_columns_as_the_header() {
+        for (columns, noun) in [(6, "event"), (7, "audit entry")] {
+            let mut body = String::new();
+            push_truncation_marker(&mut body, columns, 20_000, noun);
+            assert!(body.ends_with('\n'));
+            let fields: Vec<&str> = body.trim_end().split(',').collect();
+            assert_eq!(fields.len(), columns);
+            assert_eq!(fields[0], "# TRUNCATED");
+            assert!(fields[1].contains("20000 rows"));
+            assert!(fields[1].contains(noun));
+        }
     }
 }

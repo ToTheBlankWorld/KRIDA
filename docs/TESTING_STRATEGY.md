@@ -1004,6 +1004,26 @@ over TLS; the server tests run on the debug build against the in-process router;
 fake socket rather than a browser. A release-binary, multi-agent dropped-TCP drill with database row
 deltas remains **Not tested** (`PERFORMANCE.md` §7).
 
+### 6.9 Export cap and truncation marker protocol (post-1.0.0)
+
+**Method.** A real-PostgreSQL HTTP test,
+`an_export_past_the_cap_stops_at_the_limit_and_marks_the_file_truncated`, exercises both export routes
+through the product router. It enrols a PC, inserts 20 001 matching `device_events` rows for that PC
+with one SQL `generate_series` statement, and requests `/api/v1/events/export?pc_id=...` with an owner
+session. It asserts `text/csv` 200, the unchanged header, exactly 20 000 data rows plus one final
+`# TRUNCATED,` marker row with six columns, and the newest `events.export` audit entry recording
+`rows = 20000` and `truncated = true`. It then inserts 20 001 `audit_log` rows with action
+`export.cap-test` (insert only, because the table is append-only), requests
+`/api/v1/audit/export?action=export.cap-test`, asserts the unchanged seven-column header, 20 000 data
+rows plus the seven-column marker row, and the `audit.export` audit record. The existing small-export
+test confirms a complete file has exactly header plus rows and no marker. A unit test checks the marker
+shape for six and seven columns.
+
+**Limitations.** The test runs on a debug build over loopback and triggers truncation with synthetic
+rows; latency at the 20 000-row cap under concurrent load was not measured (the earlier 2 000-row
+export was 231 ms on debug). It proves the server-side CSV; no browser download of a truncated file was
+driven.
+
 ---
 
 ## 7. Test data

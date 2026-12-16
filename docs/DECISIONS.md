@@ -1185,10 +1185,11 @@ quote.
   built from the same filter object the query used, so the two cannot drift.
 - *Positive:* a PC named `=HYPERLINK(...)`, or a device name reported by an enrolled machine, cannot
   execute in the spreadsheet of the operator who opens the export.
-- *Negative:* a filter matching more than 20 000 rows is silently truncated in the file. Both list
-  responses now carry `export_limit`, so the screens state the cap before the operator downloads, and the
+- *Negative:* a filter matching more than 20 000 rows is truncated in the file. Both list
+  responses carry `export_limit`, so the screens state the cap before the operator downloads, the
   audit screen names the shortfall when the current filter matches more rows than the file will hold
-  (Stage 10 closed this).
+  (Stage 10 closed this), and the file itself ends with a visible `# TRUNCATED` marker row carrying
+  the cap (D-076).
 - *Rejected:* streaming the export. It removes the cap and the memory bound, and turns a reporting feature
   into an unbounded read against the busiest tables in the system.
 
@@ -2301,3 +2302,45 @@ resume after the restart, open a second socket beside the new one, or schedule a
   client tests; `TESTING_STRATEGY.md` §6.8 and `PROJECT_STATUS.md` §31 record the gate.
 - *Revisit if:* `LiveClient` gains another asynchronous step in the connect path, the live socket stops
   using single-use tickets, or a release-build network-drop drill is added.
+
+---
+
+## D-076: A capped export asks for one extra row and marks a shortened CSV file
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-16)
+
+**Context.** `/events/export` and `/audit/export` are capped at 20 000 rows and both screens warn
+before download, but the downloaded file itself carried no sign that it was incomplete. A file copied
+to a police report or an insurance claim could circulate without the warning that existed only on the
+screen that produced it. The cap's exact boundary had also never been exercised: an export query
+asked for exactly 20 000 rows, so it could not distinguish a complete 20 000-row result from a
+truncated one.
+
+**Decision.**
+
+- Both export handlers request `MAX_EXPORT_ROWS + 1` rows from the same bounded store query. If the
+  extra row is present, they keep the first 20 000 rows and append one CSV marker row whose first cell
+  is `# TRUNCATED` and whose second cell states the cap and tells the operator to narrow the filter.
+  The marker row has the same column count as its header (six for events, seven for audit), is passed
+  through the same RFC 4180/formula-guard CSV writer, and is never added to a complete file.
+- The `events.export` and `audit.export` audit records include `rows` (the rows actually written) and
+  `"truncated": true|false`, so the server records what it produced.
+- Add a real-PostgreSQL HTTP test that seeds 20 001 matching events for one PC and 20 001 matching audit
+  entries, exports both, and asserts the header, exactly 20 000 data rows, the final marker row and
+  its column count, plus the audit metadata. A unit test fixes the marker shape for both headers.
+- Update the dashboard cap warnings to say a shortened file ends with a `TRUNCATED` row.
+
+**Consequences.**
+
+- *Positive:* a truncated export now says so in the file, in its server audit entry and on the screen
+  that offered the download; a complete 20 000-row file has no marker.
+- *Positive:* the cap boundary is exercised with both endpoints through the real router, database and
+  CSV serializer.
+- *Negative:* the export query reads one row beyond the old cap (20 001 instead of 20 000); callers
+  that parse CSV mechanically must recognise the final marker row when `# TRUNCATED` appears in its
+  first cell. Latency at 20 000 rows under concurrent load remains **Not tested**.
+- *Tested:* `an_export_past_the_cap_stops_at_the_limit_and_marks_the_file_truncated`,
+  `truncation_marker_has_the_same_columns_as_the_header`; `TESTING_STRATEGY.md` §6.9 and
+  `PROJECT_STATUS.md` §32 record the gate.
+- *Revisit if:* the export cap changes, an endpoint gains a different column count, or streaming
+  exports replace the cap.
