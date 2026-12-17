@@ -40,6 +40,7 @@ use crate::config::ServerConfig;
 use crate::credential::Credential;
 use crate::error::AgentError;
 use crate::health::HealthSnapshot;
+use crate::latency::{LatencyHistogram, LatencySummary};
 use crate::outbox::Outbox;
 use crate::transport::{AgentApi, Backoff, Transport, TransportError};
 
@@ -122,6 +123,7 @@ pub struct Link<A: AgentApi> {
     /// cannot be trusted to ask for rotation, so the next poll rotates at once.
     rotation_required: bool,
     counters: LinkCounters,
+    batch_latency: LatencyHistogram,
 }
 
 impl<A: AgentApi> std::fmt::Debug for Link<A> {
@@ -185,6 +187,7 @@ impl AgentLink {
             credential_written_at: written_at,
             rotation_required: false,
             counters: LinkCounters::default(),
+            batch_latency: LatencyHistogram::default(),
         })
     }
 }
@@ -218,6 +221,7 @@ impl<A: AgentApi> Link<A> {
             credential_written_at: None,
             rotation_required: false,
             counters: LinkCounters::default(),
+            batch_latency: LatencyHistogram::default(),
         }
     }
 
@@ -231,6 +235,22 @@ impl<A: AgentApi> Link<A> {
     #[must_use]
     pub const fn counters(&self) -> LinkCounters {
         self.counters
+    }
+
+    /// Distribution of accepted batch round trips, in milliseconds.
+    ///
+    /// Samples are added only when the server accepted the batch, so `samples`
+    /// equals [`LinkCounters::batches`]; failed attempts are counted in
+    /// [`LinkCounters::failures`] instead.
+    #[must_use]
+    pub fn batch_latency(&self) -> LatencySummary {
+        self.batch_latency.summary()
+    }
+
+    /// The full histogram, for combining several agents into one distribution.
+    #[must_use]
+    pub(crate) fn batch_latency_histogram(&self) -> LatencyHistogram {
+        self.batch_latency.clone()
     }
 
     /// The PC this agent is, once enrolled.
@@ -514,8 +534,13 @@ impl<A: AgentApi> Link<A> {
             return false;
         };
 
-        match api.send_batch(&request) {
+        let started = std::time::Instant::now();
+        let result = api.send_batch(&request);
+        let elapsed = started.elapsed();
+
+        match result {
             Ok(response) => {
+                self.batch_latency.record(elapsed);
                 // A batch may be partially accepted (duplicates are already
                 // stored). Everything up to the last sequence is settled, so the
                 // whole batch is acknowledged either way.
@@ -1140,6 +1165,50 @@ mod tests {
             !report.failed,
             "a successful rotation is not reported as a failed poll"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn batch_latency_counts_only_accepted_batches() {
+        let scratch = Scratch::new("batch latency");
+        let outbox = scratch.outbox();
+
+        let mock = Mock::new();
+        let mut link = Link::with_api(
+            mock,
+            server(Some("token-token-token-token-token-")),
+            None,
+            scratch.credential_path(),
+        );
+        link.poll(t0(), &outbox, 0, 0, None);
+        assert_eq!(link.batch_latency().samples, 0);
+
+        outbox
+            .enqueue(&QueuedEvent::now(EventKind::AgentStarted, None, t0()))
+            .expect("enqueue");
+        link.api
+            .as_ref()
+            .expect("api")
+            .fail_batch(TransportError::Network("connection refused".to_owned()));
+        let report = link.poll(t0(), &outbox, 0, 0, None);
+        assert!(report.failed, "{report:?}");
+        assert_eq!(
+            link.batch_latency().samples,
+            0,
+            "a failed attempt is not an accepted batch latency"
+        );
+
+        let report = link.poll(t0() + time::Duration::seconds(120), &outbox, 0, 0, None);
+        assert!(report.batch_delivered, "{report:?}");
+        let latency = link.batch_latency();
+        assert_eq!(latency.samples, 1);
+        assert_eq!(latency.samples, link.counters().batches);
+        assert!(latency.min_ms <= latency.p50_ms);
+        assert!(latency.p50_ms <= latency.p95_ms);
+        assert!(latency.p95_ms <= latency.p99_ms);
+        assert!(latency.p99_ms <= latency.max_ms);
+        let histogram = link.batch_latency_histogram();
+        assert_eq!(histogram.summary(), latency);
     }
 
     #[cfg(windows)]

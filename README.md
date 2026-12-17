@@ -197,6 +197,11 @@ budgets measured by `pnpm bundle:check`: JavaScript **209.6 KiB** (budget 210 Ki
   state, events and liveness commit or roll back together, and replay remains idempotent.
   The per-event write round trips were removed (debug in-process 200-event batches measured
   0.25–2.23 ms/event, down from 13.24–15.56 ms/event before the change).
+- The agent link now records a bounded per-batch latency histogram and each load run reports
+  the merged distribution (D-083). On the release TLS loopback path (10 / 50 / 100 simulated
+  PCs for 30 s) p50 was 19.2 / 13.3 / 14.3 ms and p95 was 48.6 / 39.9 / 63.5 ms with zero
+  failures, duplicates or dropped events; a 60 s 100-agent confirmation measured p50 11.5 ms
+  and p95 32.3 ms. Real-LAN transport remains untested.
 - The refresh itself added no product capability, hidden monitoring or client-side
   authorisation; the separate administration scope is the only new capability and is fully
   server-authoritative. Static suite is now 17 files and 163 tests.

@@ -239,8 +239,9 @@ fn simulate(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> 
     let options = krida_agent::simulator::Options::parse(arguments)?;
     let summary = krida_agent::simulator::run(&options)?;
     let totals = &summary.totals;
+    let latency = &totals.batch_latency;
     print(&format!(
-        "simulation: agents={} elapsed_ms={} ticks={} enqueued={} delivered={} duplicates={} batches={} heartbeats={} failures={} dropped={} outbox_depth={} errors={}",
+        "simulation: agents={} elapsed_ms={} ticks={} enqueued={} delivered={} duplicates={} batches={} heartbeats={} failures={} dropped={} outbox_depth={} errors={} batch_p50_ms={:.3} batch_p95_ms={:.3} batch_p99_ms={:.3} batch_max_ms={:.3}",
         summary.agents,
         summary.elapsed_ms,
         totals.ticks,
@@ -252,7 +253,11 @@ fn simulate(arguments: &[String]) -> Result<(), krida_agent::error::AgentError> 
         totals.failures,
         totals.dropped,
         totals.outbox_depth,
-        summary.errors()
+        summary.errors(),
+        latency.p50_ms,
+        latency.p95_ms,
+        latency.p99_ms,
+        latency.max_ms
     ));
     for agent in &summary.per_agent {
         if let Some(error) = &agent.error {

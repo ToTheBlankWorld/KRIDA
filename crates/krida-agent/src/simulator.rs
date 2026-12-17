@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{AgentConfig, PresenceConfig, ServerConfig};
 use crate::error::AgentError;
+use crate::latency::{LatencyHistogram, LatencySummary};
 use crate::platform::mock::MockDeviceSource;
 use crate::service::{Runtime, TickReport};
 
@@ -298,6 +299,9 @@ pub struct AgentSummary {
     pub outbox_depth: usize,
     /// Final link state label.
     pub link_state: String,
+    /// Distribution of accepted batch round trips for this agent.
+    #[serde(default)]
+    pub batch_latency: LatencySummary,
     /// Error that stopped this agent, if any.
     pub error: Option<String>,
 }
@@ -327,6 +331,9 @@ pub struct Totals {
     pub rotations: u64,
     /// Events left in outboxes.
     pub outbox_depth: u64,
+    /// Distribution of accepted batch round trips merged across every agent.
+    #[serde(default)]
+    pub batch_latency: LatencySummary,
 }
 
 /// What one simulation run did.
@@ -474,10 +481,14 @@ pub fn run(options: &Options) -> Result<Summary, AgentError> {
     }
 
     let mut per_agent = Vec::with_capacity(options.agents);
+    let mut batch_latency = LatencyHistogram::default();
     let mut join_failure: Option<String> = None;
     for handle in handles {
         match handle.join() {
-            Ok(summary) => per_agent.push(summary),
+            Ok((summary, histogram)) => {
+                batch_latency.merge(&histogram);
+                per_agent.push(summary);
+            }
             Err(_) => {
                 join_failure.get_or_insert_with(|| "a simulated agent panicked".to_owned());
             }
@@ -506,6 +517,7 @@ pub fn run(options: &Options) -> Result<Summary, AgentError> {
         totals.rotations += agent.rotations;
         totals.outbox_depth += agent.outbox_depth as u64;
     }
+    totals.batch_latency = batch_latency.summary();
 
     let summary = Summary {
         agents: options.agents,
@@ -533,7 +545,12 @@ pub fn run(options: &Options) -> Result<Summary, AgentError> {
     Ok(summary)
 }
 
-fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) -> AgentSummary {
+fn run_agent(
+    index: usize,
+    options: &Options,
+    token: String,
+    stop: &AtomicBool,
+) -> (AgentSummary, LatencyHistogram) {
     let machine_name = options.machine_name(index);
     let local_address = options.address_for(index);
     let mut summary = AgentSummary {
@@ -553,6 +570,7 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
         rotations: 0,
         outbox_depth: 0,
         link_state: "unstarted".to_owned(),
+        batch_latency: LatencySummary::default(),
         error: None,
     };
 
@@ -561,14 +579,14 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
         prepare_agent_directory(options, &directory, &token, &machine_name, local_address)
     {
         summary.error = Some(error.to_string());
-        return summary;
+        return (summary, LatencyHistogram::default());
     }
     let config_path = directory.join(crate::config::CONFIG_FILE_NAME);
     let config = match AgentConfig::load(&config_path) {
         Ok(config) => config,
         Err(error) => {
             summary.error = Some(error.to_string());
-            return summary;
+            return (summary, LatencyHistogram::default());
         }
     };
 
@@ -580,7 +598,7 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
         Ok(runtime) => runtime,
         Err(error) => {
             summary.error = Some(error.to_string());
-            return summary;
+            return (summary, LatencyHistogram::default());
         }
     };
     if let Some(address) = runtime.link().pc_id() {
@@ -662,6 +680,8 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
     summary.failures = counters.failures;
     summary.rotations = counters.rotations;
     summary.duplicates = delivered_duplicates;
+    let histogram = runtime.link().batch_latency_histogram();
+    summary.batch_latency = histogram.summary();
 
     match runtime.shutdown(timestamp::now()) {
         Ok(run) => {
@@ -677,7 +697,7 @@ fn run_agent(index: usize, options: &Options, token: String, stop: &AtomicBool) 
             }
         }
     }
-    summary
+    (summary, histogram)
 }
 
 fn prepare_agent_directory(

@@ -156,7 +156,12 @@ target\release\krida-agent.exe simulate --agents 100 --server https://127.0.0.1:
 real venue the certificate is signed by the venue CA and the switch is omitted. Simulated agents get
 `127.0.0.1 + i` as source address, so the server's per-address limiter treats each simulated PC as a
 separate LAN address. `scripts/perf/run-load.ps1`, `recovery-drill.ps1` and the results in
-[PERFORMANCE.md](PERFORMANCE.md) automate the sampling and assertions around these commands.
+[PERFORMANCE.md](PERFORMANCE.md) automate the sampling and assertions around these commands. Since §39
+(D-083) the simulator summary, one-line output and `run-load.ps1` result JSON also include the merged
+per-batch latency distribution (`batch_latency` in JSON; `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms`,
+`batch_max_ms` on the summary line). The histogram records accepted `api.send_batch` calls only and
+merges per-agent histograms; failed calls remain in `failures`. See [PERFORMANCE.md](PERFORMANCE.md) §11
+for the release TLS loopback measurements.
 
 The Stage 14 acceptance harness builds and runs as follows. It requires the release binaries, the built
 dashboard (`web/dist`), Node 22+ (for the built-in `fetch`/`WebSocket`), an installed Edge or Chrome, and

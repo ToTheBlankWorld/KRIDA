@@ -218,10 +218,15 @@ the device enumeration path. The one-hour window therefore remains open and is r
    row with the measured mean and max; if still above 0.5 %, reduce idle wakeups (larger `TICK_INTERVAL`
    where presence timing allows, or event-driven device change notifications instead of polling SetupAPI
    four times a second).
-2. **Event-batch latency is still not isolated as a distribution.** The Stage 12 load runs prove batches
-   complete without failure under 100-agent load, and the lost-acknowledgement test proves replay
-   idempotency, but no per-batch p50/p95 was collected under load. The transport logs `elapsed_ms` per call
-   at `debug` level for a later targeted run.
+2. **Event-batch latency distribution (resolved post-1.0.0, §11, D-083).** The Stage 12 load runs proved
+   batches complete without failure under 100-agent load, and the lost-acknowledgement test proved replay
+   idempotency, but no per-batch p50/p95 was collected under load; the transport logged `elapsed_ms` per
+   call at `debug` level. Post-1.0.0 the agent link records a bounded histogram of accepted batch round
+   trips and the simulator/load result report merged percentiles. Release-build TLS loopback runs at
+   10 / 50 / 100 agents (30 s) measured p50 19.2 / 13.3 / 14.3 ms and p95 48.6 / 39.9 / 63.5 ms with zero
+   failures; a 60 s 100-agent confirmation measured p50 11.5 ms, p95 32.3 ms, p99 151.6 ms and max
+   207.5 ms. The 100-agent 30 s p99/max varied between repeats (548.9–696.3 ms / 644.2–886.9 ms) and
+   remains loopback-only and sensitive to transient host/startup contention (§11).
 3. **All load is single-host loopback.** A 100-agent or five-PC LAN run remains open after Stage 14; the
    loopback figures are a floor for server cost, not a network claim. Stage 14 executed the acceptance
    scenario over loopback TLS only (`END_TO_END_ACCEPTANCE.md` §3).
@@ -279,9 +284,10 @@ and no capacity claim is made from this stage.
 | Documentation review deployment | Fresh release bundle over loopback TLS with scratch PostgreSQL; functional checks only, no latency or load measurement | **Not applicable** - no runtime code or configuration default changed; Stage 12/14 figures remain the reference |
 
 The known performance gaps from Stages 12 and 14 (one-hour idle CPU window, real-LAN transport, per-batch
-latency distribution, multi-hour soak, dashboard/live-channel load) remain open after Stage 15 and are
-carried as post-1.0.0 items in `PROJECT_STATUS.md` §19. They are limitations of the v1.0.0 release, not
-resolved or reclassified by packaging work.
+latency distribution, multi-hour soak, dashboard/live-channel load) remained open after Stage 15 and were
+carried as post-1.0.0 items in `PROJECT_STATUS.md` §19. They were limitations of the v1.0.0 release, not
+resolved or reclassified by packaging work. Post-1.0.0 §39 (D-083, §11) later closed the per-batch latency
+distribution item on the release TLS loopback path; the other gaps remain open.
 
 ## 10. Post-1.0.0 ingestion batch round trips (§38)
 
@@ -326,7 +332,65 @@ alert-path batching is not part of this scope. The five storage samples spanned 
 
 **Not tested / limits.** Debug test profile, in-process router, loopback PostgreSQL in Docker, no TLS,
 no network, single process and default pool; no release-build measurement and no re-run under the
-Stage 12 100-agent load or a per-batch p50/p95 distribution under load. The Stage 05 smoke range
-(16–508 ms per answered batch over its original TLS/smoke path) was not reproduced under identical
-conditions; `PROJECT_STATUS.md` §19 still carries per-batch latency distribution under load as open.
-The old sequential store helpers remain for `tests/engine.rs` and are unaffected by this measurement.
+Stage 12 100-agent load or a per-batch p50/p95 distribution under load in this scope. The Stage 05 smoke
+range (16–508 ms per answered batch over its original TLS/smoke path) was not reproduced under identical
+conditions. Post-1.0.0 §39 (D-083, §11) later measured the per-batch latency distribution on the release
+TLS loopback path and removed the open item from `PROJECT_STATUS.md` §19; the debug ingestion measurement
+above remains as recorded. The old sequential store helpers remain for `tests/engine.rs` and are
+unaffected by this measurement.
+
+## 11. Post-1.0.0 per-batch latency distribution under load (§39)
+
+**What changed.** The agent link (`crates/krida-agent/src/link.rs`) measures the elapsed wall clock of
+each `api.send_batch` call inside `Link::try_deliver` and records acceptable outcomes in a fixed-size
+histogram (`crates/krida-agent/src/latency.rs`, about 18 KiB of counters per link). Values below 64 µs are
+exact; larger values use 64 sub-buckets per power-of-two octave (about 1.6 % maximum bucket width),
+minimum/maximum/count/sum are exact, and percentiles use the nearest-rank bucket upper edge clamped to
+the exact maximum (≤2 % relative overstatement above 64 µs). Failed calls are not recorded as latency
+samples; they are counted in `failures`. The simulator merges the per-agent histograms (bucket addition,
+not averaging per-agent percentiles) into `Totals.batch_latency` and `AgentSummary.batch_latency`, prints
+`batch_p50_ms`/`batch_p95_ms`/`batch_p99_ms`/`batch_max_ms` on the `simulate` summary line, and
+`scripts/perf/run-load.ps1` copies the distribution into its result JSON (D-083). The measured interval
+covers request serialisation, the pinned TLS loopback round trip, server handling and response decoding;
+it excludes outbox selection/acknowledgement and the 250 ms polling cadence.
+
+**Context.** 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6 cores / 12 logical threads),
+31.8 GiB RAM, release profile (`opt-level = 3`, thin LTO, 1 codegen unit); release server with fresh venue
+PKI (`127.0.0.1`, `localhost`) on `127.0.0.1:18443`; PostgreSQL 16-alpine in Docker on `127.0.0.1:5432`
+(scratch database); all simulated agents in one release `krida-agent.exe simulate` process on the same
+host over loopback with distinct source addresses `127.0.0.1 + i`; `--toggle-ms 1000`, `--tick-ms 250`,
+fresh single-use tokens per level; `run-load.ps1` sampled server and simulator CPU/memory every second.
+
+**Method.** For each level, a fresh scratch database, venue PKI, owner bootstrap and token set were
+created, the release server was started over TLS, and `run-load.ps1` ran the release simulator for 30 s
+at 10, 50 and 100 agents. The result JSON records the merged distribution and counts; `events_delivered +
+outbox_depth = enqueued` and `samples = batches` reconciled at every level with zero failures, duplicates
+or dropped events. A fourth confirmation run used 100 agents for 60 s on the same tree and scratch setup.
+
+| Agents (30 s unless noted) | Batches / samples | Min | Mean | p50 | p95 | p99 | Max | Server CPU (% of one core) | Server peak WS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 | 300 | 9.868 | 23.581 | 19.199 | 48.639 | 67.583 | 71.762 | 3.3 % | 16.7 MiB |
+| 50 | 1 500 | 7.204 | 18.131 | 13.311 | 39.935 | 57.855 | 181.015 | 10.0 % | 19.9 MiB |
+| 100 | 2 975 | 7.526 | 34.275 | 14.335 | 63.487 | 696.319 | 886.936 | 21.2 % | 24.7 MiB |
+| 100 (60 s confirmation) | 5 981 | 6.296 | 15.798 | 11.519 | 32.255 | 151.551 | 207.471 | 17.4 % | 22.4 MiB |
+
+All values are milliseconds. The 30 s levels delivered 339 / 1 699 / 3 374 events at 10.4 / 52.4 / 100.6
+req/s; the 60 s run delivered 6 380 events at 104.8 req/s.
+
+**Interpretation.** The median stayed at 13–19 ms and the p95 at 40–64 ms across the 30 s levels while
+event throughput scaled to ~107 events/s on the release TLS path with zero failures, duplicates or
+dropped events. The 60 s 100-agent run measured a lower median (11.5 ms), p95 (32.3 ms), p99 (151.6 ms)
+and max (207.5 ms); an earlier repeat of the 30 s 100-agent level on an equivalent release build
+(immediately prior to a functionally identical `div_ceil` expression refactor) gave p50 14.975 ms, p95
+82.943 ms, p99 548.863 ms and max 644.236 ms. The median and p95 are repeatable; the 30 s 100-agent
+p99/max
+(549–697 ms / 644–887 ms across the two repeats) reflect transient contention, including the
+single-process simulator starting 100 runtimes and their TLS/HTTP threads on the same 12 logical CPUs as
+the server, and are reported rather than treated as a steady-state capacity figure. The Stage 05 smoke
+range (16–508 ms) was not a distribution and is not directly comparable.
+
+**Limits.** Single-host loopback, one simulator process, simultaneous startup burst included, accepted
+event batches only (failed calls are counted in `failures`, heartbeat/register/rotation calls are not
+distributed), no separation of server database time from transport time, and no real venue LAN. A 60 s
+confirmation is not a steady-state or multi-hour claim; the one-hour idle CPU window, multi-hour soak and
+real-LAN transport remain **Not tested** in `PROJECT_STATUS.md` §19.

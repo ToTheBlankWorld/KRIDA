@@ -4,8 +4,8 @@
 | --- | --- |
 | As of | 2026-12-17 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37 and single-transaction batch ingestion in §38 |
-| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38 and the per-batch latency distribution under load in §39 |
+| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms; real-LAN transport remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -44,7 +44,7 @@ as the server half — the half that can be verified without an agent.
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). Post-1.0.0 timestamps moved from `chrono` to `time` 0.3.55 through the central `timestamp` helper (`format`, `parse`, `now`, `filename_stamp`, `elapsed` and serde adapters; D-080). 134 unit tests |
 | `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). Post-1.0.0 the asset register gained a filtered, formula-guarded, 20 000-row CSV export and an atomic RFC 4180 CSV import (`inventory_csv.rs`, `CsvBody`, transaction + `assets.import` audit; D-081, §37). Post-1.0.0 ingestion persists each validated event batch in one set-based transaction (`store::ingest_event_batch`: one liveness update, one device upsert per stable key, one set-based event insert, post-commit alerts only for stored events; D-082, §38). 118 unit tests (2 ignored), 19 engine, 67 HTTP, 1 ignored ingestion measurement, 5 security and 1 migration integration test |
-| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
+| `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. Post-1.0.0 §39 added the bounded `latency` histogram used by `link` and merged by `simulator`/`run-load.ps1`. 125 unit tests and 1 dropped-TCP integration test, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077), and the inventory screen adds filtered CSV export plus a strict-UTF-8 import dialog with template download and an over-cap warning (D-081). 163 unit tests across 17 files; gated typecheck, lint, build and bundle budget |
 | Database | Nine migrations apply cleanly from empty to a working schema |
 | Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
@@ -1727,8 +1727,13 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
 - **The one-hour idle CPU window** — only 808.5 s ran, giving 0.52 % of one core, slightly above budget.
 - **Any real-LAN run** — all load and recovery tests were single-host loopback; a real 100-PC LAN/Wi-Fi
   load remains for Stage 13/14.
-- **Per-batch latency distribution under load** — the load runs prove completion and zero loss, not
-  p50/p95 batch latency; the earlier Stage 05 range (16–508 ms) is still not isolated.
+- **Per-batch latency distribution under load (resolved post-1.0.0)** — the Stage 12 load runs proved
+  completion and zero loss only. The agent link now records a bounded histogram of accepted batch round
+  trips and §39 (D-083) measured the release-build TLS loopback distribution: 30 s runs at 10 / 50 / 100
+  simulated PCs gave p50 19.2 / 13.3 / 14.3 ms and p95 48.6 / 39.9 / 63.5 ms, and a 60 s 100-agent
+  confirmation run gave p50 11.5 ms, p95 32.3 ms, p99 151.6 ms, max 207.5 ms with zero failures. The
+  earlier Stage 05 range (16–508 ms) remains a historical smoke measurement, not a capacity figure; the
+  100-agent 30 s p99/max are sensitive to transient host and startup contention.
 - **Dropped TCP and WebSocket reconnect were not driven in Stage 12 (protocol boundary resolved post-1.0.0).**
   A real agent transport now retries after a healthy listener closes the connection before any response,
   a dropped live TCP stream releases its permit and reconnects on a fresh ticket, and concurrent
@@ -2140,7 +2145,8 @@ Stage 15 changed no runtime code or runtime defaults. The full workspace and web
 the test counts are unchanged. Release packaging/verification timings were not recorded because they are
 a one-off operator step and not a product performance path. The Stage 12/14 performance findings
 (one-hour idle CPU window, real-LAN transport, per-batch latency distribution, multi-hour soak,
-dashboard/live-channel load) remain open and unchanged; see [PERFORMANCE.md](PERFORMANCE.md) §9.
+dashboard/live-channel load) remained open at Stage 15 and unchanged; see [PERFORMANCE.md](PERFORMANCE.md) §9.
+Post-1.0.0 §39 (D-083) later closed the per-batch latency distribution item; the others remain open.
 
 ### 17.6 Regression and defects
 
@@ -2247,15 +2253,20 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     custody of the host is a deployment obligation that the product does not yet help with (D-032).
     Post-1.0.0 `rotate-ca`/`retire-ca` replace the CA without fleet re-enrolment (D-078, §34), but
     distributing the new `venue-ca.pem` and restarting agents/browsers remain manual operator steps.
-20. **Event-batch round trips are eliminated (resolved post-1.0.0); load distribution remains open.**
-    The Stage 05 smoke run answered batches in 16–508 ms against ~12 ms for a heartbeat, while Stage 04
-    measured ~2 300 events/s for 50-event batches (§5.5), and the cause was not isolated then. Post-1.0.0
-    the handler's per-event upsert/presence/insert loop was replaced by one set-based transaction
-    (D-082, §38): on the debug test profile, in-process router and loopback PostgreSQL 16, 200-event
-    batches median 1.57 ms/event (keyboard disconnects), 2.23 (toggle) and 0.25 (storage connects),
-    against 15.10 / 15.56 / 13.24 before. The Stage 05 TLS/smoke range was not re-run under identical
-    conditions, and no per-batch p50/p95 distribution under Stage 12 fleet load or on a release build has
-    been collected, so that separate open item stays in §19.
+20. **Event-batch round trips are eliminated and the load distribution is measured (resolved
+    post-1.0.0).** The Stage 05 smoke run answered batches in 16–508 ms against ~12 ms for a heartbeat,
+    while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5), and the cause was not isolated
+    then. Post-1.0.0 the handler's per-event upsert/presence/insert loop was replaced by one set-based
+    transaction (D-082, §38): on the debug test profile, in-process router and loopback PostgreSQL 16,
+    200-event batches median 1.57 ms/event (keyboard disconnects), 2.23 (toggle) and 0.25 (storage
+    connects), against 15.10 / 15.56 / 13.24 before. Post-1.0.0 §39 (D-083) then added a bounded
+    per-batch latency histogram to the agent link and simulator/load summary: release-build TLS loopback
+    runs at 10 / 50 / 100 simulated PCs (30 s) measured p50 19.2 / 13.3 / 14.3 ms and p95 48.6 / 39.9 /
+    63.5 ms with zero failures (100-agent 60 s confirmation: p50 11.5 ms, p95 32.3 ms, p99 151.6 ms,
+    max 207.5 ms). The 30 s 100-agent p99/max (696.3 / 886.9 ms in the tabulated run, 548.9 / 644.2 ms in
+    an earlier repeat) are sensitive to transient host and startup contention in the single-process
+    simulator. The Stage 05 TLS/smoke range was not re-run under identical conditions, and real-LAN
+    transport remains untested.
 21. **Agent credentials expire at a server ceiling (resolved post-1.0.0).** The server enforces
     `KRIDA_CREDENTIAL_MAX_AGE_HOURS` (default 1440 h / 60 days) and accepts an expired but unrevoked
     credential only for rotation (D-069, §25). Revocation remains the immediate control, and expiry does
@@ -2427,7 +2438,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | CI on GitHub | Medium | as soon as credentials allow |
 | Health history has no release-build or multi-reader measurement | Low - 124 ms worst sample on debug | post-1.0.0 |
 | No agent on real hardware has sent a health sample | Medium - wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
-| Per-batch latency distribution under load | Medium - Stage 12 proved completion/loss only | post-1.0.0 |
 | Database failure during a maintenance sweep | Low - only active-ingestion restart was drilled | post-1.0.0 |
 | Multi-hour soak (mixed and idle) | Low - 10 min mixed / 13.5 min idle in Stage 12 | post-1.0.0 |
 | Dashboard list and live-channel latency under fleet load | Medium - Stage 12 load had no dashboard client | post-1.0.0 |
@@ -2489,8 +2499,10 @@ Single-transaction batch ingestion was removed from the table and verified in §
 persists a validated batch with one liveness update, one device upsert per stable key, one set-based
 event insert and post-commit alerts for stored events in one transaction, cutting debug in-process
 200-event batches from 13.24–15.56 to 0.25–2.23 ms/event; per-batch latency distribution under Stage 12
-load remains a separate **Not tested** item in the table above. The dashboard refresh and accessibility
-audit are recorded in §22.
+load was then measured and removed in §39 (D-083): the real agent link records a bounded histogram of
+accepted batch round trips and the release-build TLS loopback load runs measured p50 13.3–19.2 ms and p95
+39.9–63.5 ms across 10/50/100 simulated PCs (30 s), with a 60 s 100-agent confirmation at p50 11.5 ms /
+p95 32.3 ms. The dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2520,7 +2532,8 @@ next work is the highest-impact open items in §19, in this order:
    and the server data layer moved to sqlx 0.9.1 with the lockfile advisories cleared (§35, D-079), and
    timestamps migrated from `chrono` to `time` with the advisory ignore removed (D-080, §36); the
    asset register gained atomic CSV import and filtered CSV export (§37, D-081); ingestion batches now
-   persist in one set-based transaction with the per-event round-trip bottleneck removed (§38, D-082);
+   persist in one set-based transaction with the per-event round-trip bottleneck removed (§38, D-082),
+   and per-batch latency distribution under release-build TLS loopback load is measured (§39, D-083);
    the remaining items in §19 are measurement, hardware, deployment and environment gaps. (Static asset
    compression was completed post-1.0.0 – D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
@@ -3716,7 +3729,8 @@ or dashboard change was made. Decision record: D-082.*
 - The measurement uses the debug test profile, an in-process Axum router and loopback PostgreSQL 16 in
   Docker; it excludes TLS, a real network socket and fleet concurrency, and no release-build figure or
   Stage 12 load distribution was collected. The Stage 05 16–508 ms TLS/smoke range remains un-reproduced
-  under identical conditions and "Per-batch latency distribution under load" stays open in §19.
+  under identical conditions; the per-batch latency distribution under load was measured and closed in
+  §39 (D-083).
 - The alert path is still per stored event after commit and dominates alertable bursts (1.57–2.23
   ms/event against 0.25 ms/event for non-alertable storage connects). If a rule fails, the event remains
   stored without its alert, as before.
@@ -3729,3 +3743,119 @@ or dashboard change was made. Decision record: D-082.*
 - The batch is held in memory while being processed (bounded by `MAX_BATCH_EVENTS = 200`). The ignored
   test count is now 4 (two server unit measurement tests, one agent test and the new ingestion
   measurement); all database tests remain debug-build Docker/loopback integration tests.
+
+---
+
+## 39. Post-1.0.0 per-batch latency distribution under load (2026-12-17)
+
+*Not a new stage: closes the open §19 Medium item "Per-batch latency distribution under load". The agent
+link now records a bounded histogram of accepted event-batch round trips, the simulator merges per-agent
+histograms into one distribution and reports percentiles in its summary and one-line output, and
+`scripts/perf/run-load.ps1` copies the distribution into its result JSON. No wire-format, route,
+permission, database migration, dependency or dashboard change was made. Decision record: D-083.*
+
+### What changed
+
+- **Bounded latency histogram (`crates/krida-agent/src/latency.rs`).** Added `LatencyHistogram` and the
+  serialisable `LatencySummary` (`samples`, `min_ms`, `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`).
+  Samples are recorded in microseconds: values below 64 µs have an exact bucket each, larger values use
+  64 sub-buckets per power-of-two octave (about 1.6 % maximum relative bucket width; the last octave
+  covers up to roughly 25 days and larger samples share the final bucket). Minimum, maximum, count and
+  sum are exact; percentiles use the nearest-rank definition, report the bucket's conservative upper edge
+  clamped to the exact maximum, and are at most about 2 % above the sample for values above 64 µs. An
+  empty histogram summarises to zeroes. The structure is fixed-size per link (about 18 KiB of counters),
+  so a long-running agent never retains individual samples, and histograms merge by adding buckets rather
+  than averaging per-agent percentiles.
+- **Link measurement (`crates/krida-agent/src/link.rs`).** `Link::try_deliver` times `api.send_batch`
+  with `Instant::now()` and records the elapsed time only when the call returns `Ok`. `batch_latency()`
+  exposes the summary on the public `Link` API, and a crate-internal accessor lets the simulator merge
+  the full histogram. The sample therefore covers request serialisation, the pinned TLS/loopback round
+  trip, server handling and response decoding; outbox selection/acknowledgement and the 250 ms polling
+  cadence are excluded. Failed calls are not mixed into the latency distribution: they are counted in
+  `LinkCounters::failures`, so `samples == batches` for an accepted-batch distribution and the zero
+  failure runs below have `samples` equal to the accepted batch count.
+- **Simulator and load output (`crates/krida-agent/src/simulator.rs`, `main.rs`,
+  `scripts/perf/run-load.ps1`).** `AgentSummary` and `Totals` carry `batch_latency` (additive,
+  `#[serde(default)]`), `Summary.totals.batch_latency` is the merged distribution across every agent,
+  the `simulate` summary line appends `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms` and `batch_max_ms`,
+  and the load result JSON adds `batch_latency_samples`, `batch_min_ms`, `batch_mean_ms`, `batch_p50_ms`,
+  `batch_p95_ms`, `batch_p99_ms` and `batch_max_ms`. Existing fields and meanings are unchanged.
+- **Tests.** Five unit tests in `latency.rs` cover exact small-value percentiles, bucketed large-value
+  precision and ordering, merging two histograms, the empty summary and the serialised millisecond field
+  names. A Windows `link.rs` test asserts failed batch calls do not record a sample while an accepted
+  batch records one with ordered percentiles equal to the histogram summary.
+
+### Verification results
+
+Context: 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6 cores / 12 logical threads),
+31.8 GiB RAM, release profile (`opt-level = 3`, thin LTO, 1 codegen unit), release server with fresh
+venue PKI (`127.0.0.1`, `localhost`) listening on `127.0.0.1:18443`, PostgreSQL 16-alpine in Docker on
+`127.0.0.1:5432` (scratch database), all simulated agents in one release `krida-agent.exe simulate`
+process on the same host over loopback with distinct source addresses `127.0.0.1 + i`, `--toggle-ms 1000`,
+`--tick-ms 250`, 30 s per level with fresh single-use tokens. `scripts/perf/run-load.ps1` sampled server
+and simulator CPU/memory every second. The table is the final tree; the distribution is the merged
+histogram across all agents, not an average of per-agent percentiles.
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 471 passed, 0 failed, 4 ignored | 125 agent unit (1 ignored) plus 1 dropped-TCP integration, 134 core, 118 server unit (2 ignored), 19 engine, 67 HTTP, 1 ignored ingestion measurement, 1 migration, 5 security, 1 doctest; +6 tests over §38 (5 histogram + 1 link) |
+| `cargo build --workspace --release` | **Passed** | Exit 0, final tree |
+| `cargo audit` | **Passed** — 0 vulnerabilities, 0 warnings | Re-run on final tree |
+| `cargo deny check` | **Passed** | `advisories`, `bans`, `licenses`, `sources` all ok; no advisory ignores |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 17 files, 163 tests | No web files changed; gate re-run on final tree |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite re-run after final tree |
+| Histogram and link unit tests | **Passed** — 6 of 6 | `latency::tests` (5) and `link::tests::batch_latency_counts_only_accepted_batches` (1) |
+| Release TLS loopback load, 10 / 50 / 100 simulated PCs, 30 s each | **Passed** — 0 failures, 0 duplicates, 0 dropped at every level | 300 / 1 500 / 2 975 accepted batches, samples equal batches, `events_delivered + outbox_depth = enqueued` (339+10=349, 1 699+50=1 749, 3 374+100=3 474) |
+| 100-agent 60 s confirmation run (same tree, shape and scratch setup) | **Passed** — 0 failures, 0 duplicates, 0 dropped | 5 981 accepted batches, 6 380 delivered, 100 outbox, `enqueued = 6 480` |
+| Repeated 100-agent 30 s run tail spread | **Measured** — tail not repeatable | Earlier repeat on an equivalent immediately-prior release build (one functionally identical `div_ceil` expression refactor earlier): p50 14.975 ms, p95 82.943 ms, p99 548.863 ms, max 644.236 ms; tabulated run: p50 14.335 ms, p95 63.487 ms, p99 696.319 ms, max 886.936 ms |
+| Real venue LAN / multi-host transport / 100 PCs on 100 machines | **Not tested** | Single-host loopback; distinct loopback addresses only |
+| Per-connection TCP/TLS handshake latency and heartbeat/register call latency under load | **Not tested** | The histogram covers accepted event batches only; heartbeats and enrolment remain unmeasured as distributions |
+| 60 s+ steady-state distribution, one-hour idle CPU, multi-hour soak | **Not tested** | 30 s levels plus one 60 s confirmation only; idle/multi-hour remain §19 |
+| Physical hardware, AT/cross-browser, elevated service/MSI, native PostgreSQL paths | **Not tested / Blocked** | Unchanged from §38 |
+
+Per-batch distribution from the tabulated 30 s run (all values in milliseconds; `samples = batches`):
+
+| Agents | Batches / samples | Min | Mean | p50 | p95 | p99 | Max | Server CPU (% of one core) | Server peak WS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 | 300 | 9.868 | 23.581 | 19.199 | 48.639 | 67.583 | 71.762 | 3.3 % | 16.7 MiB |
+| 50 | 1 500 | 7.204 | 18.131 | 13.311 | 39.935 | 57.855 | 181.015 | 10.0 % | 19.9 MiB |
+| 100 | 2 975 | 7.526 | 34.275 | 14.335 | 63.487 | 696.319 | 886.936 | 21.2 % | 24.7 MiB |
+| 100 (60 s confirmation) | 5 981 | 6.296 | 15.798 | 11.519 | 32.255 | 151.551 | 207.471 | 17.4 % | 22.4 MiB |
+
+**Interpretation.** Across the three 30 s levels the median stays between about 13 and 19 ms and the
+p95 stays between 40 and 64 ms while accepted event throughput scales to 106.9 events/s (100.6 req/s)
+with zero failures, duplicates or dropped events, and the server peaks at 24.7 MiB working set and 21.2 %
+of one core. The 60 s 100-agent confirmation run measured p50 11.5 ms, p95 32.3 ms, p99 151.6 ms and max
+207.5 ms with 5 981 accepted batches: the median and p95 were lower than the 30 s run at the same level,
+and the 550–887 ms 30 s tail did not recur. The 100-agent 30 s p99/max varied strongly between repeats
+while p50 stayed at 14–15 ms; the tail therefore reflects transient contention (including the
+single-process simulator starting 100 runtimes and their TLS/HTTP threads on the same 12 logical CPUs as
+the server) and is reported rather than treated as a stable capacity figure. The Stage 05 range
+(16–508 ms) was not a distribution and is not directly comparable to the nearest-rank bucket output; the
+per-batch histogram now provides the repeatable measurement on the release path.
+
+### Known limitations
+
+- **Loopback and single host.** Server, PostgreSQL and all simulated agents share one host and one set of
+  six cores / 12 logical threads; a real venue LAN or Wi-Fi, a second machine and network contention are
+  **Not tested**. The 100-agent simulator is one process with 206 threads, so per-call wall-clock elapsed
+  includes OS scheduling delay inside the simulator.
+- **Simultaneous startup burst is inside the distribution.** Every simulated agent starts at once, and
+  no warm-up window is excluded; the 30 s 100-agent p99/max includes that transient. The 60 s run shows
+  the median and p95 are stable while the extreme tail varies by run.
+- **Accepted event batches only.** The histogram records only `Ok` responses from `api.send_batch`;
+  failed attempts are counted in `failures` and never enter the percentile distribution. Heartbeats,
+  enrolment and certificate rotation are not recorded as latency distributions. Link timing wraps the
+  whole `send_batch` call (serialisation, TLS loopback, server, decoding) but excludes the outbox
+  acknowledgement and polling cadence; it does not separate server database time from transport time.
+- **Histogram precision.** Values at or above 64 µs are reported at the conservative bucket upper edge
+  (about 1.6 % bucket width, ≤2 % relative overstatement for large samples), clamped to the exact
+  maximum; minimum, maximum, count and sum are exact. The tests allow up to 2 % relative error on large
+  bucketed percentiles; there is no per-sample retention and no timestamped trace.
+- **Ignored tests and scope.** The suite still has four ignored tests (two server unit measurement tests,
+  one agent test and one ingestion measurement); the new histogram/link tests run normally. The
+  ingestion measurement remains debug-build/in-process, and the new load numbers cover the release TLS
+  path only; the Stage 05 TLS/smoke conditions were not reproduced. No database migration, wire change or
+  product behaviour change beyond additive simulator/CLI/JSON output was made.

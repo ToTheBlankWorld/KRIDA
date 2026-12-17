@@ -32,6 +32,7 @@ pub mod credential;
 pub mod error;
 pub mod health;
 pub mod inventory;
+pub mod latency;
 pub mod link;
 pub mod logging;
 pub mod monitor;

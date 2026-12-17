@@ -182,6 +182,12 @@ and `redb` reports more than twice the stored payload plus 512 KiB of fragmented
 Compaction runs between transport polls, preserves queued events and returns the file towards its
 layout floor after a backlog drains; a small or mostly live file is left untouched.
 
+**Latency observation.** `Link` keeps a fixed-size histogram (about 18 KiB) of accepted event-batch
+round-trip times, measured around `AgentApi::send_batch`; failed calls stay in the failure counter
+instead of the distribution. The simulator merges per-agent histograms into one fleet distribution and
+reports count/min/mean/p50/p95/p99/max in its summary and load result JSON; no wire frame, route or
+configuration field was added (D-083).
+
 **Health sample.** Every `health.sample_secs` the agent writes `health.json` atomically: CPU, memory,
 per-disk free space, uptime, OS name and version, host name, agent version, device count, outbox depth
 and overflow flag. It is the file a support engineer reads first, and the file the dashboard will show
@@ -930,7 +936,7 @@ measurement and any caveat.
 | --- | --- | --- |
 | Fleet size | 100 PCs per server without configuration changes | **measured (S12, simulated loopback):** 100 simulated PCs, each a real agent runtime, 31.5 s mixed workload, 0 failures, 0 duplicates, 0 dropped, server peak WS 21.6 MiB. A real 100-PC LAN is **Not tested** |
 | Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | **measured (S12):** 100 agents heartbeat-only accepted 200 heartbeats in 45.8 s including enrolment; mixed 100-agent run sustained 100.7 req/s (S04 HTTP-only: 388 req/s) |
-| Event ingestion | 100 bursts/s peak | **measured (S12):** 100 simulated agents toggling one device per second sustained 107.0 events/s for 31.5 s (3 373 events, 0 failures); (S04 HTTP-only: 2 347 events/s of 50-event batches). Post-1.0.0 §38 (D-082) replaced the per-event write loop with one set-based transaction: debug build, in-process router, loopback PostgreSQL 16, 200-event HTTP batches over 5 samples gave median 1.57 ms/event (keyboard disconnects), 2.23 ms/event (toggle) and 0.25 ms/event (storage connects), against 15.10 / 15.56 / 13.24 before; not re-run under Stage 12 fleet load |
+| Event ingestion | 100 bursts/s peak | **measured (S12):** 100 simulated agents toggling one device per second sustained 107.0 events/s for 31.5 s (3 373 events, 0 failures); (S04 HTTP-only: 2 347 events/s of 50-event batches). Post-1.0.0 §38 (D-082) replaced the per-event write loop with one set-based transaction: debug build, in-process router, loopback PostgreSQL 16, 200-event HTTP batches over 5 samples gave median 1.57 ms/event (keyboard disconnects), 2.23 ms/event (toggle) and 0.25 ms/event (storage connects), against 15.10 / 15.56 / 13.24 before. Post-1.0.0 §39 (D-083) measured accepted event-batch round trips on the release TLS loopback path: 30 s runs at 10 / 50 / 100 simulated PCs gave merged p50 19.2 / 13.3 / 14.3 ms and p95 48.6 / 39.9 / 63.5 ms with zero failures, duplicates or dropped events; a 60 s 100-agent run gave p50 11.5 ms / p95 32.3 ms / p99 151.6 ms. The 100-agent 30 s p99/max varied between repeats and remains loopback-only |
 | Alert latency | p95 < 2 s observation → dashboard | **server side measured (S06):** p95 42 ms ingestion → alert row (21–42 ms across two runs), debug build, loopback. Stage 07 p95 56 ms to socket frame; the dashboard leg under Stage 12 load was not re-measured |
 | Dashboard list read | p95 < 250 ms at 100 PCs | **measured (S08):** 100 PCs, 198 devices, 100 assets, debug build, loopback, 9 samples per endpoint — `/pcs` median 31 ms (p90 40 ms), `/inventory` median 42 ms (p90 52 ms, worst 53 ms), `/alerts` median 23 ms, `/overview` median 5 ms. Session lookup, JSON serialisation and the whole HTTP round trip are included. Not re-run under Stage 12 load |
 | Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **partially measured (S12):** 0.52 % of one core (0.043 % of the machine) over 808.5 s (13.5 min), idle console agent, 4 devices, no server; the 1 h window is still open and the result is 0.02 points over budget |

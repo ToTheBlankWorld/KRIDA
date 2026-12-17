@@ -2739,3 +2739,72 @@ through left a prefix of events and device state committed and returned 500.
 - *Revisit if:* alert-path cost needs its own batch evaluation, per-batch p50/p95 under Stage 12 fleet
   load or a release build is required, the ingestion concurrency/retry model changes, or an evidence
   consumer depends on which event ID a threshold-crossing batch alert points at.
+
+---
+
+## D-083: Per-batch latency uses a bounded agent histogram and merged load percentiles
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-17)
+
+**Context.** The open §19 Medium item "Per-batch latency distribution under load" recorded that the
+Stage 12 load runs proved batches completed with no loss, but no per-batch p50/p95 was collected under
+load; the transport only logged `elapsed_ms` per call at `debug`. §38 then removed the per-event write
+loop in the server (D-082) but measured it on a debug in-process router without TLS or fleet concurrency.
+A long-running agent must be able to report latency without retaining every sample, and a fleet
+distribution must not be computed by averaging per-agent percentiles.
+
+**Decision.**
+
+- Add `LatencyHistogram` and the serialisable `LatencySummary` in `crates/krida-agent/src/latency.rs`.
+  The histogram is fixed-size (about 18 KiB of counters per link): exact one-microsecond buckets below
+  64 µs, then 64 sub-buckets per power-of-two octave (about 1.6 % maximum bucket width) with the final
+  octave covering up to roughly 25 days and larger samples sharing the final bucket. Minimum, maximum,
+  sample count and sum are exact. Percentiles are nearest-rank, reported at the bucket's conservative
+  upper edge clamped to the exact maximum (at most about 2 % overstatement for values above 64 µs). An
+  empty histogram summarises to zeroes.
+- In `Link::try_deliver`, time `api.send_batch` with `Instant::now()` and record the elapsed duration in
+  the link's histogram only on `Ok`. Failed attempts are not latency samples; they remain counted in
+  `LinkCounters::failures`, so `samples == batches` for accepted batches. `Link::batch_latency()`
+  exposes the summary on the public link API; a crate-internal accessor exposes the full histogram for
+  merging. The timed interval covers request serialisation, the pinned TLS/loopback round trip, server
+  handling and response decoding; outbox selection/acknowledgement and the 250 ms polling cadence are
+  outside it.
+- In `simulator::run`, merge per-agent histograms bucket-by-bucket into `Totals.batch_latency` and keep
+  each agent's summary in `AgentSummary.batch_latency`. Additive `#[serde(default)]` fields preserve
+  existing summary JSON consumers. Append `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms` and
+  `batch_max_ms` to the `simulate` one-line output, and add `batch_latency_samples`, `batch_min_ms`,
+  `batch_mean_ms`, `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms` and `batch_max_ms` to the
+  `scripts/perf/run-load.ps1` result JSON. Existing fields, wire formats, routes, permissions, database
+  schema and dependencies are unchanged.
+- Rejected alternatives: retaining per-call samples in the agent (unbounded memory and oversized load
+  summaries); averaging per-agent percentiles (does not equal the fleet percentile); measuring only in a
+  test harness (does not exercise the real agent path under fleet load); and recording failed calls in
+  the throughput histogram (mixes failure latency with accepted-batch round trips, while failures are
+  already counted).
+
+**Consequences.**
+
+- *Positive:* the agent records the release-path event-batch distribution with bounded memory, and every
+  load run reports fleet percentiles in its existing summary and result JSON. On 2026-12-17, release
+  build over pinned loopback TLS with PostgreSQL 16 in Docker, 30 s runs at 10 / 50 / 100 simulated PCs
+  gave merged p50 19.199 / 13.311 / 14.335 ms and p95 48.639 / 39.935 / 63.487 ms with zero failures,
+  duplicates or dropped events; a 60 s 100-agent confirmation gave p50 11.519 ms, p95 32.255 ms, p99
+  151.551 ms and max 207.471 ms. The 100-agent 30 s p99/max varied between repeats (548.863–696.319 ms
+  and 644.236–886.936 ms), so the extreme tail is reported with that spread rather than as a stable
+  capacity figure.
+- *Negative:* percentiles above 64 µs are conservative bucket-upper estimates (≤2 % relative error), the
+  distribution covers accepted event batches only (heartbeat, enrolment and rotation calls are not
+  distributed; failed calls are counted in `failures`), and the timed interval does not separate server
+  database time from transport time. The 100-agent simulator starts all agents in one process at once,
+  so the 30 s tail includes startup and host scheduling contention and is loopback-only; real-LAN
+  transport, the one-hour idle CPU window and multi-hour soak remain **Not tested**.
+- *Tested:* five histogram unit tests (exact small samples, bucketed precision and ordering, merge,
+  empty, JSON field names) and one Windows link test (failed call records no sample; accepted call
+  records one and matches the histogram summary). Full suite: 471 passed, 0 failed, 4 ignored (six new
+  tests over §38). fmt, clippy with `krida-server/integration`, release build, `cargo audit`,
+  `cargo deny check`, release script suite, web gates, release TLS loopback load runs at 10/50/100 agents
+  (30 s) and 100 agents (60 s) all passed; `TESTING_STRATEGY.md` §6.16, `PERFORMANCE.md` §11 and
+  `PROJECT_STATUS.md` §39 record the runs.
+- *Revisit if:* heartbeat/register or per-connection handshake latencies need distributions, the load
+  model is split across hosts or a real venue LAN, a staggered-start or warm-up option is needed to
+  isolate the tail, or a consumer needs different percentile precision or bucket bounds.

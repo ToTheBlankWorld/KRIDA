@@ -745,6 +745,13 @@ against the simulator summary. Full numbers, hardware, build profile and caveats
 live-channel caps together with agent load (the caps alone are driven in §6.7); and a full one-hour idle
 CPU window (the Stage 12 idle window was shorter and is stated with its actual duration).
 
+**Post-1.0.0 addition (§6.16, D-083).** The simulator's JSON summary, one-line `simulate` output and
+`run-load.ps1` result now include the merged per-batch latency distribution recorded by the agent link
+(`Totals.batch_latency`: `samples`, `min_ms`, `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`), so a
+load level reports percentiles in addition to completion/loss counts. The histogram is bounded (about
+18 KiB per link), records accepted `api.send_batch` round trips only, and merges per-agent histograms
+rather than averaging per-agent percentiles; failed calls remain counted in `failures`.
+
 ---
 
 ## 6. CI gates
@@ -1268,10 +1275,63 @@ release-build figure is unmeasured. The alertable bursts still pay a per-stored-
 commit (count query, cooldown and rule evaluation), which is why they remain several times slower than
 the storage-connect burst that exits alert evaluation early; batching alert evaluation was not in this
 scope. The old Stage 05 smoke range (16–508 ms per answered batch) was not re-run under its original
-TLS/smoke conditions, so the per-batch latency distribution under fleet load remains **Not tested**.
-The added measurement test is a fourth ignored test (joining the two server unit measurement tests and
-one agent test); the database tests remain Docker/libpq integration tests over loopback, with no
-migration and no wire-format change.
+TLS/smoke conditions; post-1.0.0 §39 (D-083, §6.16) later measured the per-batch latency distribution on
+the release TLS loopback path, closing that §19 item. The added measurement test is a fourth ignored test
+(joining the two server unit measurement tests and one agent test); the database tests remain
+Docker/libpq integration tests over loopback, with no migration and no wire-format change.
+
+### 6.16 Per-batch latency distribution under load (post-1.0.0)
+
+**Method.** `Link::try_deliver` in `crates/krida-agent/src/link.rs` wraps the real `api.send_batch` call
+with `Instant::now()` and records the elapsed time on `Ok` only in `LatencyHistogram`
+(`crates/krida-agent/src/latency.rs`). The histogram is fixed-size (about 18 KiB): exact buckets below
+64 µs, 64 sub-buckets per power-of-two octave above that (about 1.6 % maximum bucket width), exact
+minimum/maximum/count/sum and nearest-rank percentiles reported at the bucket's conservative upper edge,
+clamped to the exact maximum (≤2 % relative overstatement above 64 µs). Failed calls do not enter the
+histogram; they stay in `LinkCounters::failures`, so `samples == batches`. `simulator::run` merges the
+per-agent histograms bucket-by-bucket into `Totals.batch_latency` (and keeps each agent's summary in
+`AgentSummary.batch_latency`); the `simulate` CLI appends `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms`
+and `batch_max_ms`, and `scripts/perf/run-load.ps1` copies `batch_latency_samples`, `batch_min_ms`,
+`batch_mean_ms`, `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms` and `batch_max_ms` into the result JSON.
+The measured interval covers request serialisation, the pinned TLS loopback round trip, server handling
+and response decoding; outbox selection/acknowledgement and the 250 ms polling cadence are excluded.
+
+1. **Histogram unit tests (5).** `exact_small_samples_produce_exact_percentiles` checks exact values
+   below 64 µs; `large_samples_stay_within_bucket_precision` checks 1 000 samples spanning 1 ms / 100 ms
+   / 1 000 ms stays within 2 % for p50/p95/p99 with ordered percentiles and exact min/max;
+   `merging_histograms_combines_the_full_distribution` checks bucket addition; `an_empty_histogram_summarises_to_zeroes`
+   checks the empty summary; `summary_serialises_with_millisecond_field_names` checks the JSON field
+   names.
+2. **Link recording test (1).** `batch_latency_counts_only_accepted_batches` drives a failed batch call
+   (mock `TransportError::Network`), asserts no sample is recorded while `failures` increments, then
+   drives an accepted batch and asserts one sample with ordered percentiles matching the histogram
+   summary and `samples == counters.batches`.
+3. **Release TLS loopback load.** On 2026-12-17, with the release server (`127.0.0.1:18443`, fresh venue
+   PKI), PostgreSQL 16-alpine in Docker (scratch database), release `krida-agent.exe simulate` with 10 /
+   50 / 100 agents for 30 s each (`--toggle-ms 1000`, `--tick-ms 250`, distinct `127.0.0.1 + i` source
+   addresses, fresh single-use tokens) and a 60 s 100-agent confirmation run. Every level exited 0 with
+   zero failures, duplicates or dropped events and reconciled `events_delivered + outbox_depth = enqueued`.
+
+| Agents (30 s unless noted) | Batches / samples | Min ms | Mean ms | p50 ms | p95 ms | p99 ms | Max ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 | 300 | 9.868 | 23.581 | 19.199 | 48.639 | 67.583 | 71.762 |
+| 50 | 1 500 | 7.204 | 18.131 | 13.311 | 39.935 | 57.855 | 181.015 |
+| 100 | 2 975 | 7.526 | 34.275 | 14.335 | 63.487 | 696.319 | 886.936 |
+| 100 (60 s confirmation) | 5 981 | 6.296 | 15.798 | 11.519 | 32.255 | 151.551 | 207.471 |
+
+The 30 s 100-agent level was repeated earlier on an equivalent release build (immediately prior to a
+functionally identical `div_ceil` expression refactor) and produced p50 14.975 ms, p95 82.943 ms, p99
+548.863 ms and max 644.236 ms; the median/p95 are stable across repeats while the extreme p99/max vary
+with transient host/startup contention in the single-process simulator. Server CPU at 100 agents (30 s) was
+21.2 % of one core with 24.7 MiB peak working set. Full context is in [PERFORMANCE.md](PERFORMANCE.md) §11
+and `PROJECT_STATUS.md` §39.
+
+**Limitations.** Single-host loopback, one simulator process sharing CPU with the server, simultaneous
+100-agent startup burst included, accepted event batches only (heartbeats/register/rotation are not
+distributed; failures are counted separately), and no separation of database time from transport time.
+A 60 s confirmation is not a multi-hour steady-state claim; real-LAN transport, the one-hour idle window
+and multi-hour soak remain **Not tested**. The suite's ignored tests remain the two server unit
+measurements, one agent test and `tests/ingest_measurement.rs`; the six new tests run normally.
 
 ---
 
