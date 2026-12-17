@@ -266,7 +266,7 @@ No Tokio and no SQLite (D-023, D-025).
 - The service account is `NT AUTHORITY\LocalService`, not `LocalSystem`.
 
 ### Performance tests
-- Idle CPU/RAM over 1 hour. *(Measured over 95 s — the 1 h window is still open; PROJECT_STATUS §6.6.)*
+- Idle CPU/RAM over 1 hour. *(Post-1.0.0 §40 measured 0.471 % mean of one core over 3 600.3 s and 17.43 MiB peak working set; budget met. PROJECT_STATUS §40, PERFORMANCE.md §12.)*
 - Outbox write throughput and database size growth rate.
 
 ### Completion criteria
@@ -815,8 +815,9 @@ Prove the system meets its budgets at 100 agents and survives failure.
 - [x] Budgets in ARCHITECTURE §10 are met or the deviation is documented with a remediation plan.
 - [x] Recovery drills pass without data loss.
 
-Evidence: [PERFORMANCE.md](PERFORMANCE.md), `PROJECT_STATUS.md` §14. Deviations recorded: one-hour idle CPU
-window still open (shorter Stage 12 window stated); all load on single-host loopback; outbox high-water budget
+Evidence: [PERFORMANCE.md](PERFORMANCE.md), `PROJECT_STATUS.md` §14. Deviations recorded at Stage 12:
+the one-hour idle CPU window was still open (shorter Stage 12 window stated; post-1.0.0 §40 later measured
+0.471 % over 3 600.3 s and met the budget); all load on single-host loopback; outbox high-water budget
 documented without compaction.
 
 ### Git commit strategy

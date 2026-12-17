@@ -187,37 +187,37 @@ sampled from `Get-Process`; the final reading was taken at 20:39:39 before the p
 
 The 0.52 % figure is slightly above the 0.5 % budget and is **not** the required one-hour average; it is a
 13.5-minute window. The process wakes four times per second (`TICK_INTERVAL = 250 ms`) and each tick runs
-the device enumeration path. The one-hour window therefore remains open and is recorded as a deviation in
-§6.1. The agent working set (19.23 MiB) is well inside the 40 MiB budget.
+the device enumeration path. The 0.52 % figure was above the 0.5 % budget in the 13.5-minute window and
+the required one-hour average was not yet measured. Post-1.0.0 §40 (D-084, §12) later completed the
+one-hour run: **0.471 % mean of one core** over 3 600.3 s, below the 0.5 % budget. The agent working set
+in this Stage 12 window (19.23 MiB) was well inside the 40 MiB budget.
 
 ## 6. Budgets against ARCHITECTURE §10
 
-| Dimension | Budget | Stage 12 result | Status |
+| Dimension | Budget | Measured result | Status |
 | --- | --- | --- | --- |
 | Fleet size | 100 PCs per server without configuration changes | 100 simulated PCs ran 31.5 s with zero failures and 21.6 MiB server WS; each simulated PC is one real runtime on loopback | **Passed for simulated loopback; real 100-PC LAN Not tested** |
 | Heartbeat load | 100 × every 15 s ≈ 7 req/s sustained | Mixed 100-agent run sustained 100.7 req/s; heartbeat-only 100-agent run accepted 200 heartbeats in 45.8 s (window includes enrolment) | **Passed** |
 | Event ingestion | 100 bursts/s peak | 100 agents toggling one device per second sustained 107.0 events/s for 31.5 s, 3 373 events, zero failures (Stage 04 HTTP-only peak 2 347 events/s) | **Passed** |
 | Alert latency | p95 < 2 s observation → dashboard | Stage 06 p95 42 ms ingestion → row; Stage 07 p95 56 ms ingestion → socket frame; React refetch not re-measured under Stage 12 load | **Passed server-side; dashboard under load Not tested** |
 | Dashboard list read | p95 < 250 ms at 100 PCs | Stage 08 debug-build fixture: `/pcs` median 31 ms, `/inventory` 42 ms, `/alerts` 23 ms, `/overview` 5 ms; not re-run against the Stage 12 load fixture | **Previously measured; not re-run** |
-| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **0.52 %** of one core over 808.5 s (13.5 min), idle console agent, 4 devices, no server configured | **Failed** — over budget in the 13.5-min window; one-hour run not performed |
-| Agent RAM | < 40 MiB working set | 19.23 MiB WS (8.13 MiB private) at the end of the 808.5 s idle window; 18.6 MiB after 3.5 min in Stage 03 | **Passed** |
+| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **0.471 %** mean of one core over 3 600.3 s (719 5-s samples; 16.906 CPU-seconds, 0.47 % from total CPU time over the window), release console agent, 4 devices, no server configured; max 5-s sample 14.885 % at startup (4.993 % excluding the first sample). Stage 12: 0.52 % over 808.5 s | **Passed** — below 0.5 % over a full hour (§12) |
+| Agent RAM | < 40 MiB working set | 17.07 MiB mean / 17.43 MiB peak WS and 8.74 MiB peak private over the one-hour idle run (§12); 19.23 MiB WS (8.13 MiB private) at the end of the 808.5 s Stage 12 window; 18.6 MiB after 3.5 min in Stage 03 | **Passed** |
 | Server RAM | < 300 MiB steady state at 100 agents | 21.6 MiB peak WS (12.2 MiB private) at 100 agents, mixed load | **Passed** |
 | Server CPU | < 10 % of one core at 100 agents idle | 5.7 % of one core over the 45 s heartbeat-only run including enrolment burst; 27.7 % of one core at 107 events/s mixed | **Passed** |
 | Cold service start | < 2 s to first heartbeat attempt | Unchanged from Stage 03/05: SCM RUNNING ~0.8 s, first enrolment 402–422 ms after start; service-start-to-first-heartbeat not measured | **Partially measured** |
 
 ### 6.1 Deviations and remediation
 
-1. **The one-hour idle CPU window was not completed in this stage.** The Stage 12 idle window ran
-   808.5 s (13.5 min) and measured 0.52 % of one core, 0.02 points above the 0.5 % budget; the previous
-   95 s window recorded 0.54 % of one core. Both shorter windows sit just above the target, so the
-   13.5-minute result is reported as **Failed** against the 0.5 % budget, and the required one-hour window is
-   **Not tested**. The budget remains
-   open until a full hour is sampled with no device changes, and the tick/enumeration cost should be
-   reviewed if the hour confirms the figure.
-   *Remediation:* run `scripts/perf/measure-idle.ps1` for 3 600 s on the reference machine and replace the
-   row with the measured mean and max; if still above 0.5 %, reduce idle wakeups (larger `TICK_INTERVAL`
-   where presence timing allows, or event-driven device change notifications instead of polling SetupAPI
-   four times a second).
+1. **The one-hour idle CPU window (resolved post-1.0.0, §12, D-084).** Stage 12 ran 808.5 s (13.5 min)
+   and measured 0.52 % of one core, 0.02 points above the 0.5 % budget; the previous 95 s window recorded
+   0.54 % of one core. Those shorter windows were reported as **Failed** against the 0.5 % budget while
+   the required one-hour window was **Not tested**. Post-1.0.0 §40 ran `scripts/perf/measure-idle.ps1`
+   for 3 600 s on the reference host (release console agent, 4 devices, no server): 719 five-second
+   samples over 3 600.3 s recorded 16.906 CPU-seconds, **0.471 % mean of one core** (0.039 % of the 12
+   logical CPUs; 0.47 % from total CPU seconds over the window), with a maximum 5-second sample of
+   14.885 % at process startup (4.993 % excluding the first sample). The budget is met without changing
+   the 250 ms tick or the device-enumeration path, so no remediation was applied (§12).
 2. **Event-batch latency distribution (resolved post-1.0.0, §11, D-083).** The Stage 12 load runs proved
    batches complete without failure under 100-agent load, and the lost-acknowledgement test proved replay
    idempotency, but no per-batch p50/p95 was collected under load; the transport logged `elapsed_ms` per
@@ -247,7 +247,8 @@ the device enumeration path. The one-hour window therefore remains open and is r
 - Dashboard list latency and alert delivery under concurrent Stage 12 load; earlier single-client debug
   measurements remain the only figures.
 - Physical hardware device unplug/replug (unchanged; mock source only).
-- A full one-hour soak; see §6.1.
+- A multi-hour soak; the Stage 12 mixed soak ran 10 minutes and the post-1.0.0 idle run covered one hour
+  (§12), not multi-hour stability.
 
 ## 8. Stage 14 end-to-end acceptance timings
 
@@ -268,8 +269,9 @@ Stage 12 figures above remain the load reference.
 | Server restart ready → dashboard live WebSocket re-established | ~1.4 s | Fresh ticketed connection, `Live` badge restored |
 | Server restart ready → three agent outboxes drained | 2,560 ms | 6 queued events, stored exactly once (0 duplicate IDs), 0 events reached DB while down |
 
-Not verified by Stage 14: the one-hour idle CPU window (Stage 12's 808.5 s result at 0.52 % of one core
-remains the only idle measurement) and real-LAN transport (all runs loopback). Both remain in §6.1 and §7.
+Not verified by Stage 14: real-LAN transport (all runs loopback) and, at that stage, the one-hour idle CPU
+window (Stage 12's 808.5 s result at 0.52 % of one core was the only idle measurement then). Post-1.0.0
+§40 later completed the one-hour idle window (§12); real-LAN transport remains in §6.1 and §7.
 
 ## 9. Stage 15 release packaging and documentation review
 
@@ -287,7 +289,8 @@ The known performance gaps from Stages 12 and 14 (one-hour idle CPU window, real
 latency distribution, multi-hour soak, dashboard/live-channel load) remained open after Stage 15 and were
 carried as post-1.0.0 items in `PROJECT_STATUS.md` §19. They were limitations of the v1.0.0 release, not
 resolved or reclassified by packaging work. Post-1.0.0 §39 (D-083, §11) later closed the per-batch latency
-distribution item on the release TLS loopback path; the other gaps remain open.
+distribution item on the release TLS loopback path, and §40 (D-084, §12) closed the one-hour idle CPU
+window; real-LAN transport, multi-hour soak and dashboard/live-channel load remain open.
 
 ## 10. Post-1.0.0 ingestion batch round trips (§38)
 
@@ -392,5 +395,56 @@ range (16–508 ms) was not a distribution and is not directly comparable.
 **Limits.** Single-host loopback, one simulator process, simultaneous startup burst included, accepted
 event batches only (failed calls are counted in `failures`, heartbeat/register/rotation calls are not
 distributed), no separation of server database time from transport time, and no real venue LAN. A 60 s
-confirmation is not a steady-state or multi-hour claim; the one-hour idle CPU window, multi-hour soak and
-real-LAN transport remain **Not tested** in `PROJECT_STATUS.md` §19.
+confirmation is not a steady-state or multi-hour claim; multi-hour soak and real-LAN transport remain
+**Not tested** in `PROJECT_STATUS.md` §19. The one-hour idle CPU window was later measured in §12.
+
+## 12. Post-1.0.0 one-hour idle agent window (§40)
+
+**What changed.** No runtime or configuration change was made. The Stage 12 measurement was only
+808.5 s and 0.52 % of one core, above the 0.5 % budget; the open §19 Low item required a full sampling
+hour before deciding whether the 250 ms tick or SetupAPI enumeration needed remediation. The existing
+`scripts/perf/measure-idle.ps1` sampler was used unchanged.
+
+**Context.** 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6 cores / 12 logical threads),
+31.8 GiB RAM, release profile (`opt-level = 3`, thin LTO, 1 codegen unit), tree `eca4fd4` (no code change
+in §40). One release `krida-agent.exe` ran in console mode against a fresh data directory with the
+generated default `agent.toml`: `server.url = ""` (link disabled, no network traffic), `health.sample_secs
+= 60`, `service.reload_secs = 30`. The device source was the real Windows `windows-setupapi` source with
+4 devices, the same count at start and end and no device-change records in the agent log.
+
+**Method.** `measure-idle.ps1` started the agent hidden and sampled its `TotalProcessorTime` delta,
+working set, private bytes and thread count every 5 s for the requested 3 600 s:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\perf\measure-idle.ps1 `
+  -DurationSecs 3600 -IntervalSecs 5 -AgentExe target\release\krida-agent.exe `
+  -DataDir <fresh-directory> -ResultFile <result.json> -SamplesFile <samples.csv>
+```
+
+The script ended the process with `Stop-Process -Force` after the window (`stopped_by_script: true`, so
+the result's `exit_code: -1` is the forced-stop code, not an early exit); the script itself exited 0.
+The result JSON, the 719-row samples CSV and the agent data directory were retained under `%TEMP%`.
+
+| Metric | Result |
+| --- | --- |
+| Window | 3 600.3 s (requested 3 600 s); 719 samples at 5 s |
+| Total processor time | 16.906 CPU-seconds |
+| Mean CPU | **0.471 % of one core** (0.039 % of 12 logical CPUs; 16.906 CPU-s / 3 600.3 s = 0.47 %) |
+| 5-second samples | 459 at 0 %, 260 non-zero, 63 above 1 %; p50 0 %, p95 4.051 %, p99 4.667 % |
+| Maximum 5-second sample | **14.885 %** (first sample, process startup); 4.993 % excluding the first sample |
+| Working set | 9.87 MiB at process launch, 16.40 MiB first sample, mean 17.07 MiB, peak **17.43 MiB**, end 17.10 MiB |
+| Private bytes | 7.78 MiB start, mean 8.12 MiB, peak **8.74 MiB**, end 8.05 MiB |
+| Threads | 1–4 (4 at startup, 1 in the final sample) |
+| Agent log / stderr | One start warning (fresh directory), one start info (`devices=4`), empty stderr; no device-change records |
+| Final `health.json` | `device_count: 4`, `outbox_depth: 5` (start log 1; the fresh start enqueues `agent_started` plus one `device_connected` per present device), `outbox_overflow: false` |
+
+Short 5-second samples of roughly 3.7–5.0 % appear about once per minute, matching the 60 s health-sample
+interval; the remaining samples are mostly zero. The full-hour mean is the budget metric: **0.471 % is
+below 0.5 %**, so the budget is met and the tick/enumeration path was not changed. The 14.885 % maximum is
+the first five seconds of process startup and is disclosed rather than excluded from the mean.
+
+**Limits.** One host, one run, console mode with the link disabled and no server traffic; CPU and memory
+were sampled every 5 s, so shorter spikes between samples are not visible. The outbox was not drained
+(there was no server), and the process was force-stopped rather than cleanly stopped. The installed
+`KRIDAAgent` service under `LocalService`, a networked idle agent and a multi-hour soak remain outside
+this measurement; the Stage 12 13.5-minute window and one-hour result are single-host loopback evidence.

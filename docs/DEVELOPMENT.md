@@ -161,7 +161,16 @@ separate LAN address. `scripts/perf/run-load.ps1`, `recovery-drill.ps1` and the 
 per-batch latency distribution (`batch_latency` in JSON; `batch_p50_ms`, `batch_p95_ms`, `batch_p99_ms`,
 `batch_max_ms` on the summary line). The histogram records accepted `api.send_batch` calls only and
 merges per-agent histograms; failed calls remain in `failures`. See [PERFORMANCE.md](PERFORMANCE.md) §11
-for the release TLS loopback measurements.
+for the release TLS loopback measurements. The idle-agent sampler is run for the full-hour budget as:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\perf\measure-idle.ps1 `
+  -DurationSecs 3600 -IntervalSecs 5 -AgentExe target\release\krida-agent.exe
+```
+
+It accepts a fresh `-DataDir`, plus optional `-ResultFile` and `-SamplesFile` paths, and reports mean
+and max CPU, working set, private bytes and window in JSON. Post-1.0.0 §40 (D-084) measured 0.471 % mean
+of one core over 3 600.3 s against the 0.5 % budget; see [PERFORMANCE.md](PERFORMANCE.md) §12.
 
 The Stage 14 acceptance harness builds and runs as follows. It requires the release binaries, the built
 dashboard (`web/dist`), Node 22+ (for the built-in `fetch`/`WebSocket`), an installed Edge or Chrome, and

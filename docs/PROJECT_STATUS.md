@@ -4,8 +4,8 @@
 | --- | --- |
 | As of | 2026-12-17 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38 and the per-batch latency distribution under load in §39 |
-| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms; real-LAN transport remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39 and the one-hour idle agent CPU window in §40 |
+| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -460,8 +460,10 @@ messages; Stage 11 repeats the review including the server.
 Method: `Get-Counter '\Process(krida-agent)\% Processor Time'` and `Get-Process` sampled every 5 s
 during a quiet 95 s window, release build, no device changes; throughput from the ignored test
 `outbox_write_throughput` (10 000 events in 25 919 ms). The one-hour CPU window required by
-`TESTING_STRATEGY.md` §5.3 is **not finished**, so the idle figure is stated with its window rather
-than as the required average.
+`TESTING_STRATEGY.md` §5.3 was **not finished** in this stage, so the idle figure is stated with its
+window rather than as the required average. Post-1.0.0 §40 (D-084) later measured a full hour on the
+reference host: 0.471 % mean of one core over 3 600.3 s and 17.43 MiB peak working set, meeting the
+0.5 % idle CPU and 40 MiB RAM budgets (`PERFORMANCE.md` §12).
 
 ### 6.7 Kill durability
 
@@ -495,7 +497,7 @@ marker absent and the outbox intact — every committed event was still readable
 
 | Item | Status | Why |
 | --- | --- | --- |
-| One-hour idle CPU window | **Not tested** | The 95 s window is recorded instead |
+| One-hour idle CPU window | **Not tested** at Stage 04 | The 95 s window is recorded instead; post-1.0.0 §40 later measured 3 600.3 s at 0.471 % (Passed) |
 | Physical unplug / port change on hardware | **Not tested** | Unchanged from Stage 02; needs a cable on the reference machine |
 | The agent refusing to run after a hand-damaged ACL | **Not tested** | The failure path is implemented and logged, but not exercised |
 | `redb` file behaviour at the 50 000-event cap | **Not tested** | Space is not reclaimed; the 38 MB figure is arithmetic from the measured record size |
@@ -1682,7 +1684,7 @@ performance change; both findings are carried in §19.
 | Server process killed and restarted mid-run (20 agents, 8.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | PostgreSQL container stopped and restarted mid-run (20 agents, 10.3 s outage) | **Passed** — 1 182 / 1 182 events in `device_events`, 0 unexplained loss |
 | 30-agent mixed soak, 600 s | **Passed** — 9 146 delivered + 30 outbox = 9 176 enqueued, 0 failures/duplicates/dropped, DB +9 146 rows, server memory flat |
-| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** - 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run (§18.17) |
+| Idle agent window, 808.5 s (13.5 min) | **Partially implemented** at S12 - 0.52 % of one core (above 0.5 % budget), 19.23 MiB WS; required one-hour window not run then (§18.17). Post-1.0.0 §40 later completed 3 600.3 s at 0.471 % mean (Passed) |
 
 Details, hardware and method are in [PERFORMANCE.md](PERFORMANCE.md) §3–§5.
 
@@ -1708,8 +1710,9 @@ and single-host loopback: 100 simulated PCs sustained 100.7 req/s and 107.0 even
 and 21.6 MiB peak working set (server); heartbeat-only 100-agent load cost 5.7 % of one core and 21.7 MiB;
 both recovery drills delivered every event with zero duplicates and zero unexplained loss; the 10-minute
 30-agent soak produced 9 146 events with flat server memory (16.4–18.7 MiB). The idle agent window measured
-0.52 % of one core over 808.5 s and 19.23 MiB working set. The one-hour idle CPU budget remains open and is
-recorded as a deviation with remediation in PERFORMANCE.md §6.1.
+0.52 % of one core over 808.5 s and 19.23 MiB working set. At Stage 12 the one-hour idle CPU budget
+remained open and was recorded as a deviation with remediation in PERFORMANCE.md §6.1; post-1.0.0 §40
+(D-084) later completed the full hour at 0.471 % mean of one core, meeting the 0.5 % budget.
 
 ### 14.6 Defects found during the stage and fixed
 
@@ -1724,7 +1727,10 @@ recorded as a deviation with remediation in PERFORMANCE.md §6.1.
 
 ### 14.7 Not tested or blocked in this stage
 
-- **The one-hour idle CPU window** — only 808.5 s ran, giving 0.52 % of one core, slightly above budget.
+- **The one-hour idle CPU window (resolved post-1.0.0)** — at Stage 12 only 808.5 s ran, giving 0.52 % of
+  one core, slightly above budget. Post-1.0.0 §40 (D-084) ran 3 600.3 s (719 5-second samples, release
+  console agent, 4 devices, no server) and measured 0.471 % mean of one core (max 5-second sample 14.885 %
+  at startup) with 17.43 MiB peak working set; the 0.5 % budget is met.
 - **Any real-LAN run** — all load and recovery tests were single-host loopback; a real 100-PC LAN/Wi-Fi
   load remains for Stage 13/14.
 - **Per-batch latency distribution under load (resolved post-1.0.0)** — the Stage 12 load runs proved
@@ -1859,7 +1865,8 @@ never printed the database URL.
 
 **Not applicable** for this stage: the installer and service-host changes add no request-path work,
 and no performance measurement was repeated. Stage 12 figures remain the reference (`PERFORMANCE.md`);
-the deployed-installation real-LAN transport and one-hour idle CPU runs remain open (§19).
+the deployed-installation real-LAN transport remains open (§19), while the one-hour idle CPU window was
+measured post-1.0.0 (§40, D-084).
 
 ### 15.6 Regression
 
@@ -1898,8 +1905,8 @@ are unchanged from Stage 12.
   running PostgreSQL container; they were run manually on the reference host, and UAC prompts make them
   unsuitable for unattended CI as written.
 - **`cargo audit` is still not green** (unchanged triage); `chrono` is suppressed via a reviewed
-  `deny.toml` ignore, not migrated. The one-hour idle CPU run and all other Stage 12/13 carry-overs
-  remain as listed in §19.
+  `deny.toml` ignore, not migrated. The one-hour idle CPU run was completed post-1.0.0 (§40, D-084); all
+  other Stage 12/13 carry-overs remain as listed in §19.
 
 ---
 
@@ -1968,7 +1975,7 @@ and key evidence are in [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md) §4
 | 11 | Stop an agent, verify offline detection | **Passed** (12 checks) | PC-05 stopped; offline at 12,237 ms with `pc_offline` alert, pushed live without reload |
 | 12 | Restart server, verify recovery | **Passed** (14 checks) | Same DB/PKI; 5 PCs (4 online, PC-05 offline); existing alert survived; fresh WebSocket/Live badge; session valid; peripherals present |
 | 13 | Stop server, generate events, restart, verify queued delivery | **Passed** (36 checks) | 6 events queued across 3 agents; 0 reached DB while down; all outboxes drained in 2,560 ms after restart; exactly one disconnect + one connect per device; 0 duplicate IDs |
-| Carry-overs | Firefox, WebKit, NVDA, TalkBack, real-LAN transport, one-hour idle CPU | **Not tested** (6 checks) | Documented reasons: not installed / no device / single-host loopback / separate long-running measurement |
+| Carry-overs | Firefox, WebKit, NVDA, TalkBack, real-LAN transport, one-hour idle CPU (later measured in §40) | **Not tested** at Stage 14 (6 checks) | Documented reasons: not installed / no device / single-host loopback / separate long-running measurement |
 
 Deviations (all recorded in the evidence JSON `interpretations` and `configuration`): scripted mock
 peripherals on one host, single-use token registration for step 2, inventory API for step 4, shortened
@@ -2002,9 +2009,11 @@ Measured timings on a single host over loopback (not a capacity or real-LAN clai
 | Server restart ready → dashboard live WebSocket re-established | ~1.4 s |
 | Server restart ready → all three outboxes drained (6 events) | 2,560 ms, 0 duplicates |
 
-The one-hour idle CPU run and real-LAN transport measurement remain **Not tested**; Stage 12's
-808.5 s idle result (0.52 % of one core) and loopback load measurements remain the only capacity figures.
-Details in [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md) §4.1 and [PERFORMANCE.md](PERFORMANCE.md) §8.
+At Stage 14 the one-hour idle CPU run and real-LAN transport measurement remained **Not tested**;
+Stage 12's 808.5 s idle result (0.52 % of one core) and loopback load measurements were the only capacity
+figures then. Post-1.0.0 §40 later completed the one-hour idle CPU window (§40, D-084); real-LAN transport
+remains **Not tested**. Details in [END_TO_END_ACCEPTANCE.md](END_TO_END_ACCEPTANCE.md) §4.1 and
+[PERFORMANCE.md](PERFORMANCE.md) §8.
 
 ### 16.6 Regression and defects
 
@@ -2026,8 +2035,9 @@ passed 155/155. The failure and its fix are recorded rather than hidden.
 - **Chromium only.** Edge 159 and Chrome 158 passed; Firefox and WebKit are not installed. The browser
   driver ignores certificate errors for the ephemeral CA.
 - **No assistive-technology pass.** NVDA and TalkBack were not installed/available.
-- **One-hour idle CPU run not performed.** Stage 12 measured 0.52 % of one core over 808.5 s (partially
-  implemented; above the 0.5 % budget).
+- **One-hour idle CPU run not performed at Stage 14.** Stage 12 measured 0.52 % of one core over 808.5 s
+  (partially implemented; above the 0.5 % budget). Post-1.0.0 §40 later measured the full hour at 0.471 %
+  mean (Passed).
 - **Raw evidence is not version-controlled.** It contains ephemeral session cookies and WebSocket
   tickets and is kept under `%TEMP%`; this repository publishes the report, hashes and screenshots list.
 - **Development database hygiene.** The shared `krida` Docker database has accumulated many test schemas
@@ -2146,7 +2156,8 @@ the test counts are unchanged. Release packaging/verification timings were not r
 a one-off operator step and not a product performance path. The Stage 12/14 performance findings
 (one-hour idle CPU window, real-LAN transport, per-batch latency distribution, multi-hour soak,
 dashboard/live-channel load) remained open at Stage 15 and unchanged; see [PERFORMANCE.md](PERFORMANCE.md) §9.
-Post-1.0.0 §39 (D-083) later closed the per-batch latency distribution item; the others remain open.
+Post-1.0.0 §39 (D-083) later closed the per-batch latency distribution item and §40 (D-084) closed the
+one-hour idle CPU window; real-LAN transport, multi-hour soak and dashboard/live-channel load remain open.
 
 ### 17.6 Regression and defects
 
@@ -2180,7 +2191,8 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
   through the Docker transport only, on two small fresh scratch databases.
 - **Not tested - carried from earlier stages:** physical five-PC venue LAN, physical USB unplug/replug
   and port change, real-LAN transport measurement, non-loopback TLS hostname/expiry test, Firefox/WebKit
-  rendering, NVDA/TalkBack assistive-technology pass, one-hour idle CPU measurement, multi-hour soak,
+  rendering, NVDA/TalkBack assistive-technology pass, one-hour idle CPU measurement (later measured
+  post-1.0.0 in §40), multi-hour soak,
   dedicated dashboard/live-channel under-load measurement, hub correlation/desk check on real hardware,
   native PostgreSQL deployment/backup/restore and MSI signing/upgrade.
 - **Not tested - final artefact verification timing:** the final clean-tree release zip is built after
@@ -2243,9 +2255,12 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     keeps its high-water mark, and the compaction pause at the full cap is not measured.
 16. **Configuration changes are not versioned.** A reload keeps no history of previous values, so a
     mistyped edit that parses is applied and the previous value is gone.
-17. **The one-hour idle measurement is not done.** Stage 12 ran 808.5 s (13.5 min) and measured 0.52 %
-    of one core, slightly above the 0.5 % budget; 13.5 min is enough to catch a runaway loop, not enough
-    to characterise a service that runs for a month.
+17. **The one-hour idle measurement is complete over one hour but not over a month (resolved
+    post-1.0.0).** Stage 12 ran 808.5 s (13.5 min) and measured 0.52 % of one core, slightly above the
+    0.5 % budget. Post-1.0.0 §40 (D-084) ran 3 600.3 s (719 five-second samples, release console agent,
+    four devices, link disabled) and measured **0.471 % mean of one core**, meeting the 0.5 % budget, with
+    17.43 MiB peak working set and 8.74 MiB peak private bytes. One hour is enough to check the budget;
+    a service that runs for a month is still covered only by the multi-hour soak item in §19.
 18. **`probe` cannot read the outbox while the service runs.** One process at a time is a `redb`
     property; the CLI reports `outbox_unavailable` rather than an empty queue.
 19. **The venue CA is a manual, single-host secret.** `krida-server init` writes the CA key beside the
@@ -2324,16 +2339,19 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     reconnect, and concurrent redemption of one ticket are now covered by integration tests (D-075, §31),
     but a release-binary fleet dropped-TCP drill with database row deltas and a database failure during
     a maintenance sweep were not driven.
-40. **Soaks were short.** The mixed soak ran 10 minutes and the idle window 13.5 minutes; no multi-hour or
-    month-long stability run has been performed.
+40. **Soaks were short (idle hour later completed).** The mixed soak ran 10 minutes and the Stage 12
+    idle window 13.5 minutes; post-1.0.0 §40 (D-084) measured the idle agent for one full hour, but no
+    multi-hour mixed soak or month-long stability run has been performed.
 41. **No real venue LAN or Wi-Fi load.** All Stage 12 figures are single-host loopback with distinct
     loopback source addresses (`127.0.0.1 + i`); switches, Wi-Fi and firewalls are untested under load.
 42. **Dashboard and live-channel behaviour under fleet load was not re-measured.** The Stage 08 list and
     Stage 07 socket figures remain single-client debug-build numbers; 1 024 tickets / 64 sockets were not
     driven concurrently with simulated agents.
-43. **Idle CPU is marginally over budget in the short window.** The agent wakes every 250 ms and enumerates
-    devices each tick; 13.5 minutes measured 0.52 % of one core against a 0.5 % target, so the one-hour run
-    must be completed and the tick/enumeration cost reviewed if the figure holds.
+43. **Idle CPU budget is met over one hour (resolved post-1.0.0).** The agent wakes every 250 ms and
+    enumerates devices each tick; Stage 12's 13.5-minute window measured 0.52 % of one core against a
+    0.5 % target. Post-1.0.0 §40 (D-084) completed the full hour at 0.471 % mean of one core over
+    3 600.3 s (max 5-second sample 14.885 % at startup, 4.993 % excluding it), so the tick/enumeration
+    path was kept unchanged. The installed-service and networked idle cases remain unmeasured.
 44. **The agent MSI is unsigned and WiX is not vendored.** Rebuilding requires an external WiX 3.14
     binary directory; SmartScreen/Defender may warn and operators must verify the SHA-256 sidecar.
 45. **The in-place MSI major upgrade was not driven.** Only clean install and clean uninstall ran; the
@@ -2434,12 +2452,11 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | The heartbeat session notice has no consumer | Low — the wire contract is tested; no agent UI displays it | agent UI stage |
 | Sessions record no price, so there is no billing | Low — duration and end reason are recorded; invoices are not a feature | later |
 | Bluetooth identity resolution | Low | 03 follow-up |
-| One-hour idle CPU measurement (13.5 min measured 0.52 %, just above 0.5 %) | Low - budget open, tick/enumeration review if confirmed | post-1.0.0 |
 | CI on GitHub | Medium | as soon as credentials allow |
 | Health history has no release-build or multi-reader measurement | Low - 124 ms worst sample on debug | post-1.0.0 |
 | No agent on real hardware has sent a health sample | Medium - wire type and ingestion are tested, the physical PC is not enrolled | 02/03 follow-up |
 | Database failure during a maintenance sweep | Low - only active-ingestion restart was drilled | post-1.0.0 |
-| Multi-hour soak (mixed and idle) | Low - 10 min mixed / 13.5 min idle in Stage 12 | post-1.0.0 |
+| Multi-hour soak (mixed and idle) | Low - 10 min mixed in Stage 12; one-hour idle measured in §40, not multi-hour | post-1.0.0 |
 | Dashboard list and live-channel latency under fleet load | Medium - Stage 12 load had no dashboard client | post-1.0.0 |
 | Native PostgreSQL deployment, dedicated `krida_app` role, native `pg_dump`/`pg_restore` path and scheduled backup task | Medium - Stage 13 verified the Docker-transport path on fresh databases; Stage 15 review used Docker transport only | post-1.0.0 |
 | Agent MSI code signing and in-place major-upgrade run | Medium - package is unsigned; `-UpgradeMsiPath` was not run; v1.0.0 MSI was not built (WiX unavailable) | post-1.0.0 |
@@ -2502,7 +2519,11 @@ event insert and post-commit alerts for stored events in one transaction, cuttin
 load was then measured and removed in §39 (D-083): the real agent link records a bounded histogram of
 accepted batch round trips and the release-build TLS loopback load runs measured p50 13.3–19.2 ms and p95
 39.9–63.5 ms across 10/50/100 simulated PCs (30 s), with a 60 s 100-agent confirmation at p50 11.5 ms /
-p95 32.3 ms. The dashboard refresh and accessibility audit are recorded in §22.
+p95 32.3 ms. The dashboard refresh and accessibility audit are recorded in §22. The one-hour idle CPU
+measurement was removed from the table and verified in §40 (D-084): the release console agent measured
+0.471 % mean of one core over 3 600.3 s (719 five-second samples, 4 devices, link disabled), below the
+0.5 % budget, with 17.43 MiB peak working set and no runtime change; the installed-service and networked
+idle cases and multi-hour soak remain open.
 
 ---
 
@@ -2518,8 +2539,9 @@ next work is the highest-impact open items in §19, in this order:
    clean elevated Windows host, validate the native PostgreSQL 16 deployment, `krida_app` role and
    `pg_dump`/`pg_restore` backup path, and add an unattended deployment check where elevation allows.
 3. **Real venue validation:** deploy on a multi-machine LAN with DNS/TLS name checks, exercise a
-   physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, one-hour idle
-   CPU, multi-hour soak and dashboard/live-channel under load.
+   physical five-PC setup and physical USB unplug/replug, and record real-LAN transport, multi-hour soak
+   and dashboard/live-channel under load (the one-hour idle CPU budget was met in §40, D-084; installed
+   service and networked idle remain unmeasured).
 4. **Product gaps that affect daily operation:** dashboard user/token administration, self-service
    password change (D-068, §24), server-driven credential expiry (D-069, §25) and outbox compaction
    (D-070, §26) were completed post-1.0.0; the concurrent asset-assignment and session-start races are
@@ -2533,12 +2555,19 @@ next work is the highest-impact open items in §19, in this order:
    timestamps migrated from `chrono` to `time` with the advisory ignore removed (D-080, §36); the
    asset register gained atomic CSV import and filtered CSV export (§37, D-081); ingestion batches now
    persist in one set-based transaction with the per-event round-trip bottleneck removed (§38, D-082),
-   and per-batch latency distribution under release-build TLS loopback load is measured (§39, D-083);
-   the remaining items in §19 are measurement, hardware, deployment and environment gaps. (Static asset
-   compression was completed post-1.0.0 – D-067, §23.)
+   per-batch latency distribution under release-build TLS loopback load is measured (§39, D-083), and
+   the one-hour idle agent CPU budget is met at 0.471 % of one core over 3 600.3 s with no runtime change
+   (§40, D-084); the remaining items in §19 are measurement, hardware, deployment and environment gaps.
+   (Static asset compression was completed post-1.0.0 – D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; the sqlx 0.8.6 → 0.9.1 upgrade (§35, D-079) and the `chrono` → `time` migration
    (§36, D-080) are complete, closing the dependency opportunities previously tracked in §19.
+
+**Immediate next open-item recommendation:** run the multi-hour mixed and idle soak using the existing
+`scripts/perf/run-load.ps1` / measurement harness (single host, unprivileged), then move to the remaining
+environment- and hardware-blocked items (release signing/MSI, elevated service and native PostgreSQL,
+real-LAN/physical hardware). Items 1–3 above remain blocked by credentials, elevation, WiX/Authenticode,
+native PostgreSQL or physical hardware in the current environment.
 
 ---
 
@@ -3859,3 +3888,74 @@ per-batch histogram now provides the repeatable measurement on the release path.
   ingestion measurement remains debug-build/in-process, and the new load numbers cover the release TLS
   path only; the Stage 05 TLS/smoke conditions were not reproduced. No database migration, wire change or
   product behaviour change beyond additive simulator/CLI/JSON output was made.
+
+---
+
+## 40. Post-1.0.0 one-hour idle agent CPU measurement (2026-12-17)
+
+*Not a new stage: closes the open §19 Low item "One-hour idle CPU measurement". The Stage 12 window ran
+808.5 s (13.5 min) and measured 0.52 % of one core, slightly above the 0.5 % budget. The existing
+`scripts/perf/measure-idle.ps1` sampler was run unchanged over a full hour; no runtime, configuration,
+script, dependency or dashboard change was made. Decision record: D-084.*
+
+### What was measured
+
+- **Method.** `measure-idle.ps1 -DurationSecs 3600 -IntervalSecs 5` started the release
+  `krida-agent.exe` hidden in console mode against a fresh data directory and sampled its
+  `TotalProcessorTime` delta, working set, private bytes and thread count every 5 s. The generated
+  default configuration had `server.url = ""` (link disabled, no network traffic),
+  `health.sample_secs = 60` and `service.reload_secs = 30`. The device source was the real Windows
+  `windows-setupapi` source with 4 devices, unchanged through the window, with no device-change log
+  records.
+- **Context.** 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6 cores / 12 logical
+  threads), 31.8 GiB RAM, release profile (`opt-level = 3`, thin LTO, 1 codegen unit), tree `eca4fd4`.
+- **Artifacts.** The result JSON, 719-row samples CSV and agent data directory were retained under
+  `%TEMP%` (outside version control). The script exited 0; the agent was force-stopped by the script
+  after the window (`stopped_by_script: true`, so `exit_code: -1` in the result is the forced-stop code).
+- **Final agent state.** `health.json` recorded `device_count: 4`, `outbox_depth: 5` (the start log
+  records 1; a fresh start enqueues `agent_started` plus one `device_connected` per present device) and
+  `outbox_overflow: false`. The log contained only the fresh-directory warning and start info; stderr was
+  empty.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| **Idle CPU mean over one hour (budget < 0.5 % of one core)** | **Passed** — 0.471 % of one core | 16.906 CPU-seconds over a 3 600.3 s window (719 samples at 5 s); 0.039 % of the 12 logical CPUs; 16.906 / 3 600.3 = 0.47 % from total CPU time over the window |
+| **Agent RAM (budget < 40 MiB working set)** | **Passed** — peak 17.43 MiB working set | Working set 9.87 MiB at launch, 16.40 MiB at first sample, mean 17.07 MiB, peak 17.43 MiB, end 17.10 MiB; private bytes start 7.78 MiB, mean 8.12 MiB, peak 8.74 MiB, end 8.05 MiB |
+| CPU sample distribution | **Measured** | 459 samples at 0 %, 260 non-zero, 63 above 1 %; p50 0 %, p95 4.051 %, p99 4.667 %; max 5-second sample 14.885 % (first sample, startup), 4.993 % excluding the first sample |
+| Threads | **Measured** | 1–4 (4 at startup, 1 in the final sample) |
+| Periodic samples | **Measured** | Short 3.7–5.0 % samples recur roughly once per minute, matching the 60 s health-sample interval |
+| Agent log and stderr | **Passed** | Only the fresh-directory warning and one start info (`devices=4`); empty stderr; no device-change records |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 471 passed, 0 failed, 4 ignored | No runtime or test code changed; same suite as §39 |
+| `cargo build --workspace --release` | **Passed** | Exit 0, final tree |
+| `cargo audit` | **Passed** — 0 vulnerabilities, 0 warnings | Re-run on final tree |
+| `cargo deny check` | **Passed** | `advisories`, `bans`, `licenses`, `sources` all ok; no advisory ignores |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 17 files, 163 tests | No web files changed; gate re-run on final tree |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite re-run after final tree |
+| `git diff --check` and UTF-8/secret scan | **Passed** | No whitespace errors; changed docs decode cleanly; no secrets in the diff |
+| Installed `KRIDAAgent` service idle / networked idle | **Not tested** | Measurement was a console agent with the link disabled and no server traffic; service install requires elevation |
+| Real venue LAN idle / multi-hour soak | **Not tested** | Single host, one hour; real-LAN transport and multi-hour soak remain §19 items |
+| Elevated service/MSI, native PostgreSQL, physical hardware, AT/cross-browser | **Blocked / Not tested** | Unchanged from earlier scopes |
+
+**Interpretation.** The full-hour mean is below the 0.5 % budget without changing the 250 ms tick, the
+60 s health interval or the polling-based SetupAPI enumeration. The 14.885 % maximum is the first
+five-second window covering process startup and is disclosed rather than excluded; even including it, the
+hour averages 0.471 %. The periodic ~4 % samples line up with the once-a-minute health sample. Short
+5-second sampling can miss spikes between samples, so the maximum is a sampled maximum rather than a
+continuous peak.
+
+### Known limitations
+
+- One host, one run: the measurement does not cover the installed service under `LocalService`, a
+  networked agent with an enabled link and heartbeats/batch uploads, or a real venue LAN. Those remain
+  unmeasured; a multi-hour soak is still open.
+- Console mode with the generated default config, link disabled and no server traffic; the outbox was
+  not drained (startup enqueued the five events above) and the process was force-stopped rather than
+  cleanly stopped. The log shows no device changes, so the 4-device enumeration was steady.
+- 5-second sampling may miss shorter CPU spikes; thread count was 1–4. The hourly health sample and
+  periodic device enumeration were not separated into individual cost components.
+- The Stage 12 13.5-minute window and this one-hour result are single-host evidence; the four ignored
+  tests are unchanged pre-existing ignores, not introduced by this scope.

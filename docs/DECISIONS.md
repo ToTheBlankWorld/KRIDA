@@ -2797,7 +2797,8 @@ distribution must not be computed by averaging per-agent percentiles.
   distributed; failed calls are counted in `failures`), and the timed interval does not separate server
   database time from transport time. The 100-agent simulator starts all agents in one process at once,
   so the 30 s tail includes startup and host scheduling contention and is loopback-only; real-LAN
-  transport, the one-hour idle CPU window and multi-hour soak remain **Not tested**.
+  transport and multi-hour soak remain **Not tested** (the one-hour idle CPU window was later measured in
+  §40, D-084).
 - *Tested:* five histogram unit tests (exact small samples, bucketed precision and ordering, merge,
   empty, JSON field names) and one Windows link test (failed call records no sample; accepted call
   records one and matches the histogram summary). Full suite: 471 passed, 0 failed, 4 ignored (six new
@@ -2808,3 +2809,63 @@ distribution must not be computed by averaging per-agent percentiles.
 - *Revisit if:* heartbeat/register or per-connection handshake latencies need distributions, the load
   model is split across hosts or a real venue LAN, a staggered-start or warm-up option is needed to
   isolate the tail, or a consumer needs different percentile precision or bucket bounds.
+
+---
+
+## D-084: Idle agent CPU meets the budget over a full hour without changing the tick
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-17)
+
+**Context.** The open §19 Low item "One-hour idle CPU measurement" recorded that Stage 12 sampled the
+release console agent for only 808.5 s (13.5 min) and measured 0.52 % of one core, 0.02 points above the
+0.5 % budget; an earlier 95 s window had measured 0.54 %. Both shorter windows were slightly over budget,
+but 13.5 minutes was not enough to justify changing the 250 ms service tick, the 60 s health interval or
+the SetupAPI device enumeration. The budget requires a full hour with no device changes and the measured
+window disclosed. `scripts/perf/measure-idle.ps1` already sampled process CPU, working set, private bytes
+and thread count every 5 s.
+
+**Decision.**
+
+- Run the existing `scripts/perf/measure-idle.ps1` unchanged for 3 600 s at a 5 s interval on the
+  reference host: release `krida-agent.exe` in console mode, fresh data directory, generated default
+  configuration (`server.url = ""`, link disabled, no network traffic), real Windows SetupAPI source with
+  four unchanged devices, tree `eca4fd4`. No runtime code, configuration default, script or dependency
+  was changed.
+- Use the full-hour mean of the 5-second CPU samples (and its equivalent from total CPU seconds over the
+  window) as the budget metric; report the maximum 5-second sample, the startup sample and the periodic
+  pattern rather than excluding them, and retain the result JSON, 719-sample CSV and agent data directory
+  under `%TEMP%`.
+- Keep the 250 ms tick, 60 s health sampling and polling-based device enumeration: the hour measured
+  0.471 % of one core, below 0.5 %, and the working set/private bytes stayed within the 40 MiB agent RAM
+  budget. The tick/enumeration review remains a revisit trigger if a future run or configuration exceeds
+  budget.
+- Rejected alternatives: changing the tick or moving to event-driven enumeration without a failing
+  measurement (risk to presence settle timing and tests for no measured need); accepting the 13.5-minute
+  or 95 s windows as the budget result (does not answer the one-hour requirement); excluding the startup
+  sample from the mean (would hide real startup cost; it is disclosed separately instead).
+
+**Consequences.**
+
+- *Positive:* the one-hour idle CPU budget is **Passed** and the §19 item is closed with no runtime
+  change. Over 3 600.3 s (719 samples), the release console agent used 16.906 CPU-seconds: **0.471 % mean
+  of one core** (0.039 % of 12 logical CPUs; 0.47 % from total CPU seconds over the window). Working set
+  averaged 17.07 MiB, peaked at 17.43 MiB and ended at 17.10 MiB; private bytes peaked at 8.74 MiB;
+  threads ranged 1–4. Final `health.json` recorded 4 devices, outbox depth 5 and no overflow.
+- *Negative:* the maximum 5-second sample is 14.885 % at process startup (4.993 % excluding the first
+  sample), and short 3.7–5.0 % samples recur roughly once per minute, matching the 60 s health interval.
+  The measurement is one host, one run, console mode with the link disabled and no server traffic,
+  sampled at 5 s (shorter spikes are not visible); the outbox was not drained (startup enqueued the
+  `agent_started` and four `device_connected` events) and the script force-stopped the process at the end
+  of the window (`stopped_by_script: true`; record `exit_code: -1` is the forced-stop code). Installed
+  service idle, networked idle, real venue LAN and multi-hour soak remain unmeasured.
+- *Tested:* `measure-idle.ps1` exited 0 with `window_secs: 3600.3`, `samples: 719`,
+  `cpu_seconds: 16.906`, `mean_cpu_core_pct: 0.471`, `average_cpu_core_pct: 0.47`,
+  `max_cpu_core_pct: 14.885`, `max_ws_mb: 17.43` and `max_private_mb: 8.74`; the agent log held only the
+  fresh-directory warning and start record, stderr was empty. Documentation-only change: no runtime or
+  test code changed. The final-tree quality gate passed: fmt, clippy with `krida-server/integration`,
+  workspace suite against PostgreSQL 16 in Docker (471 passed, 0 failed, 4 ignored), release build,
+  `cargo audit`, `cargo deny check`, web gates and release script suite (24/24). `PERFORMANCE.md` §12,
+  `TESTING_STRATEGY.md` §6.17 and `PROJECT_STATUS.md` §40 record the run.
+- *Revisit if:* the installed service, a networked idle agent, a changed tick/health interval or a changed
+  device-enumeration path is measured over a full hour and exceeds 0.5 %, or a multi-hour / real-LAN soak
+  shows growth. A future sampler that captures sub-5-second peaks should recheck the maximum.

@@ -202,6 +202,11 @@ budgets measured by `pnpm bundle:check`: JavaScript **209.6 KiB** (budget 210 Ki
   PCs for 30 s) p50 was 19.2 / 13.3 / 14.3 ms and p95 was 48.6 / 39.9 / 63.5 ms with zero
   failures, duplicates or dropped events; a 60 s 100-agent confirmation measured p50 11.5 ms
   and p95 32.3 ms. Real-LAN transport remains untested.
+- The release agent's idle CPU budget was verified over a full hour (D-084): a release console
+  agent with 4 devices and no server measured 0.471 % of one core over 3 600.3 s (719 5-second
+  samples, 16.906 CPU-seconds), below the 0.5 % budget; peak working set was 17.43 MiB and peak
+  private bytes 8.74 MiB. The 250 ms tick was not changed; installed-service, networked-idle and
+  multi-hour soak measurements remain untested.
 - The refresh itself added no product capability, hidden monitoring or client-side
   authorisation; the separate administration scope is the only new capability and is fully
   server-authoritative. Static suite is now 17 files and 163 tests.

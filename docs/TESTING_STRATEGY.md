@@ -447,7 +447,7 @@ result:        value and unit, distribution (p50/p95/max) where relevant
 
 | Metric | Method |
 | --- | --- |
-| Agent idle CPU | `Get-Counter '\Process(krida-agent)\% Processor Time'` sampled every 5 s over ≥ 30 min with no device changes; report mean and max |
+| Agent idle CPU | `Get-Counter '\Process(krida-agent)\% Processor Time'` or `scripts/perf/measure-idle.ps1` (`TotalProcessorTime` delta) sampled every 5 s; full 3 600 s for the budget run with no device changes; report window, mean and max |
 | Agent memory | Working set and private bytes via `Get-Process`, sampled over the same window |
 | Server CPU/RAM | Same, under a stated agent count |
 | Event latency | Timestamp at Win32 callback and at dashboard delivery, both from the same clock source, over ≥ 100 events |
@@ -740,10 +740,12 @@ against the simulator summary. Full numbers, hardware, build profile and caveats
 | Lost acknowledgement (unit) | Outbox retains the batch, replay reports duplicates, batch settles |
 | Soak (30 agents, 600 s) | See PERFORMANCE.md §5; no growth or loss recorded in the run |
 
-**What it does not measure.** A real 100-PC LAN or Wi-Fi; a release-binary fleet dropped-TCP recovery drill
-(the protocol boundary is covered in §6.8); a database outage during a maintenance sweep specifically; the
-live-channel caps together with agent load (the caps alone are driven in §6.7); and a full one-hour idle
-CPU window (the Stage 12 idle window was shorter and is stated with its actual duration).
+**What it does not measure (at Stage 12).** A real 100-PC LAN or Wi-Fi; a release-binary fleet
+dropped-TCP recovery drill (the protocol boundary is covered in §6.8); a database outage during a
+maintenance sweep specifically; the live-channel caps together with agent load (the caps alone are driven
+in §6.7); and a full one-hour idle CPU window (the Stage 12 idle window was shorter and is stated with its
+actual duration). Post-1.0.0 §40/§6.17 (D-084) later completed the one-hour idle CPU window; the other
+limits stand, and multi-hour soak remains **Not tested**.
 
 **Post-1.0.0 addition (§6.16, D-083).** The simulator's JSON summary, one-line `simulate` output and
 `run-load.ps1` result now include the merged per-batch latency distribution recorded by the agent link
@@ -1329,9 +1331,52 @@ and `PROJECT_STATUS.md` §39.
 **Limitations.** Single-host loopback, one simulator process sharing CPU with the server, simultaneous
 100-agent startup burst included, accepted event batches only (heartbeats/register/rotation are not
 distributed; failures are counted separately), and no separation of database time from transport time.
-A 60 s confirmation is not a multi-hour steady-state claim; real-LAN transport, the one-hour idle window
-and multi-hour soak remain **Not tested**. The suite's ignored tests remain the two server unit
-measurements, one agent test and `tests/ingest_measurement.rs`; the six new tests run normally.
+A 60 s confirmation is not a multi-hour steady-state claim; real-LAN transport and multi-hour soak remain
+**Not tested**. The one-hour idle CPU window was completed post-1.0.0 (§6.17, D-084). The suite's ignored
+tests remain the two server unit measurements, one agent test and `tests/ingest_measurement.rs`; the six
+new tests run normally.
+
+### 6.17 One-hour idle agent CPU window (post-1.0.0)
+
+**Method.** `scripts/perf/measure-idle.ps1` started one release `krida-agent.exe` in console mode with
+`--data-dir` pointing at a fresh directory, generated default configuration (`server.url = ""`, link
+disabled, no network traffic; health sample 60 s; config reload 30 s), the real `windows-setupapi` device
+source and 4 unchanged devices. It sampled process `TotalProcessorTime` delta, working set, private bytes
+and thread count every 5 s for the requested 3 600 s:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\perf\measure-idle.ps1 `
+  -DurationSecs 3600 -IntervalSecs 5 -AgentExe target\release\krida-agent.exe `
+  -DataDir <fresh-directory> -ResultFile <result.json> -SamplesFile <samples.csv>
+```
+
+**Context.** 2026-12-17, Windows 11 x64 (10.0.26300), release profile (`opt-level = 3`, thin LTO, 1 codegen
+unit), Intel Xeon E-2146G (6C/12T), 31.8 GiB RAM, tree `eca4fd4` (no code change). The script exited 0
+after force-stopping the agent at the end of the window (`stopped_by_script: true`; the result's
+`exit_code: -1` is the forced-stop code, not an early exit). The result JSON, 719-sample CSV and agent
+data directory were retained under `%TEMP%`.
+
+| Metric | Result |
+| --- | --- |
+| Window / samples | 3 600.3 s (requested 3 600 s) / 719 samples at 5 s |
+| Total processor time | 16.906 CPU-seconds |
+| Mean CPU | **0.471 % of one core** (0.039 % of 12 logical CPUs; 0.47 % from total CPU seconds over the window) |
+| Sample distribution | p50 0 %, p95 4.051 %, p99 4.667 %; 459 samples at 0 %, 63 above 1 % |
+| Maximum 5-second sample | **14.885 %** at process startup (first sample); 4.993 % excluding it |
+| Working set | 9.87 MiB launch, 16.40 MiB first sample, mean 17.07 MiB, peak **17.43 MiB**, end 17.10 MiB |
+| Private bytes | 7.78 MiB start, mean 8.12 MiB, peak **8.74 MiB**, end 8.05 MiB |
+| Threads | 1–4 (4 at startup, 1 at end) |
+| Agent log / final health | One fresh-directory warning and one start info (`devices=4`), empty stderr, no device-change records; final `health.json` `device_count: 4`, `outbox_depth: 5` (from 1 at start; fresh start queues `agent_started` plus one `device_connected` per present device), `outbox_overflow: false` |
+
+Short 5-second samples around 3.7–5.0 % recur about once per minute, matching the 60 s health-sample
+interval; most samples are zero. The 0.471 % full-hour mean is below the 0.5 % budget, so the 250 ms tick
+and SetupAPI enumeration were not changed. Full context is in [PERFORMANCE.md](PERFORMANCE.md) §12 and
+`PROJECT_STATUS.md` §40.
+
+**Limitations.** One host, one run, console mode with link disabled and no server traffic; 5 s sampling
+can miss shorter peaks; the outbox was not drained and the process was force-stopped rather than cleanly
+stopped. The installed `KRIDAAgent` service under `LocalService`, a networked idle agent and a multi-hour
+soak were not measured here.
 
 ---
 
