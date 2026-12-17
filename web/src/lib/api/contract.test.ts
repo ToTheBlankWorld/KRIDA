@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { api, auditExportPath, eventsExportPath } from "./client";
+import {
+  api,
+  auditExportPath,
+  eventsExportPath,
+  inventoryExportPath,
+  inventoryTemplatePath,
+} from "./client";
 
 /**
  * Wire-contract check.
@@ -145,6 +151,12 @@ const CALLS: Call[] = [
     method: "POST",
     path: `/api/v1/inventory/${ID}/restore`,
   },
+  {
+    name: "importInventory",
+    run: () => api.importInventory("label,category\nKB-01,keyboard\n"),
+    method: "POST",
+    path: "/api/v1/inventory/import",
+  },
   { name: "events", run: () => api.events(), method: "GET", path: "/api/v1/events" },
   {
     name: "audit",
@@ -252,6 +264,35 @@ describe("api wire contract", () => {
     expect(audit.searchParams.get("action")).toBe("auth.login");
     expect(audit.searchParams.has("offset")).toBe(false);
     expect(audit.searchParams.has("limit")).toBe(false);
+
+    const inventory = new URL(
+      inventoryExportPath({
+        q: "KB",
+        category: "keyboard",
+        state: "assigned",
+        pcId: ID,
+        attention: true,
+        sort: "label",
+        dir: "desc",
+        limit: 25,
+        offset: 50,
+      }),
+      "http://venue.local",
+    );
+    expect(inventory.pathname).toBe("/api/v1/inventory/export");
+    expect(inventory.searchParams.get("q")).toBe("KB");
+    expect(inventory.searchParams.get("category")).toBe("keyboard");
+    expect(inventory.searchParams.get("state")).toBe("assigned");
+    expect(inventory.searchParams.get("pc_id")).toBe(ID);
+    expect(inventory.searchParams.get("attention")).toBe("true");
+    expect(inventory.searchParams.get("sort")).toBe("label");
+    expect(inventory.searchParams.get("dir")).toBe("desc");
+    expect(inventory.searchParams.has("limit")).toBe(false);
+    expect(inventory.searchParams.has("offset")).toBe(false);
+
+    expect(
+      new URL(inventoryTemplatePath(), "http://venue.local").pathname,
+    ).toBe("/api/v1/inventory/import-template");
   });
 
   /**

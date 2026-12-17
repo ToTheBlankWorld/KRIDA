@@ -241,6 +241,7 @@ and event upload (Stage 05).
 │    GET  /api/v1/{overview,pcs,pcs/{id},pcs/{id}/health}               │
 │    GET  /api/v1/{alerts,alerts/{id},alert-rules,events,events/export} │
 │    GET  /api/v1/{audit,audit/export,inventory,inventory/{id}}         │
+│    GET  /api/v1/{inventory/export,inventory/import-template}         │
 │    GET|POST|PATCH on /api/v1/inventory{,/{id}} and its transitions    │
 │    GET|POST /api/v1/sessions, /sessions/{id}/{extend,end}             │
 │    GET|PATCH /api/v1/settings/policy                                  │
@@ -632,7 +633,10 @@ REST for reads and all mutations; WebSocket for server-push. The socket authenti
 | POST | `/api/v1/alerts/{id}/resolve` | Same contract |
 | GET | `/api/v1/pcs` | `q`, `status`, `sort`, `dir`, `limit`, `offset`; paged. `sort` is an allow-list (`name`, `status`, `last_seen`, `devices`, `alerts`, `enrolled`) |
 | GET | `/api/v1/pcs/{id}` | One PC with its devices, the assets assigned to it and its recent events |
-| GET | `/api/v1/inventory` | `q`, `category`, `state`, `pc_id`, `attention`, `sort`, `dir`, `limit`, `offset`; the asset register, paged |
+| GET | `/api/v1/inventory` | `q`, `category`, `state`, `pc_id`, `attention`, `sort`, `dir`, `limit`, `offset`; the asset register, paged. The envelope also carries `export_limit` (20 000) |
+| GET | `/api/v1/inventory/export` | The same filters and sort, with paging ignored; CSV (8 columns), capped at 20 000 rows, formula-guarded, `view_fleet` + `export_data`, audited as `assets.export` |
+| GET | `/api/v1/inventory/import-template` | Header-only CSV template (`label,category,serial,notes,pc`), `manage_devices` |
+| POST | `/api/v1/inventory/import` | Raw `text/csv` UTF-8 body (512 KiB cap, at most 1 000 data rows); all-or-nothing creation of new assets, optional PC match by name, `manage_devices`, audited as `assets.import` |
 | POST | `/api/v1/inventory` | Register a peripheral; `{label, category, serial?, notes?}` |
 | GET | `/api/v1/inventory/{id}` | One registered peripheral with its observation |
 | PATCH | `/api/v1/inventory/{id}` | Edit label, category, serial and notes |
@@ -827,11 +831,28 @@ rows older than the window. Every list and series response carries the window pl
 empty screen reads "this is older than the window" rather than "nothing happened" (D-048). The audit
 trail is deliberately outside this machinery: it is evidence, it has no window, and no job deletes it.
 
-**Exports are the filtered result, not the page.** `/events/export` and `/audit/export` take the same
-filters as their screens and ignore the cursor/offset, so what an operator downloads is what the filter
-describes. They require `export_data`; the audit trail additionally requires `view_audit` to read at all,
-and taking a copy is a separate decision from reading a screen (D-049). Rows are capped at 20 000 rather
-than streamed, and every field is RFC 4180 escaped with a leading-formula guard.
+**Exports are the filtered result, not the page.** `/events/export`, `/audit/export` and
+`/inventory/export` take the same filters as their screens and ignore the cursor/offset/page parameters,
+so what an operator downloads is what the filter describes. They require `export_data` (the audit trail
+additionally requires `view_audit`, and the inventory export also requires `view_fleet`); taking a copy
+is a separate decision from reading a screen (D-049). Rows are capped at 20 000 rather than streamed,
+a shortened file ends with a same-width `# TRUNCATED` marker (D-076), and every field is RFC 4180
+escaped with a leading-formula guard. The inventory export's columns are
+`label,category,serial,notes,state,pc,observation,registered_at`; the list envelope reports the same
+`export_limit` so the screen can warn before the operator downloads a shortened file.
+
+**Inventory import is atomic and additive.** `POST /inventory/import` accepts only raw `text/csv`
+(UTF-8, 512 KiB body cap, at most 1 000 data rows) and only the five authorable columns
+`label,category,serial,notes,pc`; an export is a report, not a backup, and its derived columns are
+refused by name. The RFC 4180 parser accepts a UTF-8 BOM, CRLF or LF line endings, doubled quotes and
+quoted commas or line breaks, but rejects NULs, stray quotes, text after a closing quote, wrong column
+counts and unknown, duplicate or missing headers. Every row is run through the same validators as
+register/edit (`label`, `category`, normalised non-placeholder `serial`, bounded `notes`); duplicate
+serials inside one file are refused case-insensitively. A row's `pc` cell matches an enrolled PC name
+(trimmed, case-insensitive); an unknown or ambiguous name is a row error rather than a guess. All rows
+are inserted in one transaction with one `assets.import` audit entry, so one bad row leaves the register
+unchanged, and `fleet.changed` (`assets`) is announced only after commit. An import creates new rows and
+never edits or assigns existing ones (D-081).
 
 ### 8.4 Sessions, the desk check and the disconnection policy (S10)
 

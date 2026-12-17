@@ -268,7 +268,19 @@ export const assetsSchema = z.object({
   total: z.number(),
   limit: z.number(),
   offset: z.number(),
+  // The row cap an export enforces. The screen warns with the server's own
+  // number so the two cannot drift apart.
+  export_limit: z.number(),
 });
+
+/** What one bulk import wrote. */
+export const assetImportResultSchema = z.object({
+  imported: z.number(),
+  assigned: z.number(),
+  with_serial: z.number(),
+});
+
+export type AssetImportResult = z.infer<typeof assetImportResultSchema>;
 
 export const deviceSchema = z.object({
   id: z.uuid(),

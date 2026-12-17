@@ -12,6 +12,7 @@ pub mod db;
 pub mod engine;
 pub mod error;
 pub mod extract;
+pub mod inventory_csv;
 pub mod live;
 pub mod paging;
 pub mod pki;

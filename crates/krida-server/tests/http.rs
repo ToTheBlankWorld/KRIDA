@@ -186,6 +186,53 @@ async fn send_with(
     (status, value, set_cookie)
 }
 
+/// Sends a raw body with a chosen content type, returning the status and any
+/// JSON error or result body.
+async fn send_raw_body(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    cookie: Option<&str>,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(content_type) = content_type {
+        builder = builder.header(header::CONTENT_TYPE, content_type);
+    }
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let request = builder.body(Body::from(body.to_vec())).expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value)
+}
+
+async fn send_csv(
+    app: &axum::Router,
+    uri: &str,
+    cookie: Option<&str>,
+    body: &str,
+) -> (StatusCode, Value) {
+    send_raw_body(
+        app,
+        "POST",
+        uri,
+        cookie,
+        Some("text/csv; charset=utf-8"),
+        body.as_bytes(),
+    )
+    .await
+}
+
 async fn owner_cookie(app: &axum::Router) -> String {
     let (status, _, cookie) = send(
         app,
@@ -2898,6 +2945,526 @@ async fn the_asset_register_is_audited_conflict_aware_and_permission_gated() {
             "the audit trail is missing {expected}: {actions:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_inventory_export_matches_the_filters_and_defuses_formula_cells() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, _, _) = enrol(&app, &cookie, "Export-Desk").await;
+
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({
+            "label": "=SUM(A1)",
+            "category": "keyboard",
+            "serial": " exp-01 ",
+            "notes": "-note",
+            "pc_id": pc_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({
+            "label": "Plain mouse",
+            "category": "mouse",
+            "notes": "desk \"A\", stock",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&cookie),
+        Some(json!({
+            "label": "Old hub",
+            "category": "hub",
+            "serial": "OLD-01",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let retired_id = body["id"].as_str().expect("hub id").to_owned();
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{retired_id}/retire"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The list reports the export cap so the screen can warn with the server's
+    // own number rather than a number the UI guessed.
+    let (status, body, _) = send(&app, "GET", "/api/v1/inventory", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["export_limit"], 20_000);
+
+    // A filtered export ignores paging and carries the same filters as the list.
+    let (status, headers, body) = raw_get_cookie(
+        &app,
+        "/api/v1/inventory/export?category=keyboard&limit=1&offset=10",
+        &cookie,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .expect("content type")
+            .starts_with("text/csv"),
+        "{headers:?}"
+    );
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .expect("disposition")
+            .starts_with("attachment; filename=\"krida-inventory-"),
+        "{headers:?}"
+    );
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.len(), 2, "header and the one filtered row: {body}");
+    assert_eq!(
+        lines[0],
+        "label,category,serial,notes,state,pc,observation,registered_at"
+    );
+    assert!(
+        lines[1].starts_with("'=SUM(A1),keyboard,EXP-01,'-note,assigned,Export-Desk,missing,"),
+        "formula-leading cells must be defused: {}",
+        lines[1]
+    );
+
+    // A full export is ordered by label and includes retired and unassigned rows.
+    let (status, _, body) =
+        raw_get_cookie(&app, "/api/v1/inventory/export?limit=1&offset=1", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(
+        lines.len(),
+        4,
+        "header plus all three units, regardless of paging: {body}"
+    );
+    assert!(
+        lines[2].starts_with("Old hub,hub,OLD-01,,retired,,retired,"),
+        "{}",
+        lines[2]
+    );
+    assert!(
+        lines[3]
+            .starts_with("Plain mouse,mouse,,\"desk \"\"A\"\", stock\",in_stock,,unobservable,"),
+        "{}",
+        lines[3]
+    );
+
+    // Both exports are recorded; the filtered one records its filter as well.
+    let entries: Vec<(i64, bool)> = sqlx::query_as(
+        "SELECT (metadata->>'rows')::bigint, (metadata->>'truncated')::boolean \
+         FROM audit_log WHERE action = 'assets.export'",
+    )
+    .fetch_all(&harness.pool)
+    .await
+    .expect("asset export audits");
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries.contains(&(1, false)), "{entries:?}");
+    assert!(entries.contains(&(3, false)), "{entries:?}");
+    let filtered_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log \
+         WHERE action = 'assets.export' AND metadata->>'category' = 'keyboard'",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("filtered audit");
+    assert_eq!(filtered_audits, 1);
+
+    // Bad list filters are refused identically rather than silently ignored.
+    let (status, body, _) = send(
+        &app,
+        "GET",
+        "/api/v1/inventory/export?sort=password",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_sort");
+
+    // Exporting needs permission to take a copy, not just permission to look.
+    let viewer = login_as(&harness, &app, "viewer-export@krida.local", Role::Viewer).await;
+    let technician = login_as(&harness, &app, "tech-export@krida.local", Role::Technician).await;
+    let manager = login_as(&harness, &app, "manager-export@krida.local", Role::Manager).await;
+    for (role, cookie) in [("viewer", &viewer), ("technician", &technician)] {
+        let (status, _, body) = raw_get_cookie(&app, "/api/v1/inventory/export", cookie).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{role}: {body}");
+    }
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/inventory/export", &manager).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_inventory_export_past_the_cap_is_marked_truncated() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+
+    sqlx::query(
+        "INSERT INTO assets (id, label, category, state) \
+         SELECT gen_random_uuid(), 'Unit ' || g, 'mouse', 'in_stock' \
+         FROM generate_series(1, 20001) AS g",
+    )
+    .execute(&harness.pool)
+    .await
+    .expect("seed assets past the export cap");
+
+    let (status, _, body) = raw_get_cookie(&app, "/api/v1/inventory/export", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(
+        lines.len(),
+        20_002,
+        "header + 20 000 rows + one truncation marker"
+    );
+    assert!(
+        lines[20_001].starts_with("# TRUNCATED,"),
+        "the final row must say the file is truncated: {}",
+        lines[20_001]
+    );
+    assert_eq!(lines[20_001].split(',').count(), 8);
+
+    let (rows, truncated): (i64, bool) = sqlx::query_as(
+        "SELECT (metadata->>'rows')::bigint, (metadata->>'truncated')::boolean \
+         FROM audit_log WHERE action = 'assets.export' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("assets.export audit entry");
+    assert_eq!(rows, 20_000);
+    assert!(truncated);
+}
+
+#[tokio::test]
+async fn inventory_import_is_validated_atomic_and_permission_gated() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let owner = owner_cookie(&app).await;
+    let technician = login_as(&harness, &app, "tech-import@krida.local", Role::Technician).await;
+    let viewer = login_as(&harness, &app, "viewer-import@krida.local", Role::Viewer).await;
+
+    let (_pc_id, _, _) = enrol(&app, &owner, "Imp-Desk").await;
+    // Two PCs sharing a name make a `pc` cell ambiguous rather than a guess.
+    enrol(&app, &owner, "Twin-Desk").await;
+    enrol(&app, &owner, "Twin-Desk").await;
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inventory",
+        Some(&owner),
+        Some(json!({
+            "label": "Live unit",
+            "category": "keyboard",
+            "serial": "LIVE-1",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The template is available to anyone who may import, and to nobody else.
+    let (status, _, body) =
+        raw_get_cookie(&app, "/api/v1/inventory/import-template", &viewer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, headers, template) =
+        raw_get_cookie(&app, "/api/v1/inventory/import-template", &technician).await;
+    assert_eq!(status, StatusCode::OK, "{template}");
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .expect("content type")
+            .starts_with("text/csv"),
+        "{headers:?}"
+    );
+    assert_eq!(template, "label,category,serial,notes,pc\n");
+
+    let valid = "label,category,serial,notes,pc\nKB-T,keyboard,KB-T,\n";
+    let (status, body) = send_csv(&app, "/api/v1/inventory/import", Some(&viewer), valid).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = send_raw_body(
+        &app,
+        "POST",
+        "/api/v1/inventory/import",
+        Some(&technician),
+        Some("application/json"),
+        valid.as_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_content_type");
+    let (status, body) = send_raw_body(
+        &app,
+        "POST",
+        "/api/v1/inventory/import",
+        Some(&technician),
+        None,
+        valid.as_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_content_type");
+    let (status, body) = send_raw_body(
+        &app,
+        "POST",
+        "/api/v1/inventory/import",
+        Some(&technician),
+        Some("text/csv"),
+        b"label,category\n\xff,keyboard\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_import");
+
+    // Malformed CSV, bad headers and empty files fail with specific messages.
+    let (status, body) = send_csv(
+        &app,
+        "/api/v1/inventory/import",
+        Some(&technician),
+        "label,category\n\"unclosed,keyboard\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_import");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("row 2"),
+        "{body}"
+    );
+
+    let (status, body) = send_csv(
+        &app,
+        "/api/v1/inventory/import",
+        Some(&technician),
+        "label,category,state\nKB,keyboard,in_stock\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Unknown column \"state\""),
+        "{body}"
+    );
+
+    let (status, body) = send_csv(
+        &app,
+        "/api/v1/inventory/import",
+        Some(&technician),
+        "label,category\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_import");
+
+    let mut too_many = String::from("label,category\n");
+    for n in 0..=1000 {
+        too_many.push_str(&format!("Bulk {n},mouse\n"));
+    }
+    let (status, body) = send_csv(
+        &app,
+        "/api/v1/inventory/import",
+        Some(&technician),
+        &too_many,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "too_many_rows");
+
+    let assets_count = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM assets")
+            .fetch_one(&pool)
+            .await
+            .expect("asset count")
+    };
+    assert_eq!(assets_count(harness.pool.clone()).await, 1);
+
+    // A valid file imports every row and reports what it wrote.
+    let csv = concat!(
+        "\u{feff}label,category,serial,notes,pc\r\n",
+        "\"KB, 01\",keyboard,kb-01,\"line1\nline2\",imp-desk\r\n",
+        "\r\n",
+        "MS-01,mouse,,,IMP-DESK\r\n",
+        "Spare hub,hub,HUB-01,,\r\n",
+    );
+    let (status, body) = send_csv(&app, "/api/v1/inventory/import", Some(&technician), csv).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["imported"], 3, "{body}");
+    assert_eq!(body["assigned"], 2, "{body}");
+    assert_eq!(body["with_serial"], 2, "{body}");
+
+    let row: (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT a.label, a.category, a.serial, a.notes, a.state, p.name \
+             FROM assets a LEFT JOIN pcs p ON p.id = a.pc_id WHERE a.label = 'KB, 01'",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("imported keyboard");
+    assert_eq!(
+        row,
+        (
+            "KB, 01".to_owned(),
+            "keyboard".to_owned(),
+            Some("KB-01".to_owned()),
+            Some("line1\nline2".to_owned()),
+            "assigned".to_owned(),
+            Some("Imp-Desk".to_owned()),
+        )
+    );
+    let spare: (String, Option<String>) =
+        sqlx::query_as("SELECT state, pc_id::text FROM assets WHERE label = 'Spare hub'")
+            .fetch_one(&harness.pool)
+            .await
+            .expect("imported hub");
+    assert_eq!(spare, ("in_stock".to_owned(), None));
+    let attributed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM assets a JOIN users u ON u.id = a.created_by \
+         WHERE u.email = 'tech-import@krida.local'",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("import attribution");
+    assert_eq!(
+        attributed, 3,
+        "rows belong to the operator who imported them"
+    );
+    let (email, imported, assigned, with_serial): (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT u.email, (al.metadata->>'imported')::bigint, \
+                (al.metadata->>'assigned')::bigint, (al.metadata->>'with_serial')::bigint \
+         FROM audit_log al JOIN users u ON u.id = al.actor_user_id \
+         WHERE al.action = 'assets.import' ORDER BY al.created_at DESC LIMIT 1",
+    )
+    .fetch_one(&harness.pool)
+    .await
+    .expect("import audit");
+    assert_eq!(
+        (email.as_str(), imported, assigned, with_serial),
+        ("tech-import@krida.local", 3, 2, 2)
+    );
+
+    // Row-level failures name the row, write nothing and write no audit entry.
+    let before = assets_count(harness.pool.clone()).await;
+    let last_audit: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM audit_log WHERE action = 'assets.import' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_optional(&harness.pool)
+    .await
+    .expect("last import audit");
+    for (csv, expected) in [
+        (
+            "label,category,serial,pc\nBad PC,keyboard,NEW-PC,No-Such-PC\n",
+            "row 2: no PC named",
+        ),
+        (
+            "label,category,serial,pc\nTwin,keyboard,NEW-TWIN,twin-desk\n",
+            "matches 2 PCs",
+        ),
+        (
+            "label,category,serial\nConflict,keyboard,live-1\n",
+            "already registered",
+        ),
+        (
+            "label,category,serial\nDup 1,keyboard,DUP-1\nDup 2,keyboard,dup-1\n",
+            "first on row 2",
+        ),
+        (
+            "label,category,serial\nGood,keyboard,GOOD-1\nBad,teapot,BAD-1\n",
+            "row 3",
+        ),
+        (
+            "label,category,serial,pc\nGood,keyboard,GOOD-2,No-Such-PC\nAlso,keyboard,GOOD-3,\n",
+            "row 2: no PC named",
+        ),
+    ] {
+        let (status, body) =
+            send_csv(&app, "/api/v1/inventory/import", Some(&technician), csv).await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{csv} -> {body}");
+        assert_eq!(body["code"], "invalid_import", "{csv} -> {body}");
+        assert!(message.contains(expected), "{csv} -> {body}");
+    }
+    assert_eq!(
+        assets_count(harness.pool.clone()).await,
+        before,
+        "a rejected import must not leave a partial batch behind"
+    );
+    let last_audit_after: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM audit_log WHERE action = 'assets.import' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_optional(&harness.pool)
+    .await
+    .expect("last import audit");
+    assert_eq!(last_audit_after, last_audit);
+
+    // A retired unit releases its serial for a replacement in a later import.
+    let hub_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM assets WHERE label = 'Spare hub'")
+        .fetch_one(&harness.pool)
+        .await
+        .expect("hub id");
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &format!("/api/v1/inventory/{hub_id}/retire"),
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send_csv(
+        &app,
+        "/api/v1/inventory/import",
+        Some(&technician),
+        "label,category,serial\nReplacement hub,hub,hub-01\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["imported"], 1, "{body}");
+    let hub_count: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE serial = 'HUB-01'")
+        .fetch_one(&harness.pool)
+        .await
+        .expect("hub serial history");
+    assert_eq!(
+        hub_count, 2,
+        "the retired row is kept beside the replacement"
+    );
 }
 
 #[tokio::test]

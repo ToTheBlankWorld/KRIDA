@@ -52,7 +52,7 @@ SQL inserts.
 | Inventory | Register dialog |
 | :---: | :---: |
 | <img src="docs/screenshots/inventory-dark.webp" alt="Inventory register of venue peripherals with state, observation, assigned PC and serial" width="100%"> | <img src="docs/screenshots/register-dialog-dark.webp" alt="Register a peripheral dialog with label, category, serial, notes and PC assignment" width="100%"> |
-| **Inventory** — owned equipment, in-place/missing observation and assignment to PCs. | **Register dialog** — accessible modal form with focus handling and validation. |
+| **Inventory** — owned equipment, in-place/missing observation and assignment to PCs, with CSV import and filtered export. | **Register dialog** — accessible modal form with focus handling and validation. |
 
 | Events | Audit |
 | :---: | :---: |
@@ -156,9 +156,9 @@ control-room** identity while preserving the business rules of every screen.
 | Assistive technology (NVDA/TalkBack) | **Not tested** | Screen-reader pass remains a documented open item |
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
-Static UI test suite: **16 files, 155 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check`: JavaScript **207.8 KiB** (budget 210 KiB), CSS
-**9.7 KiB** (budget 20 KiB), entry chunk **166.0 KiB** (budget 180 KiB).
+Static UI test suite: **17 files, 163 tests passed** (`pnpm test`). Production build
+budgets measured by `pnpm bundle:check`: JavaScript **209.6 KiB** (budget 210 KiB), CSS
+**9.9 KiB** (budget 20 KiB), entry chunk **166.2 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
 
@@ -188,9 +188,14 @@ budgets measured by `pnpm bundle:check`: JavaScript **207.8 KiB** (budget 210 Ki
 - Alert rules now have separate severities for outside and during a customer session
   (D-077): the settings table shows both columns and the rule dialog edits both, while the
   server chooses from the PC's live session and records it on the alert.
+- Inventory now has bulk CSV entry: an **Import CSV** dialog (strict UTF-8, all-or-nothing
+  batch of up to 1 000 rows, optional PC assignment by name, template download) and a
+  formula-guarded **Export CSV** of the current filter capped at 20 000 rows with a
+  `# TRUNCATED` marker (D-081). Both are server-authorised: import/template need
+  `manage_devices`, export needs `export_data` plus `view_fleet`.
 - The refresh itself added no product capability, hidden monitoring or client-side
   authorisation; the separate administration scope is the only new capability and is fully
-  server-authoritative. Static suite is now 16 files and 155 tests.
+  server-authoritative. Static suite is now 17 files and 163 tests.
 
 ---
 
@@ -265,8 +270,9 @@ Stages 00–15 are complete: agents detect and report peripherals over pinned TL
 server turns events into governed alerts with an editable rule set; the dashboard lists
 the fleet, works the alert queue, reads the raw event log and audit trail, and receives
 new alerts live without reloading. The venue can register, assign, retire and reconcile
-owned peripherals against what PCs actually report; read CPU, memory and disk history
-with honest gaps; export filtered CSV; and run customer sessions with equipment checks
+owned peripherals against what PCs actually report, import stock from CSV in one all-or-nothing batch and
+export the filtered register, read CPU, memory and disk history
+with honest gaps; export filtered history CSV; and run customer sessions with equipment checks
 and an opt-in disconnection policy that warns and then escalates when a rented machine
 stops reporting. Each stage was verified with functional, security, recovery,
 performance and regression tests; the authoritative record is

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { segments } from "../healthChart";
 import {
   alertRuleSchema,
+  assetImportResultSchema,
+  assetsSchema,
   auditSchema,
   customerSessionSchema,
   enrollmentTokensSchema,
@@ -291,6 +293,30 @@ describe("session contract", () => {
     const withoutSession: Partial<typeof rule> = { ...rule };
     delete withoutSession.session_severity;
     expect(() => alertRuleSchema.parse(withoutSession)).toThrow();
+  });
+});
+
+describe("inventory contract", () => {
+  it("parses the export cap and what an import wrote", () => {
+    const list = assetsSchema.parse({
+      assets: [],
+      total: 0,
+      limit: 25,
+      offset: 0,
+      export_limit: 20000,
+    });
+    expect(list.export_limit).toBe(20000);
+    expect(assetImportResultSchema.parse({ imported: 3, assigned: 2, with_serial: 1 })).toEqual({
+      imported: 3,
+      assigned: 2,
+      with_serial: 1,
+    });
+  });
+
+  it("refuses a list envelope that does not say where exports stop", () => {
+    expect(
+      assetsSchema.safeParse({ assets: [], total: 0, limit: 25, offset: 0 }).success,
+    ).toBe(false);
   });
 });
 

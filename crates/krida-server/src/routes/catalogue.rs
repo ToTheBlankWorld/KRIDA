@@ -235,6 +235,23 @@ pub const ROUTES: &[Route] = &[
         path: "/api/v1/inventory",
         access: Access::Permissions(MANAGE_DEVICES),
     },
+    // Static inventory paths precede `/inventory/{id}` so `access_for` matches
+    // the export and import rules rather than the item read rule.
+    Route {
+        method: Method::GET,
+        path: "/api/v1/inventory/export",
+        access: Access::Permissions(EXPORT),
+    },
+    Route {
+        method: Method::GET,
+        path: "/api/v1/inventory/import-template",
+        access: Access::Permissions(MANAGE_DEVICES),
+    },
+    Route {
+        method: Method::POST,
+        path: "/api/v1/inventory/import",
+        access: Access::Permissions(MANAGE_DEVICES),
+    },
     Route {
         method: Method::GET,
         path: "/api/v1/inventory/{id}",
@@ -469,6 +486,20 @@ mod tests {
                 "/api/v1/alerts/00000000-0000-7000-8000-000000000000/resolve"
             ),
             Some(Access::Permissions(ACKNOWLEDGE))
+        );
+        assert_eq!(
+            access_for(&method, "/api/v1/inventory/export"),
+            Some(Access::Permissions(EXPORT)),
+            "a static route must win over /inventory/{{id}}"
+        );
+        assert_eq!(
+            access_for(&Method::POST, "/api/v1/inventory/import"),
+            Some(Access::Permissions(MANAGE_DEVICES))
+        );
+        assert_eq!(
+            access_for(&method, "/api/v1/inventory/import-template"),
+            Some(Access::Permissions(MANAGE_DEVICES)),
+            "a static route must win over /inventory/{{id}}"
         );
         assert_eq!(access_for(&method, "/healthz"), Some(Access::Anonymous));
     }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, PackagePlus, Package, X } from "lucide-react";
+import { Download, MoreHorizontal, PackagePlus, Package, Upload, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "../lib/toast";
@@ -8,9 +8,10 @@ import { PageHeader } from "../components/PageHeader";
 import { AssetStateBadge, ObservationBadge } from "../components/inventory/badges";
 import { AssetDialog } from "../components/inventory/AssetDialog";
 import { AssignDialog } from "../components/inventory/AssignDialog";
+import { ImportDialog } from "../components/inventory/ImportDialog";
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
-import { api, ApiRequestError } from "../lib/api/client";
+import { api, ApiRequestError, inventoryExportPath } from "../lib/api/client";
 import type { InventoryFilters, AssetSort } from "../lib/api/client";
 import type { Asset, AssetState, DeviceCategory } from "../lib/api/schemas";
 import { DEVICE_CATEGORIES } from "../lib/api/schemas";
@@ -65,6 +66,7 @@ export function InventoryPage() {
   const { params, get, set } = useUrlFilters();
 
   const canManage = can("manage_devices");
+  const canExport = can("export_data");
 
   const search = get("q");
   const category = categoryOrAll(get("category"));
@@ -92,6 +94,7 @@ export function InventoryPage() {
   });
 
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
   const [assigning, setAssigning] = useState<Asset | null>(null);
   const [retiring, setRetiring] = useState<Asset | null>(null);
@@ -124,12 +127,28 @@ export function InventoryPage() {
         title="Inventory"
         description="Equipment the venue owns, and where the fleet says it is. A serial number is what lets the register match a unit across machines."
         actions={
-          canManage ? (
-            <Button size="sm" onClick={() => setRegisterOpen(true)}>
-              <PackagePlus className="size-3.5" aria-hidden="true" />
-              Register
-            </Button>
-          ) : undefined
+          <>
+            {canExport && (
+              <Button asChild variant="secondary" size="sm">
+                <a href={inventoryExportPath(filters)} download>
+                  <Download className="size-3.5" aria-hidden="true" />
+                  Export CSV
+                </a>
+              </Button>
+            )}
+            {canManage && (
+              <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)}>
+                <Upload className="size-3.5" aria-hidden="true" />
+                Import CSV
+              </Button>
+            )}
+            {canManage && (
+              <Button size="sm" onClick={() => setRegisterOpen(true)}>
+                <PackagePlus className="size-3.5" aria-hidden="true" />
+                Register
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -192,6 +211,16 @@ export function InventoryPage() {
           </span>
         )}
       </FilterBar>
+
+      {assets.data !== undefined &&
+        canExport &&
+        assets.data.total > assets.data.export_limit && (
+          <p className="mb-3 text-xs text-warning" role="status">
+            This filter matches {assets.data.total.toLocaleString()} units. The CSV export stops at{" "}
+            {assets.data.export_limit.toLocaleString()} rows and marks a shortened file with a
+            TRUNCATED row, so narrow the filters before exporting.
+          </p>
+        )}
 
       {assets.isPending ? (
         <LoadingState label="Loading the inventory" />
@@ -401,6 +430,14 @@ export function InventoryPage() {
             noun="units"
           />
         </div>
+      )}
+
+      {importOpen && (
+        <ImportDialog
+          onOpenChange={(open) => {
+            if (!open) setImportOpen(false);
+          }}
+        />
       )}
 
       {registerOpen && (

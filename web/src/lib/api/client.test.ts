@@ -198,4 +198,32 @@ describe("api client", () => {
       }),
     ).rejects.toMatchObject({ status: 409, code: "email_taken" });
   });
+
+  it("sends a CSV import as text/csv and returns the validated summary", async () => {
+    const fetchMock = stubFetch(() =>
+      respond(200, { imported: 3, assigned: 2, with_serial: 2 }),
+    );
+    const result = await api.importInventory("label,category\nKB-01,keyboard\n");
+    expect(result).toEqual({ imported: 3, assigned: 2, with_serial: 2 });
+    const [input, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(input).toBe("/api/v1/inventory/import");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe("label,category\nKB-01,keyboard\n");
+    const headers = new Headers(init.headers);
+    expect(headers.get("Content-Type")).toBe("text/csv; charset=utf-8");
+  });
+
+  it("passes an import row error back to the dialog", async () => {
+    stubFetch(() =>
+      respond(400, {
+        code: "invalid_import",
+        message: "The import could not be saved: row 2: Unknown peripheral category.",
+      }),
+    );
+    await expect(api.importInventory("label,category\nKB,teapot\n")).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_import",
+      message: "The import could not be saved: row 2: Unknown peripheral category.",
+    });
+  });
 });

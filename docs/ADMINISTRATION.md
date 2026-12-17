@@ -21,7 +21,7 @@ navigation that a role cannot use. There is no client-side authorisation.
 | `manage_users` | yes | no | no | no | Create and deactivate operator accounts |
 | `manage_settings` | yes | no | no | no | Edit alert rules and the disconnection policy |
 | `view_audit` | yes | yes | no | no | Read the audit trail |
-| `export_data` | yes | yes | no | no | Export events and audit CSV |
+| `export_data` | yes | yes | no | no | Export events, audit and inventory CSV |
 | `manage_sessions` | yes | yes | yes | no | Start, extend and end customer sessions |
 
 Practical role guidance:
@@ -50,7 +50,7 @@ The dashboard navigation is derived from your role:
 | Alerts | `/alerts` | Alert queue with filters, detail drawer, acknowledge/resolve with a reason |
 | Sessions | `/sessions` | Customer rental board, start/extend/end, desk check, session alerts |
 | Fleet | `/pcs` | PC list, search/filter/sort, PC detail (health, devices, register, session) |
-| Inventory | `/inventory` | Asset register: register, assign, unassign, retire, restore, reconcile |
+| Inventory | `/inventory` | Asset register: register, assign, unassign, retire, restore, reconcile, CSV import and export |
 | Events | `/events` | Searchable event history with raw payload drawer and CSV export (role-gated) |
 | Audit | `/audit` | Audit trail with filters, date range and CSV export (manager/owner only) |
 | Settings | `/settings` | Disconnection policy and alert rules; editing owner-only |
@@ -281,6 +281,31 @@ unit cannot be assigned until restored. `attention=true` surfaces units needing 
 what agents report. The desk check for sessions is derived from the register at session start; it cannot
 be posted or forged by the API.
 
+**Bulk import.** Operators with `manage_devices` can use **Import CSV** to add stock from a file. Download
+the template first (or create a UTF-8 CSV with a header) using the columns `label`, `category`, `serial`,
+`notes` and `pc`. Only `label` and `category` are required; `serial`, `notes` and `pc` may be left blank.
+Category values are the same twelve codes the register accepts (`mouse`, `keyboard`, `headset`,
+`controller`, `webcam`, `storage`, `printer`, `network_adapter`, `audio`, `hub`, `receiver`, `other`).
+A non-blank `pc` cell must match exactly one enrolled PC's name, ignoring case and surrounding spaces;
+leave it blank to import the unit into stock and assign it later. A file may hold at most 1 000 data rows
+and 512 KiB of UTF-8 text; commas, quotes and line breaks inside a field must follow normal CSV quoting
+(RFC 4180), and Excel's UTF-8 BOM and CRLF line endings are accepted.
+
+An import only **adds** new units. It never edits, assigns or retires an existing row, and an export is
+not a valid file to feed back in: the export carries derived columns (`state`, `observation`,
+`registered_at`) that import refuses, and it formula-guards values with a leading quote. Every row is
+checked before anything is saved — field rules, duplicate serials inside the file, serials already held
+by live units, and PC names. One bad row rejects the whole batch with messages naming the row. A retired
+unit's serial is free for a replacement, and the retired row is kept. A successful import writes one
+`assets.import` audit entry with the imported, assigned and serial-bearing counts.
+
+**Export CSV.** Managers and owners (`export_data`, `view_fleet`) can use **Export CSV** to download the
+current filter and sort, ignoring the current page. The file has the columns
+`label,category,serial,notes,state,pc,observation,registered_at` and is audited as `assets.export` with
+the filter metadata. At most 20 000 rows are written; when more units match, the screen warns before the
+download and the file ends with a `# TRUNCATED` row. Cells that begin with `=`, `+`, `-`, `@`, a tab or
+a carriage return are prefixed with a single quote so a spreadsheet does not treat them as formulas.
+
 ### 5.4 Sessions
 
 Use **Sessions** to start a rental (customer label, minutes or open-ended, optional note), extend or end
@@ -302,9 +327,9 @@ when a PC stopped reporting; health samples default to 90 days.
 
 **Audit** (managers/owners; `view_audit`) is the primary forensic record. `audit_log` rejects `UPDATE`
 and `DELETE` at the database level. Login, logout, operator creation/deactivation, password changes,
-token creation, PC revocation, inventory mutations, alert actions, rule/policy changes and exports are
-recorded with actor, target, metadata and timestamp (query strings are never logged). Audit export is
-audited too.
+token creation, PC revocation, inventory mutations and imports/exports, alert actions, rule/policy
+changes and exports are recorded with actor, target, metadata and timestamp (query strings are never
+logged). Audit export is audited too.
 
 ---
 

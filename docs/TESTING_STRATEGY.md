@@ -1159,6 +1159,54 @@ wire format remains a hand-written helper whose tests are the contract; PostgreS
 the Docker container over loopback. `cargo audit` and the advisory count are a snapshot of the gate
 run; the existing ignored measurement tests remain ignored.
 
+### 6.14 Inventory bulk import and export verification (post-1.0.0)
+
+**Method.** The asset register gained a filtered CSV export, a header-only template and an atomic CSV
+import (D-081). The parser and validators live in `crates/krida-server/src/inventory_csv.rs` and share
+the register's field rules; the transaction and audit write live in `crates/krida-server/src/assets.rs`;
+the HTTP surface and `CsvBody` extractor live in `crates/krida-server/src/routes/assets.rs` and
+`extract.rs`.
+
+1. **Parser and validator unit tests.** `inventory_csv` tests cover RFC 4180 quoting, doubled quotes,
+   embedded commas and line breaks, BOM and CRLF handling, blank-row skipping and logical row numbers,
+   header trimming/case-folding, unknown/duplicate/blank/missing headers, wrong column counts, stray
+   quotes, NULs, the 1 000-row boundary (`1 000` accepted, `1 001` refused with `too_many_rows`),
+   shared label/category/serial/notes rules, placeholder serial rejection, case-insensitive duplicate
+   serials inside one file and aggregation of row-numbered problems with the 20-problem display cap.
+   `extract` tests cover `text/csv` with parameters, missing/wrong content type, non-UTF-8 bytes and
+   the raw-byte pass-through.
+2. **HTTP export tests.** `the_inventory_export_matches_the_filters_and_defuses_formula_cells` creates
+   assigned, unassigned and retired units, asserts `export_limit = 20000` on the list envelope, checks
+   the 8-column header, filename, filtering, sort-independent full export, ignored paging (`limit=1`),
+   formula guarding for hostile labels/notes and RFC 4180 escaping, both `assets.export` audit records
+   with their filter metadata, `invalid_sort`, and the permission split (Viewer/Technician `403`,
+   Manager `200`). `an_inventory_export_past_the_cap_is_marked_truncated` seeds 20 001 units directly
+   in PostgreSQL and asserts 20 000 rows plus an 8-column `# TRUNCATED` row and the audit's
+   `rows = 20000`, `truncated = true`.
+3. **HTTP import tests.** `inventory_import_is_validated_atomic_and_permission_gated` covers the
+   template permission and exact header, Viewer refusal, wrong/missing content type, invalid UTF-8,
+   malformed CSV with row number, unknown header, header-only file and 1 001 rows; then a valid file
+   with BOM, CRLF, a quoted comma label, a multiline note, blank rows, mixed-case serial and PC names
+   and an optional-column row, asserting counts, stored rows, `in_stock` state, operator attribution and
+   one `assets.import` audit. It then feeds six invalid batches (unknown PC, ambiguous duplicate PC
+   name, live serial collision, duplicate serial in file, row validation error mixed with a valid row,
+   later-row PC error) and asserts the asset count and latest import audit id do not move. Finally it
+   retires a unit, imports a replacement with the same serial in a different case and asserts both rows
+   remain. The route catalogue test pins static-path precedence over `/inventory/{id}`, and the
+   whole-route access matrix reaches the import handler for permitted roles.
+4. **Dashboard tests.** `schemas.test.ts` pins the list envelope's `export_limit` and the import result
+   shape; `contract.test.ts` pins the import endpoint contract, the export path's filter parameters
+   (dropping `limit`/`offset`) and the template path; `client.test.ts` asserts the raw CSV body is sent
+   unchanged as `text/csv` and a row error reaches the dialog; `ImportDialog.test.tsx` drives file
+   selection, upload, success close, server error display and rejection of invalid UTF-8 bytes.
+   `pnpm typecheck`, `lint`, `test`, `build` and `bundle:check` run against the final tree.
+
+**Limitations.** Integration tests run on the debug build against PostgreSQL 16 in Docker over
+loopback. No browser-driven import or export download was run in this scope; the dialog tests use a
+mocked API client and jsdom. The 20 000-row export latency under concurrent load and large-file UI
+responsiveness remain **Not tested**. The import parser caps input at 1 000 rows and 512 KiB by product
+design; bulk migration beyond that is not supported.
+
 ---
 
 ## 7. Test data

@@ -4,6 +4,7 @@ import {
   alertDetailSchema,
   alertRulesSchema,
   alertsSchema,
+  assetImportResultSchema,
   assetSchema,
   assetsSchema,
   auditSchema,
@@ -30,6 +31,7 @@ import {
 } from "./schemas";
 import type {
   AlertState,
+  AssetImportResult,
   AssetState,
   DeviceCategory,
   HealthRange,
@@ -302,6 +304,20 @@ function auditQuery(filters: AuditFilters): string {
   });
 }
 
+function inventoryQuery(filters: InventoryFilters): string {
+  return queryString({
+    q: filters.q,
+    category: filterValue(filters.category),
+    state: filterValue(filters.state),
+    pc_id: filters.pcId,
+    attention: filters.attention === true ? "true" : undefined,
+    sort: filters.sort,
+    dir: filters.dir,
+    limit: filters.limit,
+    offset: filters.offset,
+  });
+}
+
 /**
  * Where the browser downloads an export from.
  *
@@ -325,6 +341,20 @@ export function auditExportPath(filters: AuditFilters = {}): string {
     limit: undefined,
     offset: undefined,
   })}`;
+}
+
+/** The inventory export's address, with the screen's filters but not its page. */
+export function inventoryExportPath(filters: InventoryFilters = {}): string {
+  return `${API_BASE}/inventory/export${inventoryQuery({
+    ...filters,
+    limit: undefined,
+    offset: undefined,
+  })}`;
+}
+
+/** The blank CSV template an operator downloads before an import. */
+export function inventoryTemplatePath(): string {
+  return `${API_BASE}/inventory/import-template`;
 }
 
 /** Drops an `all` sentinel so the parameter is simply absent. */
@@ -454,20 +484,20 @@ export const api = {
     request(`/pcs/${encodeURIComponent(id)}`, pcDetailSchema),
 
   inventory: (filters: InventoryFilters = {}): Promise<z.infer<typeof assetsSchema>> =>
-    request(
-      `/inventory${queryString({
-        q: filters.q,
-        category: filterValue(filters.category),
-        state: filterValue(filters.state),
-        pc_id: filters.pcId,
-        attention: filters.attention === true ? "true" : undefined,
-        sort: filters.sort,
-        dir: filters.dir,
-        limit: filters.limit,
-        offset: filters.offset,
-      })}`,
-      assetsSchema,
-    ),
+    request(`/inventory${inventoryQuery(filters)}`, assetsSchema),
+
+  /**
+   * Imports a CSV file as new peripherals.
+   *
+   * The body is sent as `text/csv` rather than JSON. The explicit header wins
+   * over the client's default so the server's content-type check accepts it.
+   */
+  importInventory: (csv: string): Promise<AssetImportResult> =>
+    request("/inventory/import", assetImportResultSchema, {
+      method: "POST",
+      body: csv,
+      headers: { "Content-Type": "text/csv; charset=utf-8" },
+    }),
 
   registerAsset: (input: RegisterAssetInput): Promise<z.infer<typeof assetSchema>> =>
     request("/inventory", assetSchema, {

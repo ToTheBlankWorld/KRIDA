@@ -781,6 +781,18 @@ impl AssetSort {
         }
     }
 
+    /// The canonical wire code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Label => "label",
+            Self::Category => "category",
+            Self::State => "state",
+            Self::Assigned => "assigned",
+            Self::Registered => "registered",
+        }
+    }
+
     /// The `ORDER BY` tail for this column and direction.
     const fn order_by(self, descending: bool) -> &'static str {
         match self {
@@ -1004,6 +1016,10 @@ pub struct NewAsset<'a> {
     pub created_by: Option<UserId>,
 }
 
+const INSERT_ASSET_SQL: &str = "INSERT INTO assets (id, label, category, serial, state, pc_id, assigned_at, notes, created_by) \
+     VALUES ($1, $2, $3, $4, $5, $6, \
+             CASE WHEN $6::uuid IS NULL THEN NULL ELSE now() END, $7, $8)";
+
 /// Registers an asset, optionally assigning it to a PC in the same statement.
 ///
 /// Registration and initial assignment must not be two statements: a failure
@@ -1022,23 +1038,52 @@ pub async fn insert_asset(pool: &PgPool, new: &NewAsset<'_>) -> anyhow::Result<A
     } else {
         "in_stock"
     };
-    sqlx::query(
-        "INSERT INTO assets (id, label, category, serial, state, pc_id, assigned_at, notes, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, \
-                 CASE WHEN $6::uuid IS NULL THEN NULL ELSE now() END, $7, $8)",
-    )
-    .bind(id.as_uuid())
-    .bind(new.label)
-    .bind(new.category)
-    .bind(new.serial)
-    .bind(state)
-    .bind(new.pc_id.map(PcId::as_uuid))
-    .bind(new.notes)
-    .bind(new.created_by.map(UserId::as_uuid))
-    .execute(pool)
-    .await?;
+    sqlx::query(INSERT_ASSET_SQL)
+        .bind(id.as_uuid())
+        .bind(new.label)
+        .bind(new.category)
+        .bind(new.serial)
+        .bind(state)
+        .bind(new.pc_id.map(PcId::as_uuid))
+        .bind(new.notes)
+        .bind(new.created_by.map(UserId::as_uuid))
+        .execute(pool)
+        .await?;
     Ok(id)
 }
+
+/// Registers an asset inside the caller's transaction.
+///
+/// Used by the bulk importer so a failure on a later row rolls back every row
+/// inserted before it. The statement is the same as [`insert_asset`].
+pub async fn insert_asset_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    new: &NewAsset<'_>,
+) -> anyhow::Result<AssetId> {
+    let id = AssetId::new();
+    let state = if new.pc_id.is_some() {
+        "assigned"
+    } else {
+        "in_stock"
+    };
+    sqlx::query(INSERT_ASSET_SQL)
+        .bind(id.as_uuid())
+        .bind(new.label)
+        .bind(new.category)
+        .bind(new.serial)
+        .bind(state)
+        .bind(new.pc_id.map(PcId::as_uuid))
+        .bind(new.notes)
+        .bind(new.created_by.map(UserId::as_uuid))
+        .execute(&mut **tx)
+        .await?;
+    Ok(id)
+}
+
+const SERIAL_IN_USE_SQL: &str = "SELECT 1 AS present FROM assets \
+     WHERE serial IS NOT NULL AND state <> 'retired' AND lower(serial) = lower($1) \
+       AND ($2::uuid IS NULL OR id <> $2) \
+     LIMIT 1";
 
 /// Whether a live asset already carries this serial.
 pub async fn serial_in_use(
@@ -1046,16 +1091,25 @@ pub async fn serial_in_use(
     serial: &str,
     except: Option<AssetId>,
 ) -> anyhow::Result<bool> {
-    let row = sqlx::query(
-        "SELECT 1 AS present FROM assets \
-         WHERE serial IS NOT NULL AND state <> 'retired' AND lower(serial) = lower($1) \
-           AND ($2::uuid IS NULL OR id <> $2) \
-         LIMIT 1",
-    )
-    .bind(serial)
-    .bind(except.map(AssetId::as_uuid))
-    .fetch_optional(pool)
-    .await?;
+    let row = sqlx::query(SERIAL_IN_USE_SQL)
+        .bind(serial)
+        .bind(except.map(AssetId::as_uuid))
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some())
+}
+
+/// Whether a live asset already carries this serial, inside a transaction.
+pub async fn serial_in_use_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    serial: &str,
+    except: Option<AssetId>,
+) -> anyhow::Result<bool> {
+    let row = sqlx::query(SERIAL_IN_USE_SQL)
+        .bind(serial)
+        .bind(except.map(AssetId::as_uuid))
+        .fetch_optional(&mut **tx)
+        .await?;
     Ok(row.is_some())
 }
 
@@ -1354,6 +1408,17 @@ pub struct AuditTarget<'a> {
     pub id: &'a str,
 }
 
+const INSERT_AUDIT_SQL: &str = "INSERT INTO audit_log (id, actor_user_id, actor_kind, action, target_type, target_id, metadata, ip) \
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+
+fn audit_bindings(actor: Actor) -> (&'static str, Option<Uuid>) {
+    match actor {
+        Actor::User(id) => ("user", Some(id.as_uuid())),
+        Actor::Agent(_) => ("agent", None),
+        Actor::Anonymous | Actor::System => ("system", None),
+    }
+}
+
 /// Appends an audit record.
 ///
 /// The log is append-only at the database level; this is the only function that
@@ -1366,29 +1431,54 @@ pub async fn record_audit(
     metadata: &serde_json::Value,
     ip: Option<&str>,
 ) -> anyhow::Result<()> {
-    let (actor_kind, actor_user_id) = match actor {
-        Actor::User(id) => ("user", Some(id.as_uuid())),
-        Actor::Agent(_) => ("agent", None),
-        Actor::Anonymous | Actor::System => ("system", None),
-    };
+    let (actor_kind, actor_user_id) = audit_bindings(actor);
     let (target_type, target_id) = match target {
         Some(spec) => (Some(spec.kind), Some(spec.id)),
         None => (None, None),
     };
-    sqlx::query(
-        "INSERT INTO audit_log (id, actor_user_id, actor_kind, action, target_type, target_id, metadata, ip) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(actor_user_id)
-    .bind(actor_kind)
-    .bind(action)
-    .bind(target_type)
-    .bind(target_id)
-    .bind(metadata)
-    .bind(ip)
-    .execute(pool)
-    .await?;
+    sqlx::query(INSERT_AUDIT_SQL)
+        .bind(Uuid::now_v7())
+        .bind(actor_user_id)
+        .bind(actor_kind)
+        .bind(action)
+        .bind(target_type)
+        .bind(target_id)
+        .bind(metadata)
+        .bind(ip)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Appends an audit record inside the caller's transaction.
+///
+/// Used where the audited change and its record must land together, such as a
+/// bulk import that either writes every row and one audit entry or writes
+/// neither.
+pub async fn record_audit_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    actor: Actor,
+    action: &str,
+    target: Option<AuditTarget<'_>>,
+    metadata: &serde_json::Value,
+    ip: Option<&str>,
+) -> anyhow::Result<()> {
+    let (actor_kind, actor_user_id) = audit_bindings(actor);
+    let (target_type, target_id) = match target {
+        Some(spec) => (Some(spec.kind), Some(spec.id)),
+        None => (None, None),
+    };
+    sqlx::query(INSERT_AUDIT_SQL)
+        .bind(Uuid::now_v7())
+        .bind(actor_user_id)
+        .bind(actor_kind)
+        .bind(action)
+        .bind(target_type)
+        .bind(target_id)
+        .bind(metadata)
+        .bind(ip)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

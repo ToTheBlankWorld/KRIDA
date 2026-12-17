@@ -19,6 +19,8 @@
 //!    its history, and can be restored. Venues sell and replace equipment, and an
 //!    audit trail that forgets a retired keyboard is not an audit trail.
 
+use std::collections::HashMap;
+
 use krida_core::asset::{AssetObservation, AssetState, observe};
 use krida_core::device::{DeviceCategory, normalise_serial};
 use krida_core::ids::{AssetId, DeviceId, PcId};
@@ -28,6 +30,7 @@ use tracing::info;
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::inventory_csv::{self, ImportDraft};
 use crate::store::{self, Actor, AssetRecord, AuditTarget, NewAsset};
 
 /// Maximum label length, matching the database constraint.
@@ -75,7 +78,7 @@ pub struct UpdateInput<'a> {
 }
 
 /// Trims a required label and validates its length.
-fn check_label(raw: &str) -> ApiResult<String> {
+pub(crate) fn check_label(raw: &str) -> ApiResult<String> {
     let label = raw.trim();
     if label.is_empty() {
         return Err(ApiError::invalid(
@@ -94,7 +97,7 @@ fn check_label(raw: &str) -> ApiResult<String> {
 }
 
 /// Validates a category code and returns its canonical form.
-fn check_category(raw: &str) -> ApiResult<&'static str> {
+pub(crate) fn check_category(raw: &str) -> ApiResult<&'static str> {
     let code = raw.trim().to_ascii_lowercase();
     DeviceCategory::from_code(&code)
         .map(category_code)
@@ -133,7 +136,7 @@ fn category_code(category: DeviceCategory) -> &'static str {
 /// A blank field means "no serial"; text that normalises to nothing means the
 /// operator typed `N/A` or a string of zeroes, and pretending that is a serial
 /// would make the register claim an identity it cannot match.
-fn check_serial(raw: Option<&str>) -> ApiResult<Option<String>> {
+pub(crate) fn check_serial(raw: Option<&str>) -> ApiResult<Option<String>> {
     let Some(raw) = raw else {
         return Ok(None);
     };
@@ -156,7 +159,7 @@ fn check_serial(raw: Option<&str>) -> ApiResult<Option<String>> {
 }
 
 /// Validates an optional note.
-fn check_notes(raw: Option<&str>) -> ApiResult<Option<String>> {
+pub(crate) fn check_notes(raw: Option<&str>) -> ApiResult<Option<String>> {
     let Some(raw) = raw else {
         return Ok(None);
     };
@@ -605,6 +608,186 @@ pub async fn restore(pool: &PgPool, user: &AuthUser, id: AssetId) -> ApiResult<A
     .await
     .map_err(ApiError::Internal)?;
     Ok(asset)
+}
+
+/// What an import wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportSummary {
+    /// Number of peripherals created.
+    pub imported: usize,
+    /// How many were assigned to a PC on creation.
+    pub assigned: usize,
+    /// How many carry a serial number.
+    pub with_serial: usize,
+}
+
+/// A file-supplied value made safe for an error message.
+///
+/// Row errors quote the offending PC name or serial so the operator can find
+/// it, but a cell can contain quotes, line breaks or a long hostile string.
+/// Truncating and Debug-escaping keeps the message one bounded line.
+fn display_value(raw: &str) -> String {
+    let mut shown: String = raw.chars().take(80).collect();
+    if raw.chars().count() > 80 {
+        shown.push('…');
+    }
+    format!("{shown:?}")
+}
+
+fn serial_taken_violation(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .is_some_and(|database| {
+            database.code().as_deref() == Some("23505")
+                && database.constraint() == Some("assets_serial_live_key")
+        })
+}
+
+/// Imports validated rows atomically.
+///
+/// Every row is checked and inserted in one transaction; a single row that
+/// names an unknown or ambiguous PC, collides with a live serial, or fails a
+/// database constraint leaves the register exactly as it was. The audit entry
+/// is written in the same transaction, so an import can never be applied
+/// without a record of who ran it.
+///
+/// # Errors
+///
+/// Returns `400 invalid_import` with row-numbered problems for unknown or
+/// ambiguous PC names and serials already held by a live asset. A concurrent
+/// insert that wins the race on the live-serial unique index is reported as
+/// `409 serial_taken` after the rollback.
+pub async fn import(
+    pool: &PgPool,
+    user: &AuthUser,
+    drafts: &[ImportDraft],
+) -> ApiResult<ImportSummary> {
+    let pcs = store::list_pcs(pool).await.map_err(ApiError::Internal)?;
+    let mut by_name: HashMap<String, Vec<PcId>> = HashMap::new();
+    for pc in &pcs {
+        by_name
+            .entry(pc.name.trim().to_lowercase())
+            .or_default()
+            .push(pc.id);
+    }
+
+    let mut problems = Vec::new();
+    let mut resolved: Vec<Option<PcId>> = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        let Some(name) = draft.pc_name.as_deref() else {
+            resolved.push(None);
+            continue;
+        };
+        match by_name.get(&name.to_lowercase()) {
+            None => {
+                problems.push(format!(
+                    "row {}: no PC named {} exists.",
+                    draft.row,
+                    display_value(name)
+                ));
+                resolved.push(None);
+            }
+            Some(ids) if ids.len() > 1 => {
+                problems.push(format!(
+                    "row {}: PC name {} matches {} PCs; leave the pc column blank and assign after import.",
+                    draft.row,
+                    display_value(name),
+                    ids.len()
+                ));
+                resolved.push(None);
+            }
+            Some(ids) => resolved.push(ids.first().copied()),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(inventory_csv::invalid_rows(problems));
+    }
+
+    let mut tx = pool.begin().await.map_err(ApiError::from)?;
+    for draft in drafts {
+        let Some(serial) = draft.serial.as_deref() else {
+            continue;
+        };
+        match store::serial_in_use_tx(&mut tx, serial, None).await {
+            Ok(true) => problems.push(format!(
+                "row {}: serial {} is already registered to a live peripheral.",
+                draft.row,
+                display_value(serial)
+            )),
+            Ok(false) => {}
+            Err(error) => {
+                tx.rollback().await.map_err(ApiError::from)?;
+                return Err(ApiError::from(error));
+            }
+        }
+    }
+    if !problems.is_empty() {
+        tx.rollback().await.map_err(ApiError::from)?;
+        return Err(inventory_csv::invalid_rows(problems));
+    }
+
+    let mut summary = ImportSummary {
+        imported: drafts.len(),
+        assigned: 0,
+        with_serial: 0,
+    };
+    for (draft, pc_id) in drafts.iter().zip(resolved) {
+        if pc_id.is_some() {
+            summary.assigned += 1;
+        }
+        if draft.serial.is_some() {
+            summary.with_serial += 1;
+        }
+        let result = store::insert_asset_tx(
+            &mut tx,
+            &NewAsset {
+                label: &draft.label,
+                category: draft.category,
+                serial: draft.serial.as_deref(),
+                notes: draft.notes.as_deref(),
+                pc_id,
+                created_by: Some(user.id),
+            },
+        )
+        .await;
+        if let Err(error) = result {
+            let rollback = tx.rollback().await;
+            if serial_taken_violation(&error) {
+                rollback.map_err(ApiError::from)?;
+                return Err(serial_taken());
+            }
+            rollback.map_err(ApiError::from)?;
+            return Err(ApiError::from(error));
+        }
+    }
+
+    if let Err(error) = store::record_audit_tx(
+        &mut tx,
+        Actor::User(user.id),
+        "assets.import",
+        None,
+        &json!({
+            "imported": summary.imported,
+            "assigned": summary.assigned,
+            "with_serial": summary.with_serial,
+        }),
+        None,
+    )
+    .await
+    {
+        tx.rollback().await.map_err(ApiError::from)?;
+        return Err(ApiError::from(error));
+    }
+    tx.commit().await.map_err(ApiError::from)?;
+
+    info!(
+        imported = summary.imported,
+        assigned = summary.assigned,
+        operator = %user.email,
+        "peripherals imported"
+    );
+    Ok(summary)
 }
 
 /// A state code as an operator-facing word.

@@ -2603,3 +2603,75 @@ would be a protocol change rather than a dependency change.
 - *Revisit if:* a timestamp consumer needs a wire precision or offset other than UTC RFC 3339,
   `time` gains a security advisory, or a later database or protocol change alters timestamp
   storage or rendering.
+
+---
+
+## D-081: Asset register gains filtered CSV export and atomic CSV import
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-17)
+
+**Context.** The register could only be filled one unit at a time through the register dialog or
+`POST /api/v1/inventory`; a venue with existing stock had to enter each peripheral by hand, and there was
+no way to take a filtered copy of the register for stocktaking or an insurance list. Stage 09's CSV
+machinery (`events.rs`: RFC 4180 field escaping, formula guard, truncation marker, export audit, body
+cap) provides the precedent for a filtered export, and the asset validators already centralise the
+register's field policy. The open §19 item asked for bulk entry, import and export.
+
+**Decision.**
+
+- Add `GET /api/v1/inventory/export`, sharing the list's validated filter/sort parser
+  (`InventoryQuery`), ignoring `limit`/`offset`, capped at `events::MAX_EXPORT_ROWS = 20_000` (asking
+  for cap + 1), writing `# TRUNCATED` when cut, auditing `assets.export` with filter metadata, and
+  requiring `view_fleet` + `export_data`. The list envelope now also returns `export_limit: 20000`
+  (an additive field) so the screen warns from the server's own number.
+- Export columns are `label,category,serial,notes,state,pc,observation,registered_at`, escaped by the
+  shared `events::csv_row` (including the leading-formula guard).
+- Add `GET /api/v1/inventory/import-template` returning a header-only `text/csv` template and
+  `POST /api/v1/inventory/import` accepting a raw UTF-8 `text/csv` body (a new `CsvBody` extractor
+  validates the content-type essence before reading and uses the existing 512 KiB body cap). Both
+  require `manage_devices`; the route catalogue lists the static paths before `/inventory/{id}` so the
+  access check and router agree on precedence.
+- Import accepts only the five authorable columns `label,category,serial,notes,pc`; `label` and
+  `category` are required, case-insensitive header names are trimmed, unknown/duplicate/blank headers
+  are refused by name, and derived export columns are not accepted (the export is a report, not a
+  backup). The RFC 4180 parser accepts BOM, CRLF/LF, doubled quotes, quoted commas/line breaks and blank
+  rows, and strictly refuses NUL, stray quotes, text after a closing quote and wrong column counts.
+  Product limit: 1 000 data rows per file (`400 too_many_rows`).
+- Each row is validated by the same register functions (trimmed label, canonical category, normalised
+  non-placeholder serial, trimmed bounded notes); duplicate serials within one file are refused
+  case-insensitively. `pc` is matched trimmed/case-insensitively against all enrolled PC names; no
+  match or more than one match is a row error. Row problems are aggregated into one `400 invalid_import`
+  message naming the rows, capped at 20 displayed problems.
+- `assets::import` runs the whole batch in one transaction: it checks live serial conflicts with the
+  same predicate as registration, inserts all rows via `insert_asset_tx`, writes one `assets.import`
+  audit with `{imported, assigned, with_serial}` in the same transaction, and rolls back on any error
+  or unique-index race (`409 serial_taken`). It only creates rows; it never edits existing assets or
+  reuses an id. `fleet.changed` (`assets`) is announced only after commit.
+- Dashboard: `assetsSchema` pins `export_limit`; a new import result schema, `inventoryExportPath`
+  (dropping paging), `inventoryTemplatePath` and `api.importInventory` (raw `text/csv` body) are added;
+  the Inventory screen shows an **Export CSV** link for `export_data`, an **Import CSV** dialog and
+  template download for `manage_devices`, and an over-cap warning using `export_limit`. The dialog reads
+  the file strictly as UTF-8, sends it unchanged, shows row errors in place and invalidates inventory/PC/
+  overview caches on success. No client-side authorisation is introduced; the server remains the gate.
+
+**Consequences.**
+
+- *Positive:* a venue can seed its register from a spreadsheet in one atomic operation and download the
+  current filtered register as a CSV; rejected batches leave no partial rows and no audit entry; every
+  export is attributable and marked when truncated; formula injection, NUL bytes, malformed quoting and
+  wrong content types are refused.
+- *Negative:* import only adds new peripherals (no bulk update, no bulk assignment of existing stock);
+  it is capped at 1 000 rows per file and 512 KiB, so larger migrations need splitting. `pcs.name` is not
+  unique, so duplicate PC names must be fixed before a file can reference them. The export is not a
+  round-trip backup because of derived columns and the formula guard. No browser-driven import/export
+  flow was exercised in this scope; the dialog is covered by jsdom unit tests and the HTTP behaviour by
+  in-process router tests against PostgreSQL in Docker (debug build). The dashboard bundle grew to
+  209.6 of 210 KiB, leaving 0.4 KiB headroom before a budget or splitting decision is needed.
+- *Tested:* workspace unit/integration/HTTP/security suites (459 passed, 0 failed, 3 pre-existing
+  ignored; 118 server unit tests, 61 HTTP tests), `cargo fmt --all -- --check`, clippy with
+  `krida-server/integration`, `cargo build --workspace --release`, `cargo audit`, `cargo deny check`,
+  and web `typecheck`/`lint`/`test`/`build`/`bundle:check` (17 files, 163 tests); `TESTING_STRATEGY.md`
+  §6.14 and `PROJECT_STATUS.md` §37 record the run.
+- *Revisit if:* venues need bulk edits or migrations above 1 000 rows, the export needs streaming or a
+  higher cap, serial or PC identity matching changes, or dashboard additions approach the bundle
+  budget.

@@ -399,8 +399,12 @@ certificate/CA custody procedure ship in [DEPLOYMENT.md](DEPLOYMENT.md).
 Owner is unique-role-protected: the last owner account cannot be deleted or demoted, preventing an unrecoverable lockout.
 
 The Stage 08 register reuses those capabilities rather than inventing a new one: reads (`GET /inventory`,
-`GET /inventory/{id}`) require `view_fleet`, and every mutation requires `manage_devices`. The register is
-therefore a viewer-visible, technician-writable surface, which is the split §12.1 asserts from both sides.
+`GET /inventory/{id}`) require `view_fleet`, and every mutation, the CSV import and its template require
+`manage_devices`. The inventory CSV export requires `view_fleet` + `export_data`, the same separate
+"take a copy" decision as the history exports. The register is therefore a viewer-visible,
+technician-writable surface, whose export is manager/owner-only, which the split §12.1 asserts from both
+sides. The import endpoint is gated in the route catalogue before its body is read, so an unauthorised
+caller is refused with `403` before the `text/csv` content type is checked (D-081).
 
 Stage 10 follows the same rule with one new capability. Session reads (`GET /sessions`, `GET /sessions/{id}`)
 reuse `view_fleet`; starting, extending and ending a session need `manage_sessions`, which the technician
@@ -560,6 +564,13 @@ Stage 08 added the asset register and its inventory surface (`PROJECT_STATUS.md`
 | Fleet changes reach a subscribed socket | Automated: `fleet_changes_reach_a_subscribed_dashboard_socket` opens a ticketed WebSocket, consumes `hello`, then asserts `fleet.changed` frames with scopes `assets` (register and assign), `sessions` (start), `settings` (policy change) and `pcs` (revoke); a refused duplicate registration emits no frame before the next successful mutation's `sessions` frame (D-072) | **Passed** |
 | Dropped live socket and concurrent ticket redemption | Automated: `a_dropped_live_tcp_connection_frees_its_permit_and_a_fresh_ticket_reconnects` drops the TCP stream without a close frame, observes the permit return to zero and `/healthz` stay `200`, checks old-ticket replay is `401`, then reconnects with a fresh ticket and receives `hello` and `fleet.changed`; `concurrent_redemptions_of_one_live_ticket_admit_exactly_one_socket` races four handshakes on one ticket and asserts one socket and three `401`s (D-075) | **Passed** (post-1.0.0) |
 | Register with a serial that the agent reports case-differently | Automated: `kb-001` matches `serial:KB-001` | **Passed** |
+| Inventory export needs permission to take a copy and keeps the screen's filters | Automated: `GET /inventory/export?category=keyboard&limit=1&offset=10` as Owner ignores paging, carries the same filtered rows, returns the 8-column header and `Content-Disposition`, and records one `assets.export` audit with filter metadata; Manager gets `200`; Viewer and Technician get `403` | **Passed** (post-1.0.0) |
+| Inventory export defuses spreadsheet formulas | Automated: a label `=SUM(A1)` and note `-note` are exported as `'=SUM(A1)` and `'-note`; a note with a comma and quotes stays one RFC 4180 column | **Passed** (post-1.0.0) |
+| Inventory export stops at the cap and marks the file | Automated: 20 001 seeded units produce 20 000 data rows plus a `# TRUNCATED` row with 8 columns; the export audit reports `rows = 20000`, `truncated = true`; the list envelope reports `export_limit = 20000` | **Passed** (post-1.0.0) |
+| Inventory import is permission-gated before the body | Automated: `GET /inventory/import-template` and `POST /inventory/import` as Viewer → `403`; Technician gets the template and can import; an `application/json` or missing content-type body is refused `400 invalid_content_type`; non-UTF-8 bytes → `400 invalid_import` | **Passed** (post-1.0.0) |
+| Inventory import is validated and all-or-nothing | Automated: malformed CSV, unknown headers, header-only files, more than 1 000 rows, unknown or ambiguous PC names, live serial collisions, duplicate serials in one file and an invalid category are refused with row-numbered messages; asset count and audit head are unchanged after every rejected batch. A valid file imports all rows, normalises serials, trims and quotes fields, assigns PCs, sets `in_stock` when unassigned, attributes rows to the operator and writes exactly one `assets.import` audit | **Passed** (post-1.0.0) |
+| Inventory import never updates existing stock | Code review + automated: the transaction only calls `insert_asset_tx` for new rows; a retired unit's serial becomes available for a new replacement row while the retired row is kept | **Passed** (post-1.0.0) |
+| Import size and request caps | Code review: `CsvBody` validates the `text/csv` essence before reading and uses the route body cap (`512 KiB`); the parser caps data rows at `1 000` and reported row problems at `20`; no file path or external resource is opened | **Passed** (post-1.0.0) |
 
 Stage 09 added host health history, event search and the export surface (`PROJECT_STATUS.md` §11):
 
@@ -602,7 +613,7 @@ stage was closed.
 
 | Test | Method | Result |
 | --- | --- | --- |
-| Every route, every role, from one table | `every_route_enforces_the_access_the_catalogue_declares`: all 45 catalogued routes × Owner/Manager/Technician/Viewer, plus no credential; expects `403` exactly when the role lacks a named permission, `401` for `Agent`/`Ticket` routes, and no `405` | **Passed** |
+| Every route, every role, from one table | `every_route_enforces_the_access_the_catalogue_declares`: all 49 catalogued routes × Owner/Manager/Technician/Viewer, plus no credential; expects `403` exactly when the role lacks a named permission, `401` for `Agent`/`Ticket` routes, and no `405` | **Passed** |
 | Authorisation is decided before the body is parsed | Same matrix: `POST /api/v1/users` with an empty body as Technician → `403`, not the `400` the body would earn. **This test found the ordering defect**: the handler's `require` ran after extraction, so an unauthorised caller learned the body schema first | **Passed after fix** |
 | The catalogue and the router cannot drift | `the_catalogue_and_the_router_declare_the_same_routes`: the test reads every `.route(...)` in `src/routes`, builds the full path, and compares both directions with `ROUTES`; a multi-line declaration fails loudly instead of being skipped | **Passed** |
 | A dashboard cookie cannot open a socket | Handshake with a cookie and no ticket → `401`; a bogus ticket → `401`; a plain `GET` → `401`. **This test found the second defect**: axum's upgrade extractor rejected the plain `GET` with `400` before the ticket check, so the refusal named the wrong reason | **Passed after fix** |

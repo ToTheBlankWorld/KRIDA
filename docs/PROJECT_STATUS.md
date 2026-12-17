@@ -4,8 +4,8 @@
 | --- | --- |
 | As of | 2026-12-17 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35 and the `chrono` → `time` timestamp migration in §36 |
-| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register, read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36 and the inventory bulk CSV import/export in §37 |
+| Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
 
@@ -43,9 +43,9 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). Post-1.0.0 timestamps moved from `chrono` to `time` 0.3.55 through the central `timestamp` helper (`format`, `parse`, `now`, `filename_stamp`, `elapsed` and serde adapters; D-080). 134 unit tests |
-| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). 104 unit tests (2 ignored), 19 engine, 58 HTTP, 5 security and 1 migration integration test |
+| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). Post-1.0.0 the asset register gained a filtered, formula-guarded, 20 000-row CSV export and an atomic RFC 4180 CSV import (`inventory_csv.rs`, `CsvBody`, transaction + `assets.import` audit; D-081, §37). 118 unit tests (2 ignored), 19 engine, 61 HTTP, 5 security and 1 migration integration test |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
-| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077). 155 unit tests across 16 files; gated typecheck, lint, build and bundle budget |
+| `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077), and the inventory screen adds filtered CSV export plus a strict-UTF-8 import dialog with template download and an over-cap warning (D-081). 163 unit tests across 17 files; gated typecheck, lint, build and bundle budget |
 | Database | Nine migrations apply cleanly from empty to a working schema |
 | Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
 | Deployment | `docs/INSTALLATION.md`, `docs/ADMINISTRATION.md`, `docs/TROUBLESHOOTING.md`, `docs/DEPLOYMENT.md`; `deploy/windows/agent/KridaAgent.wxs` + `scripts/package/build-agent-msi.ps1` (WiX 3.14 MSI, unsigned); `scripts/deploy/` install/uninstall server, deployment test, port/firewall verifier, database backup/restore. Development compose remains for local work |
@@ -1149,8 +1149,9 @@ single-machine numbers for 100 assets; nothing here is a capacity claim for a ve
   Stage 07 gap is not closed.
 - **Chromium only**, and nothing narrower than 1024 px. The inventory table adds a third wide table; its
   horizontal behaviour at 1024 px was checked visually, not at other widths.
-- **The inventory has no import/export.** A venue with existing stock is entered one unit at a time. Stage 09
-  added event and audit CSV export; neither imports, and neither touches the register.
+- **The inventory has no import/export (resolved post-1.0.0).** Stage 09 added event and audit
+  CSV export; neither imports, and neither touches the register. Post-1.0.0 (D-081, §37) the register
+  gained a filtered CSV export and an atomic CSV import with template; see §37 for limits.
 - **`attention` raises no alert.** The predicate is a view, not a producer: `peripheral_moved` and
   `tamper_suspected` still have rules whose producer is a later stage, and an operator who ignores the
   filter is not reminded (§12.6).
@@ -2279,8 +2280,10 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     claim (§9.5).
 30. **There is no automated visual regression.** Screens were checked by driving a browser and reading
     screenshots per run; nothing compares them between commits.
-31. **The register is filled one unit at a time.** A venue with existing stock has no bulk entry, import or
-    export yet; entering 100 peripherals means 100 dialogs (or 100 API calls).
+31. **The register was filled one unit at a time (closed).** A venue with existing stock now has a bulk
+    CSV import (up to 1 000 rows, all-or-nothing, template download) and a filtered CSV export capped at
+    20 000 rows with a `# TRUNCATED` marker (D-081, §37). Import only adds units; bulk edit/update and
+    files above 1 000 rows are not supported.
 32. **`fleet.changed` delivery was untested until post-1.0.0 (closed).** The frame is published on every
     inventory mutation and the client invalidates its caches on receipt;
     `fleet_changes_reach_a_subscribed_dashboard_socket` now drives a subscribed socket through every
@@ -2406,7 +2409,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
 | Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
-| Inventory bulk entry, import and export | Low — one dialog per unit; the Stage 09 export is the reporting half, not a bulk import | later |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
 | Cross-browser verification (Firefox, WebKit) | Low - Chromium only so far | post-1.0.0 |
@@ -2475,7 +2477,11 @@ upgrade was removed and verified in §35 (D-079): both `cargo audit` lockfile ad
 `cargo audit` exits 0, and `cargo deny check` passes. The `chrono` → `time` timestamp migration was
 removed and verified in §36 (D-080): both lockfiles and the compiled graph contain no `chrono`,
 `cargo audit` exits 0 with 0 vulnerabilities and 0 warnings, and `deny.toml` has no advisory ignores.
-The dashboard refresh and accessibility audit are recorded in §22.
+Inventory bulk entry, import and export was removed and verified in §37 (D-081): the register has an
+all-or-nothing UTF-8 CSV import with template and `assets.import` audit, and a filtered CSV export
+capped at 20 000 rows with formula guarding, a truncation marker and `assets.export` audit. A 20 000-row
+export latency-under-load run and a browser-driven import/export pass remain **Not tested**. The
+dashboard refresh and accessibility audit are recorded in §22.
 
 ---
 
@@ -2503,9 +2509,10 @@ next work is the highest-impact open items in §19, in this order:
    and are tested at 20 001 rows (§32, D-076), session-scoped alert severity is implemented and tested
    (§33, D-077), venue CA rollover uses a cross-signed overlap with `rotate-ca`/`retire-ca` (§34, D-078),
    and the server data layer moved to sqlx 0.9.1 with the lockfile advisories cleared (§35, D-079), and
-   timestamps migrated from `chrono` to `time` with the advisory ignore removed (§36, D-080);
-   the remaining gaps are the measurement gaps listed in §19. (Static asset compression was completed
-   post-1.0.0 — D-067, §23.)
+   timestamps migrated from `chrono` to `time` with the advisory ignore removed (D-080, §36); the
+   asset register gained atomic CSV import and filtered CSV export (§37, D-081);
+   the remaining items in §19 are measurement, hardware, deployment and environment gaps. (Static asset
+   compression was completed post-1.0.0 – D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
    available; the sqlx 0.8.6 → 0.9.1 upgrade (§35, D-079) and the `chrono` → `time` migration
    (§36, D-080) are complete, closing the dependency opportunities previously tracked in §19.
@@ -3521,5 +3528,107 @@ preserved. Decision record: D-080.*
   tests remain ignored.
 - The advisory database and scan count are a snapshot of the final gate run; a later advisory
   requires a new audit.
+- The ignored tests (two server unit measurement tests and one agent test) are unchanged pre-existing
+  ignores, not newly introduced by this scope.
+
+---
+
+## 37. Post-1.0.0 inventory bulk entry, CSV import and export (2026-12-17)
+
+*Not a new stage: closes the open §19 item "Inventory bulk entry, import and export". The asset register
+gains a filtered CSV export, a header-only import template and an atomic UTF-8 CSV import, with
+dashboard controls for each. No database migration, wire-format change to existing endpoints or
+client-side authorisation control was added. Decision record: D-081.*
+
+### What changed
+
+- **Server export and template (`crates/krida-server/src/routes/assets.rs`).**
+  `GET /api/v1/inventory/export` shares the list's validated query parser (`InventoryQuery`), ignores
+  paging, asks for `MAX_EXPORT_ROWS + 1` (20 000 cap), writes a same-width `# TRUNCATED` row when cut,
+  audits `assets.export` with filter metadata, rows and truncated flag, and returns
+  `krida-inventory-{stamp}.csv` with `text/csv` headers. Columns are
+  `label,category,serial,notes,state,pc,observation,registered_at`; every field uses
+  `events::csv_row` (RFC 4180 escaping plus the leading formula guard `'` for `= + - @ \t \r`). The list
+  envelope now includes `export_limit: 20000`. Export requires `view_fleet` + `export_data`.
+  `GET /api/v1/inventory/import-template` returns a header-only `label,category,serial,notes,pc`
+  attachment and requires `manage_devices`.
+- **CSV body extractor (`crates/krida-server/src/extract.rs`).** `CsvBody` validates the
+  `text/csv` content-type essence (parameters allowed) before reading, reads through the shared
+  512 KiB body cap, and rejects non-UTF-8 bodies as `400 invalid_import`. Wrong or missing content
+  type is `400 invalid_content_type`; an unauthorised caller is refused `403` before the extractor
+  runs because access is enforced by the catalogue-wrapped authentication extractor.
+- **Parser and validators (`crates/krida-server/src/inventory_csv.rs`).** Strict RFC 4180 UTF-8
+  parser accepting a BOM, CRLF/LF line endings, doubled quotes, quoted commas and line breaks, and
+  skipping blank rows while preserving logical row numbers. It rejects NUL bytes, stray quotes, text
+  after a closing quote and wrong column counts; headers are trimmed and lowercased, duplicates/blank/
+  unknown headers are named, `label` + `category` are required, and only
+  `label,category,serial,notes,pc` are accepted (derived export columns are refused). Row values are
+  validated by the register's `assets::check_*` functions (shared `pub(crate)` policy), placeholder
+  serials are refused, and duplicate serials within one file are refused case-insensitively. Product
+  limits: `MAX_IMPORT_ROWS = 1_000` (`400 too_many_rows`) and at most 20 row problems reported in the
+  aggregated `400 invalid_import` message.
+- **Transactional import (`crates/krida-server/src/assets.rs`, `store.rs`).**
+  `POST /api/v1/inventory/import` requires `manage_devices`, resolves each non-blank `pc` cell trimmed
+  and case-insensitively against all enrolled PCs (unknown or ambiguous names are row errors), and
+  runs all inserts in one transaction using `store::insert_asset_tx`, `store::serial_in_use_tx` for
+  live serial conflicts (checking the same shared serial index) and one `store::record_audit_tx` entry
+  `assets.import` with `{imported, assigned, with_serial}`. Any row error or database error rolls the
+  whole batch back; a unique-index race on `assets_serial_live_key` maps to `409 serial_taken`.
+  Import only creates new assets — it never updates, retires or reassigns existing rows — and
+  announces `fleet.changed` (`assets`) only after commit. `AssetSort::code` and the export's display
+  helper were added for the export formatting.
+- **Route catalogue (`crates/krida-server/src/routes/catalogue.rs`).** Added the three routes with
+  their permissions and a unit test pinning static-path precedence over `/inventory/{id}`; the full
+  catalogue now declares 49 routes. `assets.rs` registers static routes before the `/{id}` route.
+- **Dashboard (`web/`).** `assetsSchema` now requires `export_limit`; new `assetImportResultSchema`
+  and `AssetImportResult`; `client.ts` adds `inventoryQuery`, `inventoryExportPath` (drops
+  `limit`/`offset`), `inventoryTemplatePath` and `api.importInventory(csv)` posting raw
+  `text/csv; charset=utf-8` (request headers now let an explicit content type override the JSON
+  default). `InventoryPage.tsx` adds an **Export CSV** link gated on `export_data`, an **Import CSV**
+  button gated on `manage_devices`, and an over-cap warning when `total > export_limit`.
+  `ImportDialog.tsx` reads the selected file strictly through `TextDecoder("utf-8", { fatal: true })`
+  (512 KiB client cap and invalid-UTF-8 refusal), shows required/optional columns and a template link,
+  posts the file unchanged, displays the server's row error in place, invalidates
+  `inventory`/`pcs`/`pc`/`overview` on success and resets the file input for retry.
+- **Tests.** `inventory_csv` parser/validator unit tests (quoting, BOM/CRLF, headers, NULs, row limit
+  boundary, shared validators, duplicate serials, aggregated errors); `CsvBody` extractor tests;
+  HTTP integration tests for filtered export/formula guard/audit/permission split, 20 001-row
+  truncated export, and import validation/atomicity/audit/template/permission/retired-serial reuse;
+  route precedence test; web schema/client/contract tests and a new `ImportDialog.test.tsx`.
+- **Docs.** `ARCHITECTURE.md`, `SECURITY.md`, `TESTING_STRATEGY.md` §6.14, `ADMINISTRATION.md` §5.3,
+  `DECISIONS.md` D-081, `README.md` and this status document (§1, §2, §10.7, §18.31, §19, §20, §37).
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 459 passed, 0 failed, 3 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 134 core, 118 server unit (2 ignored; up from 104), 19 engine, 61 HTTP (up from 58), 1 migration, 5 security, 1 doctest; ignored tests are the documented pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0, final tree |
+| `cargo audit` | **Passed** — 0 vulnerabilities, 0 warnings | cargo-audit 0.23.0, 1 654 advisories loaded, 353 crate dependencies scanned |
+| `cargo deny check` | **Passed** | Exit 0 — `advisories ok, bans ok, licenses ok, sources ok`; duplicate-version warnings only; no advisory ignores |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite re-run after the final tree |
+| Web `typecheck` / `lint` / `test` | **Passed** — 17 files, 163 tests | New schema/client/contract tests and `ImportDialog.test.tsx` |
+| Web `build` / `bundle:check` | **Passed** — JS 209.6 KiB / 210, CSS 9.9 KiB / 20, entry 166.2 KiB / 180 | Bundle within budget; 0.4 KiB JavaScript headroom remains |
+| `git diff --check` and UTF-8/secret scan | **Passed** | No whitespace errors; changed docs decode cleanly; no secrets in the diff |
+| 20 000-row export latency under concurrent load | **Not tested** | Cap and marker are tested on the debug build over loopback; no latency-under-load measurement was run |
+| Browser-driven import/export flow | **Not tested** | Dialog and API paths are covered by jsdom and in-process HTTP tests; no real browser download/upload was exercised in this scope |
+| Physical hardware, real venue LAN, AT/cross-browser | **Not tested** | Unchanged from earlier scopes |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- Import only adds new peripherals; there is no bulk update, bulk assign of existing stock or upsert
+  mode. A file is capped at 1 000 data rows and 512 KiB, so larger migrations must be split.
+- `pcs.name` is not unique, so duplicate PC names must be reconciled before a file can reference them;
+  an unknown or ambiguous PC name rejects the whole batch.
+- The export is a report, not a backup: derived columns are not accepted by import and formula-guarded
+  cells are not stripped back. The export row cap is 20 000; a larger register yields a marked
+  truncated file and the screen warns before download.
+- No browser-driven import/export pass or 20 000-row latency-under-load measurement was performed.
+  Database tests run on the debug build against PostgreSQL 16 in Docker over loopback.
+- The bundle is at 209.6 of 210 KiB JavaScript (0.4 KiB headroom), so further dashboard additions will
+  need a budget or code-splitting decision.
 - The ignored tests (two server unit measurement tests and one agent test) are unchanged pre-existing
   ignores, not newly introduced by this scope.

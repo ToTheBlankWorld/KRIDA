@@ -1,7 +1,9 @@
 //! Extractors that keep the error contract.
 
+use axum::body::to_bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
+use axum::http::header;
 use serde::de::DeserializeOwned;
 use tracing::debug;
 
@@ -52,6 +54,48 @@ where
                 ))
             }
         }
+    }
+}
+
+/// A raw `text/csv` body that fails with the standard [`ApiError`] shape.
+///
+/// The content type is checked before the body is read so an operator who
+/// picks a `.xlsx` file, or a caller that sends JSON, gets a message about the
+/// content type instead of a CSV parse failure about binary bytes. Parameters
+/// such as `; charset=utf-8` are accepted because spreadsheets and browsers add
+/// them; the body itself must be UTF-8. The read is bounded by the same body cap
+/// as every other request, so this extractor cannot buffer an unbounded body.
+#[derive(Debug)]
+pub struct CsvBody(pub String);
+
+impl<S> FromRequest<S> for CsvBody
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
+        let content_type = request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        let essence = content_type.split(';').next().unwrap_or_default().trim();
+        if !essence.eq_ignore_ascii_case("text/csv") {
+            return Err(ApiError::invalid(
+                "invalid_content_type",
+                "Import requires a text/csv request body.",
+            ));
+        }
+
+        let bytes = to_bytes(request.into_body(), crate::routes::MAX_BODY_BYTES)
+            .await
+            .map_err(|_| {
+                ApiError::invalid("invalid_request", "The request body could not be read.")
+            })?;
+        let text = String::from_utf8(bytes.to_vec())
+            .map_err(|_| ApiError::invalid("invalid_import", "The CSV must be UTF-8 text."))?;
+        Ok(Self(text))
     }
 }
 
@@ -139,7 +183,7 @@ mod tests {
     async fn decode(raw: &str, content_type: &str) -> Result<u32, ApiError> {
         let request = axum::http::Request::builder()
             .method("POST")
-            .header(axum::http::header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_TYPE, content_type)
             .body(axum::body::Body::from(raw.to_owned()))
             .expect("request");
         JsonBody::<u32>::from_request(request, &())
@@ -172,6 +216,45 @@ mod tests {
             panic!("a missing content type must be rejected");
         };
         assert!(format!("{error:?}").contains("missing_content_type"));
+    }
+
+    async fn csv(raw: &[u8], content_type: Option<&str>) -> Result<String, ApiError> {
+        let mut request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/inventory/import");
+        if let Some(content_type) = content_type {
+            request = request.header(header::CONTENT_TYPE, content_type);
+        }
+        let request = request
+            .body(axum::body::Body::from(raw.to_vec()))
+            .expect("request");
+        CsvBody::from_request(request, &()).await.map(|body| body.0)
+    }
+
+    #[tokio::test]
+    async fn csv_body_accepts_text_csv_with_charset_and_keeps_the_bytes() {
+        let body = csv(b"label,category\n", Some("text/csv; charset=utf-8"))
+            .await
+            .expect("csv");
+        assert_eq!(body, "label,category\n");
+    }
+
+    #[tokio::test]
+    async fn csv_body_refuses_other_content_types_and_invalid_utf8() {
+        let Err(error) = csv(b"label,category\n", Some("application/json")).await else {
+            panic!("json is not a CSV body");
+        };
+        assert!(format!("{error:?}").contains("invalid_content_type"));
+
+        let Err(error) = csv(b"label,category\n", None).await else {
+            panic!("a missing content type is refused");
+        };
+        assert!(format!("{error:?}").contains("invalid_content_type"));
+
+        let Err(error) = csv(b"\xff\xfe", Some("text/csv")).await else {
+            panic!("invalid utf-8 is refused");
+        };
+        assert!(format!("{error:?}").contains("invalid_import"));
     }
 
     #[derive(Debug, serde::Deserialize)]
