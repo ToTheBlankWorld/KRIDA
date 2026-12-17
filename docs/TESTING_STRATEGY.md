@@ -744,8 +744,9 @@ against the simulator summary. Full numbers, hardware, build profile and caveats
 dropped-TCP recovery drill (the protocol boundary is covered in §6.8); a database outage during a
 maintenance sweep specifically; the live-channel caps together with agent load (the caps alone are driven
 in §6.7); and a full one-hour idle CPU window (the Stage 12 idle window was shorter and is stated with its
-actual duration). Post-1.0.0 §40/§6.17 (D-084) later completed the one-hour idle CPU window; the other
-limits stand, and multi-hour soak remains **Not tested**.
+actual duration). Post-1.0.0 §40/§6.17 (D-084) later completed the one-hour idle CPU window and
+§41/§6.18 (D-085) ran the two-hour mixed + concurrent idle soak; the other limits stand, and a
+month-long stability run remains **Not tested**.
 
 **Post-1.0.0 addition (§6.16, D-083).** The simulator's JSON summary, one-line `simulate` output and
 `run-load.ps1` result now include the merged per-batch latency distribution recorded by the agent link
@@ -1331,8 +1332,9 @@ and `PROJECT_STATUS.md` §39.
 **Limitations.** Single-host loopback, one simulator process sharing CPU with the server, simultaneous
 100-agent startup burst included, accepted event batches only (heartbeats/register/rotation are not
 distributed; failures are counted separately), and no separation of database time from transport time.
-A 60 s confirmation is not a multi-hour steady-state claim; real-LAN transport and multi-hour soak remain
-**Not tested**. The one-hour idle CPU window was completed post-1.0.0 (§6.17, D-084). The suite's ignored
+A 60 s confirmation is not a multi-hour steady-state claim; real-LAN transport remains **Not tested**.
+The one-hour idle CPU window was completed post-1.0.0 (§6.17, D-084) and the two-hour mixed + idle soak in
+§6.18 (D-085). The suite's ignored
 tests remain the two server unit measurements, one agent test and `tests/ingest_measurement.rs`; the six
 new tests run normally.
 
@@ -1375,8 +1377,71 @@ and SetupAPI enumeration were not changed. Full context is in [PERFORMANCE.md](P
 
 **Limitations.** One host, one run, console mode with link disabled and no server traffic; 5 s sampling
 can miss shorter peaks; the outbox was not drained and the process was force-stopped rather than cleanly
-stopped. The installed `KRIDAAgent` service under `LocalService`, a networked idle agent and a multi-hour
-soak were not measured here.
+stopped. The installed `KRIDAAgent` service under `LocalService` and a networked idle agent were not
+measured here; the two-hour concurrent soak is reported in §6.18 and is not a clean-host budget repeat.
+
+### 6.18 Two-hour mixed and idle soak (post-1.0.0, §41)
+
+**Method.** The existing `scripts/perf/run-load.ps1` and `scripts/perf/measure-idle.ps1` were used unchanged
+under a temporary runner outside the repository. The runner created a fresh scratch PostgreSQL database
+(`krida_s41_soak`), fresh venue PKI, bootstrapped an owner, provisioned 30 fresh single-use tokens, started
+the release TLS server on `https://127.0.0.1:18444` (loopback; `KRIDA_HEARTBEAT_SECS=15`,
+`KRIDA_OFFLINE_AFTER_SECS=45`, `KRIDA_COOKIE_SECURE=false` for the harness only), launched the idle sampler
+and ran the 30-agent simulator concurrently for 7 200 s:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\perf\run-load.ps1 `
+  -Agents 30 -DurationSecs 7200 -ToggleMs 2000 -TickMs 250 -LocalAddressBase 127.0.0.1 <server/token/pki args>
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\perf\measure-idle.ps1 `
+  -DurationSecs 7200 -IntervalSecs 5 -AgentExe target\release\krida-agent.exe `
+  -DataDir <fresh-idle-directory> -ResultFile <idle.json> -SamplesFile <idle.csv>
+```
+
+**Context.** 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6C/12T), 31.8 GiB RAM, release
+profile (`opt-level = 3`, thin LTO, 1 codegen unit), runtime source tree `eca4fd4` (no code change), single
+host loopback, PostgreSQL 16-alpine in Docker, release binaries. The idle agent ran a fresh console
+`krida-agent.exe` with the generated default configuration (`server.url = ""`, link disabled, 4 real
+SetupAPI devices) and was sampled every 5 s. Artifacts (result/summary JSON, sample CSVs, logs, scratch DB
+state) were retained under `%TEMP%`; the scratch database was left for inspection after the run.
+
+**Mixed-load results.** `run-load.ps1` exited 0; the simulator exited 0; all 30 simulated agents reported
+`online` with zero per-agent errors.
+
+| Metric | Result |
+| --- | --- |
+| Window | 7 201.23 s (requested 7 200 s); 7 090 one-second samples, max gap 1.1 s |
+| Enqueued / delivered / outbox | 108 176 = 108 146 + 30 (reconciles exactly); 0 failures, 0 duplicates, 0 dropped |
+| Batches / heartbeats / enrolments | 108 027 / 14 219 / 30 (16.98 req/s; 15.02 events/s) |
+| Accepted batch latency | min 7.209, mean 22.814, p50 20.735, p95 42.495, p99 53.247, max 495.665 ms (108 027 samples) |
+| Database reconciliation | `device_events` +108 146 (= delivered), `pcs` 30, `devices` 120, `host_samples` 3 600 (120/PC), `alerts` 90 `repeated_removals`, `audit_log` 152; outbox and event deltas reconcile to 0 |
+| Server CPU | 4.2 % of one core (300.36 CPU-s / 7 201.23 s = 4.17 %), 0.3 % of 12 logical CPUs |
+| Server memory | WS 17.8 → 28.3 MiB, mean 26.97, peak **28.70 MiB**; private peak 10.80 MiB; threads 13–18. Post-warm-up 10-min block means 27.40 → 28.33 MiB (small slow upward drift; halves 27.49 → 28.07 MiB, +0.58 MiB) |
+| Simulator | CPU 5.3 % of one core; WS 71.4–78.8 MiB (mean 75.53), private 72.4–73.3 MiB; threads 45–66 |
+| Server log / stderr | 125 lines: 124 INFO, 1 startup WARN (harness `KRIDA_COOKIE_SECURE=false`), 0 ERROR; stderr empty |
+
+**Idle-agent results.** The sampler exited 0, the wrapper recorded idle exit 0, and the agent ran the full
+7 200 s without early exit, then was force-stopped by the sampler (`stopped_by_script: true`; result
+`exit_code: -1` is the forced-stop code).
+
+| Metric | Result |
+| --- | --- |
+| Window / samples | requested 7 200 s, `window_secs: 7200`; 1 463 samples at 5 s (27 zero-CPU boundary rows at the end; 1 436 non-boundary rows average 0.485 %) |
+| CPU | 34.891 CPU-seconds; **0.485 %** from total CPU time over the window (0.476 % sample mean; 0.04 % of 12 logical CPUs) — below 0.5 %, but concurrent with the mixed load and not a clean-host budget repeat |
+| Sample distribution | p50 0 %, p95 4.054 %, p99 4.678 %; max 15.791 % at startup first sample, 15.289 % at 5 288.2 s, 4.678 % or lower otherwise; 964 zero samples, 130 above 1 % |
+| Memory | WS launch 10.49 → first sample 16.41, mean 23.01, peak **23.76 MiB**, end 23.68 (last hour 23.37–23.76); private mean 8.36, peak **8.70 MiB**; threads 1–4 |
+| Agent log / final health | Fresh-directory warning and one start info (`devices=4`), empty stderr, no device-change records; `device_count: 4`, `outbox_depth: 5`, `outbox_overflow: false` |
+
+**Interpretation and status.** Multi-hour execution, exact event/outbox/DB reconciliation and peak memory
+budgets are **Passed**; the server working-set criterion "no sustained upward memory trend" is **Partially
+implemented** because the post-warm-up block means rose slowly by about 0.9 MiB over 110 minutes (+0.58 MiB
+between halves), far below budget but not proven bounded over days. The §19 item is closed as a two-hour
+soak with that drift disclosed and a new Low item tracks a month-long run. Full context is in
+[PERFORMANCE.md](PERFORMANCE.md) §13 and `PROJECT_STATUS.md` §41.
+
+**Limitations.** Single host loopback, one run, simulated agents/mock devices only; concurrent idle agent
+shares the host with mixed load; 1 s/5 s sampling can miss shorter spikes; `KRIDA_COOKIE_SECURE=false` was
+a loopback test setting; real-LAN transport, dashboard/live-channel load, installed-service and networked
+idle, and multi-day stability remain **Not tested**.
 
 ---
 

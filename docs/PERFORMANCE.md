@@ -167,7 +167,8 @@ Database check after the run: `device_events` went from 9 291 to 18 437 rows (+9
 `events_delivered` total) and `pcs` from 330 to 360 (+30). The memory trace was flat within 2.3 MiB over the
 window (peak minus minimum working set, which includes the first-minute warm-up); there is no upward slope
 visible in the 592 samples, and the simulator's private bytes stayed within 0.5 MiB. This is a **10-minute
-bounded soak**, not an hour-long one; the one-hour window remains open.
+bounded soak**, not an hour-long one; the one-hour idle window was later closed in §12 and the multi-hour
+soak in §13.
 
 ### 5.2 Idle agent window
 
@@ -201,10 +202,10 @@ in this Stage 12 window (19.23 MiB) was well inside the 40 MiB budget.
 | Event ingestion | 100 bursts/s peak | 100 agents toggling one device per second sustained 107.0 events/s for 31.5 s, 3 373 events, zero failures (Stage 04 HTTP-only peak 2 347 events/s) | **Passed** |
 | Alert latency | p95 < 2 s observation → dashboard | Stage 06 p95 42 ms ingestion → row; Stage 07 p95 56 ms ingestion → socket frame; React refetch not re-measured under Stage 12 load | **Passed server-side; dashboard under load Not tested** |
 | Dashboard list read | p95 < 250 ms at 100 PCs | Stage 08 debug-build fixture: `/pcs` median 31 ms, `/inventory` 42 ms, `/alerts` 23 ms, `/overview` 5 ms; not re-run against the Stage 12 load fixture | **Previously measured; not re-run** |
-| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **0.471 %** mean of one core over 3 600.3 s (719 5-s samples; 16.906 CPU-seconds, 0.47 % from total CPU time over the window), release console agent, 4 devices, no server configured; max 5-s sample 14.885 % at startup (4.993 % excluding the first sample). Stage 12: 0.52 % over 808.5 s | **Passed** — below 0.5 % over a full hour (§12) |
-| Agent RAM | < 40 MiB working set | 17.07 MiB mean / 17.43 MiB peak WS and 8.74 MiB peak private over the one-hour idle run (§12); 19.23 MiB WS (8.13 MiB private) at the end of the 808.5 s Stage 12 window; 18.6 MiB after 3.5 min in Stage 03 | **Passed** |
-| Server RAM | < 300 MiB steady state at 100 agents | 21.6 MiB peak WS (12.2 MiB private) at 100 agents, mixed load | **Passed** |
-| Server CPU | < 10 % of one core at 100 agents idle | 5.7 % of one core over the 45 s heartbeat-only run including enrolment burst; 27.7 % of one core at 107 events/s mixed | **Passed** |
+| Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **0.471 %** mean of one core over 3 600.3 s (719 5-s samples; 16.906 CPU-seconds, 0.47 % from total CPU time over the window), release console agent, 4 devices, no server configured; max 5-s sample 14.885 % at startup (4.993 % excluding the first sample). Stage 12: 0.52 % over 808.5 s. §41 concurrent 2-hour idle agent: 0.476 % sample mean / 0.485 % from 34.891 CPU-seconds over 7 200 s (host also running the mixed soak; not a clean-host budget repeat) | **Passed** — below 0.5 % over a full hour (§12) |
+| Agent RAM | < 40 MiB working set | 17.07 MiB mean / 17.43 MiB peak WS and 8.74 MiB peak private over the one-hour idle run (§12); §41 2-hour concurrent idle agent: 23.76 MiB peak WS, 8.70 MiB peak private; 19.23 MiB WS (8.13 MiB private) at the end of the 808.5 s Stage 12 window; 18.6 MiB after 3.5 min in Stage 03 | **Passed** |
+| Server RAM | < 300 MiB steady state at 100 agents | 21.6 MiB peak WS (12.2 MiB private) at 100 agents, mixed load; 18.7 MiB peak WS over the 10-minute 30-agent soak; §41 2-hour 30-agent soak: 28.7 MiB peak WS (10.8 MiB private) with 108 146 events | **Passed** |
+| Server CPU | < 10 % of one core at 100 agents idle | 5.7 % of one core over the 45 s heartbeat-only run including enrolment burst; 27.7 % of one core at 107 events/s mixed; §41 2-hour 30-agent soak: 4.2 % of one core (0.3 % of 12 logical CPUs; 300.36 CPU-seconds) | **Passed** |
 | Cold service start | < 2 s to first heartbeat attempt | Unchanged from Stage 03/05: SCM RUNNING ~0.8 s, first enrolment 402–422 ms after start; service-start-to-first-heartbeat not measured | **Partially measured** |
 
 ### 6.1 Deviations and remediation
@@ -247,8 +248,9 @@ in this Stage 12 window (19.23 MiB) was well inside the 40 MiB budget.
 - Dashboard list latency and alert delivery under concurrent Stage 12 load; earlier single-client debug
   measurements remain the only figures.
 - Physical hardware device unplug/replug (unchanged; mock source only).
-- A multi-hour soak; the Stage 12 mixed soak ran 10 minutes and the post-1.0.0 idle run covered one hour
-  (§12), not multi-hour stability.
+- A soak longer than two hours or a month-long stability run; the post-1.0.0 two-hour soak (§13) ran
+  30 simulated agents with a concurrent idle agent and observed a small, slow post-warm-up server working-set
+  drift (+0.58 MiB between halves), so long-duration drift remains open as a Low item.
 
 ## 8. Stage 14 end-to-end acceptance timings
 
@@ -289,8 +291,9 @@ The known performance gaps from Stages 12 and 14 (one-hour idle CPU window, real
 latency distribution, multi-hour soak, dashboard/live-channel load) remained open after Stage 15 and were
 carried as post-1.0.0 items in `PROJECT_STATUS.md` §19. They were limitations of the v1.0.0 release, not
 resolved or reclassified by packaging work. Post-1.0.0 §39 (D-083, §11) later closed the per-batch latency
-distribution item on the release TLS loopback path, and §40 (D-084, §12) closed the one-hour idle CPU
-window; real-LAN transport, multi-hour soak and dashboard/live-channel load remain open.
+distribution item on the release TLS loopback path, §40 (D-084, §12) closed the one-hour idle CPU
+window, and §41 (D-085, §13) closed the multi-hour soak item with a small server memory drift disclosed;
+real-LAN transport and dashboard/live-channel load remain open.
 
 ## 10. Post-1.0.0 ingestion batch round trips (§38)
 
@@ -395,8 +398,9 @@ range (16–508 ms) was not a distribution and is not directly comparable.
 **Limits.** Single-host loopback, one simulator process, simultaneous startup burst included, accepted
 event batches only (failed calls are counted in `failures`, heartbeat/register/rotation calls are not
 distributed), no separation of server database time from transport time, and no real venue LAN. A 60 s
-confirmation is not a steady-state or multi-hour claim; multi-hour soak and real-LAN transport remain
-**Not tested** in `PROJECT_STATUS.md` §19. The one-hour idle CPU window was later measured in §12.
+confirmation is not a steady-state or multi-hour claim; real-LAN transport remains **Not tested** in
+`PROJECT_STATUS.md` §19. The one-hour idle CPU window was later measured in §12 and the two-hour mixed +
+idle soak in §13.
 
 ## 12. Post-1.0.0 one-hour idle agent window (§40)
 
@@ -446,5 +450,79 @@ the first five seconds of process startup and is disclosed rather than excluded 
 **Limits.** One host, one run, console mode with the link disabled and no server traffic; CPU and memory
 were sampled every 5 s, so shorter spikes between samples are not visible. The outbox was not drained
 (there was no server), and the process was force-stopped rather than cleanly stopped. The installed
-`KRIDAAgent` service under `LocalService`, a networked idle agent and a multi-hour soak remain outside
-this measurement; the Stage 12 13.5-minute window and one-hour result are single-host loopback evidence.
+`KRIDAAgent` service under `LocalService`, a networked idle agent and real venue LAN remain outside this
+measurement. The two-hour soak is reported in §13; its idle agent ran concurrently with mixed load, so §12
+remains the clean-host idle budget reference.
+
+## 13. Post-1.0.0 two-hour mixed and idle soak (§41)
+
+**What changed.** No runtime, configuration, script, dependency or dashboard change was made. The open §19
+Low item "Multi-hour soak (mixed and idle)" required a run longer than the Stage 12 10-minute mixed soak
+and the one-hour idle window. The existing `scripts/perf/run-load.ps1` and
+`scripts/perf/measure-idle.ps1` were used unchanged; a temporary runner outside the repository provisioned
+the scratch server/PKI/tokens, ran both concurrently and reconciled database counts.
+
+**Context.** 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6 cores / 12 logical threads),
+31.8 GiB RAM, release profile (`opt-level = 3`, thin LTO, 1 codegen unit), runtime source tree `eca4fd4` (no
+code change since §39/§40). Single host over loopback TLS: fresh scratch PostgreSQL 16-alpine database
+`krida_s41_soak` in Docker on `127.0.0.1:5432`, fresh venue PKI, release `krida-server.exe` on
+`https://127.0.0.1:18444` with `KRIDA_WEB_DIR=web/dist`, `KRIDA_HEARTBEAT_SECS=15`,
+`KRIDA_OFFLINE_AFTER_SECS=45` and `KRIDA_COOKIE_SECURE=false` (loopback harness only), 30 fresh single-use enrolment
+tokens and the release `krida-agent.exe` simulator with `--agents 30 --duration-secs 7200 --toggle-ms 2000
+--tick-ms 250 --local-address-base 127.0.0.1`.
+
+A second, independent release `krida-agent.exe` ran in console mode through `measure-idle.ps1` concurrently
+for the full 7 200 s at a 5 s interval: fresh data directory, generated default configuration
+(`server.url = ""`, link disabled, `health.sample_secs = 60`, `service.reload_secs = 30`), real Windows
+`windows-setupapi` device source with 4 devices. Because the mixed soak was running on the same host, this
+idle figure is soak/stability evidence only, not a clean-host budget repeat; §12 remains the idle CPU budget
+reference.
+
+**Mixed load result.** `run-load.ps1` exited 0, the simulator exited 0 and all 30 agents reported `online`
+with zero per-agent errors. Artifacts were retained under `%TEMP%` (outside version control).
+
+| Metric | Result |
+| --- | --- |
+| Window | 7 201.23 s (requested 7 200 s); 7 090 one-second samples, maximum sample gap 1.1 s |
+| Enqueued / delivered / outbox | 108 176 = 108 146 + 30 (reconciles exactly) |
+| Failures / duplicates / dropped | **0 / 0 / 0** |
+| Batches / heartbeats / enrolments | 108 027 / 14 219 / 30 (122 276 requests, 16.98 req/s; 15.02 events/s) |
+| Per-batch latency (accepted, 108 027 samples) | min 7.209 ms, mean 22.814 ms, **p50 20.735 ms**, **p95 42.495 ms**, **p99 53.247 ms**, max 495.665 ms |
+| Database after the run | `device_events` 0 → 108 146 (= delivered), `pcs` 0 → 30, `devices` 120, `host_samples` 0 → 3 600 (120 per PC), `alerts` 90 (`repeated_removals`), `audit_log` 152; `enqueued − delivered − outbox = 0`, DB delta − delivered = 0 |
+| Health samples | Agent counters 3 630 (121 per agent, including the final local shutdown sample); 3 600 rows delivered in heartbeats (120 per PC), duplicate heartbeat snapshots deduplicated by `(pc_id, sampled_at)` |
+| Server CPU | **4.2 % of one core** (300.36 CPU-seconds / 7 201.23 s = 4.17 %), 0.3 % of 12 logical CPUs |
+| Server working set | first sample 17.8, last 28.3, mean 26.97, min 17.40, **peak 28.70 MiB**; private 7.9 → 10.7, mean 9.80, min 6.8, **peak 10.80 MiB**; threads 13–18 |
+| Server memory trend | 10-minute block means after the first 10-minute warm-up: 27.40, 27.65, 27.33, 27.42, 27.51, 27.67, 27.87, 27.88, 27.99, 28.19, 28.16, 28.33 MiB; post-warm-up mean 27.78 MiB, halves 27.49 → 28.07 MiB (+0.58 MiB) and private 9.76 → 10.26 MiB (+0.50 MiB). A small, slow upward drift is present; there is no step or runaway growth and the peak is far below the 300 MiB budget |
+| Simulator CPU / memory | 5.3 % of one core (0.4 % of 12 logical CPUs); working set 71.4–78.8 MiB (mean 75.53; last hour ≈75.9 MiB), private 72.4–73.3 MiB, threads 45–66 |
+| Server log / stderr | 125 lines: 124 INFO, 1 startup WARN (loopback `KRIDA_COOKIE_SECURE=false` harness setting), **0 ERROR**; stderr empty; 30 enrolments and 90 alert records logged |
+
+**Idle agent result.** The sampler exited 0, the wrapper recorded idle exit 0 and the agent did not exit
+early: it ran the full 7 200 s window and was force-stopped by the sampler at the end
+(`stopped_by_script: true`; the result's `exit_code: -1` is the forced-stop code). The result JSON, 1 463-row
+samples CSV and agent data directory were retained under `%TEMP%`.
+
+| Metric | Result |
+| --- | --- |
+| Window / samples | requested 7 200 s; `window_secs: 7200`; 1 463 samples at 5 s (the final 27 rows are zero-CPU boundary rows at rounded 7199.9–7 200 s; excluding them leaves 1 436 rows and a 0.485 % mean) |
+| Total processor time / mean CPU | 34.891 CPU-seconds; **0.485 % from total CPU time over the window**, 0.476 % sample mean (0.04 % of 12 logical CPUs) — below 0.5 % but not a clean-host budget repeat |
+| 5-second sample distribution | 964 at 0 %, 499 non-zero, 130 above 1 %; p50 0 %, p95 4.054 %, p99 4.678 % |
+| Maximum 5-second sample | **15.791 %** (first sample, process startup); 15.289 % at 5 288.2 s (4 threads); maximum excluding the first sample 15.289 % |
+| Working set | 10.49 MiB at launch, 16.41 MiB first sample, mean 23.01, peak **23.76 MiB**, end 23.68 MiB; last-hour mean 23.61 MiB (23.37–23.76) |
+| Private bytes | 8.02 MiB first sample, mean 8.36, min 7.80, peak **8.70 MiB**, end 8.61 MiB |
+| Threads | 1–4 |
+| Agent log / final health | Fresh-directory warning and one start info (`devices=4`), empty stderr, no device-change records; final `health.json` `device_count: 4`, `outbox_depth: 5`, `outbox_overflow: false` |
+
+**Interpretation.** Both budgets were met on peak memory (server 28.70 of 300 MiB; idle agent 23.76 of
+40 MiB) and the mixed workload delivered every event exactly once with a p95 accepted-batch round trip of
+42.5 ms over two hours. The idle agent's 0.485 % from total CPU time (0.476 % sample mean) was also below
+0.5 % while sharing the host, but §12's clean-host 0.471 % remains the budget result. The server working set
+rose slowly by about 0.6 MiB between post-warm-up halves (+0.9 MiB across the 10-minute block means), so
+**"no sustained upward memory trend" is not conclusively met**: there is no step or runaway growth and the
+peak is far below budget, but a multi-day/month-long run would be needed to show whether the drift is
+bounded. That is recorded as a Low open item rather than treated as flat.
+
+**Limits.** Single host, loopback, one run; 30 simulated agents with mock devices (not a real LAN or
+physical hardware); the idle agent ran concurrently with the mixed load rather than on a clean host and used
+the real SetupAPI source with the link disabled; 5 s/1 s proc sampling can miss shorter spikes; the
+server memory drift is a slow small trend over two hours, not a month-long stability claim; real-LAN
+transport, dashboard/live-channel load, installed-service and networked idle remain **Not tested**.

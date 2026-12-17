@@ -2869,3 +2869,69 @@ and thread count every 5 s.
 - *Revisit if:* the installed service, a networked idle agent, a changed tick/health interval or a changed
   device-enumeration path is measured over a full hour and exceeds 0.5 %, or a multi-hour / real-LAN soak
   shows growth. A future sampler that captures sub-5-second peaks should recheck the maximum.
+
+---
+
+## D-085: Two-hour mixed and idle soak closes the §19 soak item with a slow server memory drift disclosed
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-17)
+
+**Context.** The open §19 Low item "Multi-hour soak (mixed and idle)" recorded that Stage 12 ran only a
+10-minute mixed soak (9 146 events, server working set 16.4–18.7 MiB) and that §40 later measured the idle
+console agent for one hour (0.471 % of one core, 17.43 MiB peak working set) but not a multi-hour mixed
+soak. The existing `scripts/perf/run-load.ps1` and `scripts/perf/measure-idle.ps1` already supported longer
+windows; no runtime change was needed to run a multi-hour observation.
+
+**Decision.**
+
+- Run the existing load and idle harnesses unchanged for 7 200 s on the reference host with release
+  binaries from the unchanged `eca4fd4` runtime tree: fresh scratch PostgreSQL database `krida_s41_soak`,
+  fresh venue PKI, release TLS server on `https://127.0.0.1:18444` (loopback, heartbeat 15 s, offline
+  threshold 45 s, `KRIDA_COOKIE_SECURE=false` as a harness-only setting), 30 fresh single-use tokens, 30
+  simulated agents (`--toggle-ms 2000 --tick-ms 250`) with 4 mock devices each, and a concurrent independent
+  release console idle agent through `measure-idle.ps1` (4 real SetupAPI devices, generated default
+  configuration with the link disabled, 5 s sampling). A temporary orchestrator outside the repository
+  provisioned the scratch state and reconciled database counts; no repository script, runtime code,
+  configuration default or dependency was changed.
+- Use exact reconciliation (`enqueued = events_delivered + outbox_depth`, database `device_events` delta =
+  `events_delivered`, 0 failures/duplicates/dropped), peak working set/private bytes against the existing
+  300 MiB server and 40 MiB idle-agent budgets, and a post-warm-up trend check as the acceptance criteria.
+- Treat the concurrent idle CPU figure as stability evidence only; §12/D-084 remains the clean-host
+  full-hour budget reference.
+- Close the §19 "Multi-hour soak (mixed and idle)" item as a completed two-hour soak with the memory trend
+  disclosed, and carry a new Low item for a month-long stability run to establish whether the slow
+  post-warm-up server working-set drift is bounded. Rejected alternatives: reporting the memory as flat
+  (the post-warm-up 10-minute block means rose from 27.40 to 28.33 MiB and halves differed by +0.58 MiB);
+  declaring a leak or changing runtime code without a longer observation; leaving the soak item open solely
+  because the month-long run needs different elapsed time.
+
+**Consequences.**
+
+- *Positive:* the multi-hour soak ran for 7 201.23 s with 108 027 batches, 14 219 heartbeats and 30
+  enrolments (16.98 req/s, 15.02 events/s): 108 176 enqueued = 108 146 delivered + 30 outbox, 0 failures,
+  0 duplicates, 0 dropped; database `device_events` +108 146, `pcs` 30, `devices` 120, `host_samples`
+  3 600, `alerts` 90 `repeated_removals`, `audit_log` 152. Accepted batch latency: min 7.209, mean 22.814,
+  p50 20.735, p95 42.495, p99 53.247, max 495.665 ms. Server CPU 4.2 % of one core (300.36 CPU-s; 0.3 % of
+  12 logical CPUs); server WS peak **28.70 MiB** (private 10.80 MiB), far below 300 MiB. Idle agent ran the
+  full 7 200 s without early exit: 34.891 CPU-s = **0.485 %** of one core from total CPU time (0.476 %
+  sample mean; max sample 15.791 % at startup, 15.289 % at 5 288.2 s), WS peak **23.76 MiB**, private peak
+  8.70 MiB, below the 40 MiB idle budget. Server log had 124 INFO, 1 harness startup WARN and 0 ERROR;
+  stderr empty.
+- *Negative:* after the first 10-minute warm-up the server working-set 10-minute block means rose slowly
+  from 27.40 to 28.33 MiB (+0.93 MiB over 110 minutes; post-warm-up halves 27.49 → 28.07 MiB, +0.58 MiB;
+  private 9.76 → 10.26 MiB, +0.50 MiB). "No sustained upward memory trend" is therefore **Partially
+  implemented**, not conclusively met; there is no step or runaway growth and the peak is far below
+  budget, but whether the drift is bounded beyond two hours is **Not tested**. The soak was one host,
+  loopback, one run, mock devices, concurrent idle agent sharing the host, 1 s/5 s sampling; real-LAN
+  transport, dashboard/live-channel under load, installed-service/networked idle and month-long stability
+  remain untested. The idle sampler CSV has 27 terminal zero-CPU boundary rows at rounded 7199.9–7 200 s
+  (1 463 rows counted; excluding them 1 436 rows average 0.485 %), and its agent was force-stopped at the
+  end (`stopped_by_script: true`; result `exit_code: -1`).
+- *Tested:* no runtime or test code changed; the soak harnesses exited 0 and reconciliation residuals were
+  0; the final-tree quality gate passed (fmt, clippy with `krida-server/integration`, workspace suite
+  against PostgreSQL 16 in Docker 471 passed / 0 failed / 4 ignored, release build, `cargo audit`,
+  `cargo deny check`, web gates and release script suite 24/24). `PERFORMANCE.md` §13,
+  `TESTING_STRATEGY.md` §6.18 and `PROJECT_STATUS.md` §41 record the result.
+- *Revisit if:* a multi-day or month-long soak shows the server working set continuing upward toward the
+  budget, or a later single-host soak shows a different drift; if a real venue LAN or dashboard load
+  changes the steady-state memory picture.

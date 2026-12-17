@@ -309,9 +309,10 @@ Some behaviour is documented and intentional for v1.0.0; do not treat it as a de
 - No email/Telegram notifications; alerts are in-dashboard/live only.
 - No customer app or customer login; sessions are desk-managed labels.
 - Browser coverage is Chromium (Edge/Chrome); Firefox/WebKit and NVDA/TalkBack are **Not tested**.
-- Physical USB removal/replug, real multi-machine venue LAN, native PostgreSQL backup/restore and
-  multi-hour soak remain **Not tested** as listed in [PROJECT_STATUS.md](PROJECT_STATUS.md); the
-  one-hour idle agent CPU budget was measured post-1.0.0 (`PERFORMANCE.md` §12).
+- Physical USB removal/replug, real multi-machine venue LAN and native PostgreSQL backup/restore remain
+  **Not tested** as listed in [PROJECT_STATUS.md](PROJECT_STATUS.md); the one-hour idle agent CPU budget
+  was measured post-1.0.0 (`PERFORMANCE.md` §12) and a two-hour mixed + concurrent idle soak was measured
+  (§13) with a small slow server working-set drift disclosed; month-long stability remains **Not tested**.
 - Session rows are never deleted after expiry; `tamper_suspected` has no producer; outbox compaction is
   threshold-based (a file below 4 MiB or mostly live keeps its high-water mark) and was not measured at
   the full 50 000-event cap.

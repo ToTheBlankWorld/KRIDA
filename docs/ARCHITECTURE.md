@@ -940,9 +940,9 @@ measurement and any caveat.
 | Alert latency | p95 < 2 s observation → dashboard | **server side measured (S06):** p95 42 ms ingestion → alert row (21–42 ms across two runs), debug build, loopback. Stage 07 p95 56 ms to socket frame; the dashboard leg under Stage 12 load was not re-measured |
 | Dashboard list read | p95 < 250 ms at 100 PCs | **measured (S08):** 100 PCs, 198 devices, 100 assets, debug build, loopback, 9 samples per endpoint — `/pcs` median 31 ms (p90 40 ms), `/inventory` median 42 ms (p90 52 ms, worst 53 ms), `/alerts` median 23 ms, `/overview` median 5 ms. Session lookup, JSON serialisation and the whole HTTP round trip are included. Not re-run under Stage 12 load |
 | Agent idle CPU | < 0.5 % of one core, averaged over 1 h | **measured (post-1.0.0 §40, D-084):** 0.471 % of one core (0.039 % of the machine) over 3 600.3 s, release console agent, 4 devices, no server; 16.906 CPU-seconds; max 5-second sample 14.885 % at startup (4.993 % excluding it); meets the 0.5 % budget. Stage 12 measured 0.52 % over 808.5 s |
-| Agent RAM | < 40 MiB working set | **measured (post-1.0.0 §40):** 17.07 MiB mean / 17.43 MiB peak working set, 8.74 MiB peak private over the one-hour idle run; S12: 19.23 MiB working set, 8.13 MiB private after 808.5 s idle (S03: 18.6 MiB / 7.8 MiB after 3.5 min) |
-| Server RAM | < 300 MiB steady state at 100 agents | **measured (S12):** 21.6 MiB peak WS (12.2 MiB private) at 100 simulated agents, mixed load; 18.7 MiB peak WS over the 10-minute 30-agent soak |
-| Server CPU | < 10 % of one core at 100 agents idle | **measured (S12):** 5.7 % of one core over the 45 s heartbeat-only 100-agent run including the enrolment burst; 27.7 % of one core at 107 events/s mixed load (2.3 % of 12 logical CPUs) |
+| Agent RAM | < 40 MiB working set | **measured (post-1.0.0 §40):** 17.07 MiB mean / 17.43 MiB peak working set, 8.74 MiB peak private over the one-hour idle run; §41 concurrent 2-hour idle agent: 23.76 MiB peak working set, 8.70 MiB peak private; S12: 19.23 MiB working set, 8.13 MiB private after 808.5 s idle (S03: 18.6 MiB / 7.8 MiB after 3.5 min) |
+| Server RAM | < 300 MiB steady state at 100 agents | **measured (S12):** 21.6 MiB peak WS (12.2 MiB private) at 100 simulated agents, mixed load; 18.7 MiB peak WS over the 10-minute 30-agent soak; post-1.0.0 §41 2-hour 30-agent soak: 28.70 MiB peak WS (10.80 MiB private) with a small slow post-warm-up working-set drift (+0.58 MiB between halves) disclosed |
+| Server CPU | < 10 % of one core at 100 agents idle | **measured (S12):** 5.7 % of one core over the 45 s heartbeat-only 100-agent run including the enrolment burst; 27.7 % of one core at 107 events/s mixed load (2.3 % of 12 logical CPUs); post-1.0.0 §41 2-hour 30-agent soak: 4.2 % of one core (0.3 % of 12 logical CPUs; 300.36 CPU-seconds) |
 | Cold service start | < 2 s to first heartbeat attempt | **partially measured:** the service reaches `RUNNING` in ~0.8 s (S03); in console mode the first enrolment completes 402–422 ms after the agent logs its start, including the TLS handshake and the credential write (S05). Service-start-to-first-heartbeat is not measured |
 
 Method, hardware and caveats: [PERFORMANCE.md](PERFORMANCE.md) and
@@ -950,7 +950,11 @@ Method, hardware and caveats: [PERFORMANCE.md](PERFORMANCE.md) and
 loopback (agents on `127.0.0.1 + i`, pinned TLS, release build); they establish a floor for the product's
 own cost, not a two-host venue network claim. The Stage 04 throughput measurements were loopback runs
 *without* TLS. The Stage 05 transport numbers (with TLS) are in `PROJECT_STATUS.md` §7.5 and are
-end-to-end call times, not a capacity figure.
+end-to-end call times, not a capacity figure. Post-1.0.0 §41 ran a two-hour 30-agent mixed + concurrent
+idle soak on loopback: 108 146 events delivered exactly once, accepted-batch p95 42.5 ms, server peak
+28.70 MiB WS, idle agent 0.476 % sample mean / 0.485 % from total CPU time and 23.76 MiB peak WS, with a
+small slow post-warm-up server working-set drift disclosed; §40 remains the clean-host idle budget
+reference.
 
 ---
 

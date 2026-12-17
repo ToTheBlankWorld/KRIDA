@@ -818,7 +818,9 @@ Prove the system meets its budgets at 100 agents and survives failure.
 Evidence: [PERFORMANCE.md](PERFORMANCE.md), `PROJECT_STATUS.md` §14. Deviations recorded at Stage 12:
 the one-hour idle CPU window was still open (shorter Stage 12 window stated; post-1.0.0 §40 later measured
 0.471 % over 3 600.3 s and met the budget); all load on single-host loopback; outbox high-water budget
-documented without compaction.
+documented without compaction. Post-1.0.0 §41 later ran a two-hour mixed + concurrent idle soak
+(108 146 events, zero loss, server peak 28.70 MiB, idle-agent peak 23.76 MiB) and disclosed a small slow
+post-warm-up server working-set drift; month-long stability remains open.
 
 ### Git commit strategy
 `perf(server): …`, `test(soak): add stability harness`, `docs(performance): publish measured results`.

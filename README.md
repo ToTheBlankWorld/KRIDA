@@ -206,7 +206,14 @@ budgets measured by `pnpm bundle:check`: JavaScript **209.6 KiB** (budget 210 Ki
   agent with 4 devices and no server measured 0.471 % of one core over 3 600.3 s (719 5-second
   samples, 16.906 CPU-seconds), below the 0.5 % budget; peak working set was 17.43 MiB and peak
   private bytes 8.74 MiB. The 250 ms tick was not changed; installed-service, networked-idle and
-  multi-hour soak measurements remain untested.
+  real-LAN idle measurements remain untested.
+- A two-hour (7 200 s) mixed soak with a concurrent idle console agent delivered 108 146 events
+  exactly once with zero failures, duplicates or dropped events (D-085). On loopback TLS with 30
+  simulated agents, accepted-batch p95 was 42.5 ms, server peak working set was 28.70 MiB (4.2 % of
+  one core), and the idle agent measured 0.485 % of one core from 34.891 CPU-seconds and a 23.76 MiB
+  peak working set. Post-warm-up server working set drifted slowly upward (+0.58 MiB between halves,
+  10-minute block means 27.40 → 28.33 MiB); month-long stability, real-LAN transport and dashboard
+  under load remain untested.
 - The refresh itself added no product capability, hidden monitoring or client-side
   authorisation; the separate administration scope is the only new capability and is fully
   server-authoritative. Static suite is now 17 files and 163 tests.
