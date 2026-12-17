@@ -2675,3 +2675,67 @@ register's field policy. The open §19 item asked for bulk entry, import and exp
 - *Revisit if:* venues need bulk edits or migrations above 1 000 rows, the export needs streaming or a
   higher cap, serial or PC identity matching changes, or dashboard additions approach the bundle
   budget.
+
+---
+
+## D-082: Event batches persist in one set-based transaction
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-17)
+
+**Context.** The open §19 item "Ingestion round trips per event" recorded that a single validated batch
+cost an upsert device, a presence update and an event insert per event, plus one liveness update per
+batch, all in separate statements: a 200-event batch meant up to 601 round trips, and the Stage 05 smoke
+run answered batches in 16–508 ms without isolating the cause. It was also the last place the server
+contradicted itself in documentation: `ARCHITECTURE.md` §7.3 said the batch was not atomic because each
+event committed separately, while §9 described ingestion as transactional. A database failure part-way
+through left a prefix of events and device state committed and returned 500.
+
+**Decision.**
+
+- Add `store::ingest_event_batch` (`crates/krida-server/src/store.rs`) and call it from the ingestion
+  handler. Validation of protocol version, batch size, per-event shape and the foreign `pc_id` check stay
+  before the transaction, so a rejected batch still writes nothing, including liveness.
+- Inside one transaction: update `pcs.last_seen_at`/`status` once; collapse device snapshots per stable
+  key in a Rust `BTreeMap` (last snapshot wins, final `present` from the last event, `saw_present` tracks
+  whether any event reported the device present so a connect-then-disconnect resets `absent_since`);
+  write devices with one `jsonb_to_recordset` upsert ordered by stable key, preserving `first_seen` and
+  the old absent-since coalesce rule; deduplicate event IDs in Rust keeping the first occurrence; insert
+  events with one set-based statement ordered by id using `ON CONFLICT (id) DO NOTHING RETURNING id`;
+  commit. `accepted` is the number returned as inserted, `duplicates` is `events.len() - accepted`
+  (including repeated IDs inside the batch), matching the old response contract.
+- Liveness now commits or rolls back with the batch rather than in its own statement. This is an
+  intentional strengthening: a failed batch must leave no proof that the PC reported.
+- Run `alerts::on_event` after commit, in request order, only for events whose IDs were actually
+  inserted, using the batch's resolved device id. A duplicate or replay still raises no second alert and
+  a rule failure still costs an alert, not the stored event. Because all events are committed before
+  rules run, count-based rules see the whole batch: `repeated_removals` raises on the **first** qualifying
+  disconnect in request order (with a detail counting all disconnects in the batch) rather than the
+  third event of the old per-event loop. This change is explicit, tested and documented; `tests/engine.rs`
+  continues to drive the sequential store functions for rule-level tests.
+- Order the set-based device and event inserts by stable key / id so concurrent transactions contend on
+  rows in a consistent order; same-PC batches also serialise on the liveness row update. No migration,
+  wire-format change, new route or new dependency is introduced.
+
+**Consequences.**
+
+- *Positive:* the per-event handler loop is gone. On the debug test profile with an in-process router
+  and loopback PostgreSQL 16, 200-event HTTP batches (5 samples) fell from 15.10 / 15.56 / 13.24 ms per
+  event to 1.57 / 2.23 / 0.25 ms per event for keyboard disconnect, keyboard toggle and storage-connect
+  bursts respectively (9.6×, 7.0× and 53×). A database failure mid-batch now rolls back events, device
+  state and liveness together, and `ARCHITECTURE.md` §7.3 is reconciled with §9.
+- *Positive:* event payloads, device links, idempotency, per-PC scoping and the alert-only-on-stored
+  contract are preserved and covered by six new HTTP tests; an injected trigger failure proves rollback
+  and successful retry.
+- *Negative:* the post-commit alert path still runs per stored event and dominates alertable bursts
+  (1.57–2.23 ms/event versus 0.25 ms/event for non-alertable storage connects); batching alert evaluation
+  is a separate follow-up. The `repeated_removals` evidence event changes from the threshold event to
+  the first event of a committed batch — behaviour that only matters when a single batch crosses the
+  threshold. The whole batch is held in memory (bounded by `MAX_BATCH_EVENTS = 200`).
+- *Tested:* fmt, clippy with `krida-server/integration`, workspace suite against PostgreSQL 16 in Docker
+  (465 passed, 0 failed, 4 ignored; 118 server unit, 19 engine, 67 HTTP with 6 new, 1 migration, 5
+  security, 1 doctest), release build, `cargo audit`, `cargo deny check`, release script suite; the
+  ignored `tests/ingest_measurement.rs` records the before/after numbers. `TESTING_STRATEGY.md` §6.15,
+  `PERFORMANCE.md` §10 and `PROJECT_STATUS.md` §38 record the runs.
+- *Revisit if:* alert-path cost needs its own batch evaluation, per-batch p50/p95 under Stage 12 fleet
+  load or a release build is required, the ingestion concurrency/retry model changes, or an evidence
+  consumer depends on which event ID a threshold-crossing batch alert points at.

@@ -537,6 +537,11 @@ achieves, because the test deliberately runs one event at a time; the Stage 04 f
 through the authenticated ingest endpoint is the throughput measurement, and this one is the latency
 measurement.
 
+**Post-1.0.0 §38 update.** The ingestion handler no longer runs that per-event store loop; a validated
+batch is persisted in one set-based transaction (D-082). The Stage 06 figures above remain the historical
+sequential measurement, and `tests/engine.rs` still drives the store sequentially to exercise rule logic.
+§6.15 records the batch measurement and the verification of the new path.
+
 ### 5.7 Dashboard load and live delivery (Stage 07)
 
 Two metrics, two methods, and neither is a claim about venue Wi-Fi.
@@ -1206,6 +1211,67 @@ loopback. No browser-driven import or export download was run in this scope; the
 mocked API client and jsdom. The 20 000-row export latency under concurrent load and large-file UI
 responsiveness remain **Not tested**. The import parser caps input at 1 000 rows and 512 KiB by product
 design; bulk migration beyond that is not supported.
+
+### 6.15 Batch event ingestion transaction verification (post-1.0.0)
+
+**Method.** `POST /api/v1/agent/events` now persists a validated batch with
+`store::ingest_event_batch` in one transaction (D-082): liveness is updated once, device state is
+collapsed in Rust by stable key (last snapshot wins; `saw_present` preserves the clear-then-disconnect
+reset of `absent_since`) and written with one `jsonb_to_recordset` upsert ordered by stable key, unique
+event identifiers are inserted set-based with `ON CONFLICT (id) DO NOTHING RETURNING id` ordered by id,
+and `alerts::on_event` runs after commit only for stored events in request order. The handler still
+validates the protocol version, batch size, per-event shape and foreign `pc_id` before opening the
+transaction.
+
+1. **Device state and payloads.** `ingested_batches_apply_device_state_like_sequential_events` sends
+   connect/disconnect/system events for one device and asserts last snapshot wins, `first_seen` is
+   preserved, a repeated disconnect keeps `absent_since`, a connect clears it, a connect followed by a
+   disconnect in one batch starts a fresh absence window, a new device that arrives and leaves in one
+   batch ends absent with one row per stable key, stored payloads equal the request events and system
+   events carry no device link.
+2. **Idempotency and boundaries.** `duplicate_identifiers_in_one_batch_store_once_and_count_as_duplicates`
+   asserts the first occurrence is the stored evidence, device state reflects every occurrence, the
+   response reports `accepted: 1, duplicates: 1`, and replaying the batch writes nothing.
+   `invalid_foreign_protocol_and_oversized_batches_write_nothing` sends one malformed event, a foreign
+   `pc_id`, protocol version 2 and 201 events after seeding stale liveness: each is refused `400`/`403`
+   with event/device counts at zero and `last_seen_at` unchanged; a valid empty batch is accepted and
+   refreshes liveness once. `concurrent_batches_for_one_pc_store_each_event_once` races two overlapping
+   three-event batches in opposite order: both answer `200`, `accepted` sums to 3, `duplicates` sums to
+   3, and exactly 3 events and 2 devices are stored.
+3. **Atomicity.** `a_database_failure_rolls_back_the_whole_batch_and_retry_succeeds` installs a
+   `BEFORE INSERT` trigger that raises on the second event ID, posts a two-event batch, asserts `500
+   internal_error` and that events, devices and `last_seen_at` are all unchanged; after dropping the
+   trigger the same batch retries to `200 accepted: 2` with one device and refreshed liveness.
+4. **Alert semantics.** `batch_alerts_cover_only_stored_events_and_do_not_repeat_on_replay` asserts a
+   duplicate identifier in a batch raises one alert for the stored event, replay raises none, and three
+   disconnects of one protected keyboard in one batch raise one `repeated_removals` alert whose evidence
+   is the **first** disconnect in request order and whose detail counts all three committed
+   disconnects; replay keeps one alert. This differs from the old per-event loop, where the third event
+   was the evidence, and is the chosen post-commit semantics: rules see the whole committed batch.
+5. **Performance measurement.** The ignored `tests/ingest_measurement.rs` creates a scratch schema per
+   scenario, drives the real router in-process over loopback (`tower::ServiceExt::oneshot`) with real
+   session/agent authentication, and times five 200-event HTTP batches per scenario. Run with
+   `KRIDA_TEST_DATABASE_URL=... cargo test -p krida-server --features integration --test ingest_measurement -- --ignored --nocapture`.
+   Baseline was the previous sequential handler measured with the same method before the change; post
+   is the final tree. All on the debug test profile, Windows 11 x64, Intel Xeon E-2146G, 31.8 GiB RAM,
+   PostgreSQL 16 in Docker on loopback.
+
+| Scenario (5 × 200-event batches) | Baseline median | Post median | Post max | Post ms/event |
+| --- | --- | --- | --- | --- |
+| `disconnect-burst` (one keyboard, 200 disconnects) | 3 020 ms (15.10 ms/event) | 313 ms | 330 ms | 1.57 |
+| `toggle-burst` (one keyboard, alternating connect/disconnect) | 3 112 ms (15.56 ms/event) | 445 ms | 466 ms | 2.23 |
+| `storage-connect-burst` (one storage device, 200 connects) | 2 648 ms (13.24 ms/event) | 50 ms | 73 ms | 0.25 |
+
+**Limitations.** The measurement uses the debug test profile, an in-process router and loopback
+PostgreSQL in Docker; it excludes TLS, a real network socket and Stage 12 fleet concurrency, and the
+release-build figure is unmeasured. The alertable bursts still pay a per-stored-event alert path after
+commit (count query, cooldown and rule evaluation), which is why they remain several times slower than
+the storage-connect burst that exits alert evaluation early; batching alert evaluation was not in this
+scope. The old Stage 05 smoke range (16–508 ms per answered batch) was not re-run under its original
+TLS/smoke conditions, so the per-batch latency distribution under fleet load remains **Not tested**.
+The added measurement test is a fourth ignored test (joining the two server unit measurement tests and
+one agent test); the database tests remain Docker/libpq integration tests over loopback, with no
+migration and no wire-format change.
 
 ---
 

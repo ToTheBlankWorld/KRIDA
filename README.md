@@ -193,6 +193,10 @@ budgets measured by `pnpm bundle:check`: JavaScript **209.6 KiB** (budget 210 Ki
   formula-guarded **Export CSV** of the current filter capped at 20 000 rows with a
   `# TRUNCATED` marker (D-081). Both are server-authorised: import/template need
   `manage_devices`, export needs `export_data` plus `view_fleet`.
+- Agent event batches are persisted in one set-based database transaction (D-082): device
+  state, events and liveness commit or roll back together, and replay remains idempotent.
+  The per-event write round trips were removed (debug in-process 200-event batches measured
+  0.25–2.23 ms/event, down from 13.24–15.56 ms/event before the change).
 - The refresh itself added no product capability, hidden monitoring or client-side
   authorisation; the separate administration scope is the only new capability and is fully
   server-authoritative. Static suite is now 17 files and 163 tests.

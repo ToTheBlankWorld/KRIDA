@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-17 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36 and the inventory bulk CSV import/export in §37 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37 and single-transaction batch ingestion in §38 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss. Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -43,7 +43,7 @@ as the server half — the half that can be verified without an agent.
 | Component | State |
 | --- | --- |
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). Post-1.0.0 timestamps moved from `chrono` to `time` 0.3.55 through the central `timestamp` helper (`format`, `parse`, `now`, `filename_stamp`, `elapsed` and serde adapters; D-080). 134 unit tests |
-| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). Post-1.0.0 the asset register gained a filtered, formula-guarded, 20 000-row CSV export and an atomic RFC 4180 CSV import (`inventory_csv.rs`, `CsvBody`, transaction + `assets.import` audit; D-081, §37). 118 unit tests (2 ignored), 19 engine, 61 HTTP, 5 security and 1 migration integration test |
+| `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). Post-1.0.0 the asset register gained a filtered, formula-guarded, 20 000-row CSV export and an atomic RFC 4180 CSV import (`inventory_csv.rs`, `CsvBody`, transaction + `assets.import` audit; D-081, §37). Post-1.0.0 ingestion persists each validated event batch in one set-based transaction (`store::ingest_event_batch`: one liveness update, one device upsert per stable key, one set-based event insert, post-commit alerts only for stored events; D-082, §38). 118 unit tests (2 ignored), 19 engine, 67 HTTP, 1 ignored ingestion measurement, 5 security and 1 migration integration test |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. 119 unit tests and 1 dropped-TCP integration test, 1 ignored |
 | `web/` | React 19 + TypeScript SPA built with Vite, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077), and the inventory screen adds filtered CSV export plus a strict-UTF-8 import dialog with template download and an over-cap warning (D-081). 163 unit tests across 17 files; gated typecheck, lint, build and bundle budget |
 | Database | Nine migrations apply cleanly from empty to a working schema |
@@ -2247,10 +2247,15 @@ re-run on the final tree; results are in §17.1. No existing test was weakened a
     custody of the host is a deployment obligation that the product does not yet help with (D-032).
     Post-1.0.0 `rotate-ca`/`retire-ca` replace the CA without fleet re-enrolment (D-078, §34), but
     distributing the new `venue-ca.pem` and restarting agents/browsers remain manual operator steps.
-20. **Event-batch latency is unexplained.** Answered batches measured 16–508 ms in the Stage 05 smoke run
-    against ~12 ms for a heartbeat, while Stage 04 measured ~2 300 events/s for 50-event batches (§5.5).
-    The Stage 12 load runs under 100 simulated PCs completed with zero failures and zero loss, but no
-    per-batch p50/p95 distribution was collected, so the cause is still not isolated.
+20. **Event-batch round trips are eliminated (resolved post-1.0.0); load distribution remains open.**
+    The Stage 05 smoke run answered batches in 16–508 ms against ~12 ms for a heartbeat, while Stage 04
+    measured ~2 300 events/s for 50-event batches (§5.5), and the cause was not isolated then. Post-1.0.0
+    the handler's per-event upsert/presence/insert loop was replaced by one set-based transaction
+    (D-082, §38): on the debug test profile, in-process router and loopback PostgreSQL 16, 200-event
+    batches median 1.57 ms/event (keyboard disconnects), 2.23 (toggle) and 0.25 (storage connects),
+    against 15.10 / 15.56 / 13.24 before. The Stage 05 TLS/smoke range was not re-run under identical
+    conditions, and no per-batch p50/p95 distribution under Stage 12 fleet load or on a release build has
+    been collected, so that separate open item stays in §19.
 21. **Agent credentials expire at a server ceiling (resolved post-1.0.0).** The server enforces
     `KRIDA_CREDENTIAL_MAX_AGE_HOURS` (default 1440 h / 60 days) and accepts an expired but unrevoked
     credential only for rotation (D-069, §25). Revocation remains the immediate control, and expiry does
@@ -2407,7 +2412,6 @@ the v1.0.0 release inherits every unresolved limitation listed in §18.
 | Item | Severity | Target |
 | --- | --- | --- |
 | Heartbeat latency investigation | Low (capacity is sufficient) | post-1.0.0 |
-| Ingestion round trips per event | Medium - 16-508 ms per answered batch, cause not isolated; no per-batch distribution under Stage 12 load | post-1.0.0 |
 | Real-LAN transport measurement | Medium - loopback only so far (100 simulated PCs at Stage 12) | post-1.0.0 |
 | Register matched against a real Windows serial | Medium — the normaliser meets synthetic serials only | 02/03 follow-up |
 | Assistive-technology pass (NVDA/TalkBack) | Medium - semantics built, not AT-verified | post-1.0.0 |
@@ -2480,8 +2484,13 @@ removed and verified in §36 (D-080): both lockfiles and the compiled graph cont
 Inventory bulk entry, import and export was removed and verified in §37 (D-081): the register has an
 all-or-nothing UTF-8 CSV import with template and `assets.import` audit, and a filtered CSV export
 capped at 20 000 rows with formula guarding, a truncation marker and `assets.export` audit. A 20 000-row
-export latency-under-load run and a browser-driven import/export pass remain **Not tested**. The
-dashboard refresh and accessibility audit are recorded in §22.
+export latency-under-load run and a browser-driven import/export pass remain **Not tested**.
+Single-transaction batch ingestion was removed from the table and verified in §38 (D-082): the handler
+persists a validated batch with one liveness update, one device upsert per stable key, one set-based
+event insert and post-commit alerts for stored events in one transaction, cutting debug in-process
+200-event batches from 13.24–15.56 to 0.25–2.23 ms/event; per-batch latency distribution under Stage 12
+load remains a separate **Not tested** item in the table above. The dashboard refresh and accessibility
+audit are recorded in §22.
 
 ---
 
@@ -2510,7 +2519,8 @@ next work is the highest-impact open items in §19, in this order:
    (§33, D-077), venue CA rollover uses a cross-signed overlap with `rotate-ca`/`retire-ca` (§34, D-078),
    and the server data layer moved to sqlx 0.9.1 with the lockfile advisories cleared (§35, D-079), and
    timestamps migrated from `chrono` to `time` with the advisory ignore removed (D-080, §36); the
-   asset register gained atomic CSV import and filtered CSV export (§37, D-081);
+   asset register gained atomic CSV import and filtered CSV export (§37, D-081); ingestion batches now
+   persist in one set-based transaction with the per-event round-trip bottleneck removed (§38, D-082);
    the remaining items in §19 are measurement, hardware, deployment and environment gaps. (Static asset
    compression was completed post-1.0.0 – D-067, §23.)
 5. **CI and dependency follow-ups:** enable the GitHub workflow once a token with `workflow` scope is
@@ -3632,3 +3642,90 @@ client-side authorisation control was added. Decision record: D-081.*
   need a budget or code-splitting decision.
 - The ignored tests (two server unit measurement tests and one agent test) are unchanged pre-existing
   ignores, not newly introduced by this scope.
+
+---
+
+## 38. Post-1.0.0 batch event ingestion transaction (2026-12-17)
+
+*Not a new stage: closes the open §19 item "Ingestion round trips per event". The agent ingestion
+handler now persists each validated event batch in one set-based transaction, and alerts run after
+commit only for stored events. No database migration, wire-format change, route, permission, dependency
+or dashboard change was made. Decision record: D-082.*
+
+### What changed
+
+- **Store batch path (`crates/krida-server/src/store.rs`).** Added `StoredBatchEvent`,
+  `BatchIngestOutcome` and `ingest_event_batch(pool, pc_id, events)`. Payloads are serialised before the
+  transaction; device snapshots are collapsed in a `BTreeMap` keyed by stable key (last snapshot wins,
+  final `present` from the last event, `saw_present` records whether any event reported the device
+  present so a connect-then-disconnect resets `absent_since`); event IDs are deduplicated keeping the
+  first occurrence. One transaction then updates `pcs.last_seen_at`/`status` once, upserts all distinct
+  devices with one `jsonb_to_recordset` statement ordered by stable key (preserving `first_seen` and the
+  existing absent-since rules), inserts unique events with one set-based statement ordered by id using
+  `ON CONFLICT (id) DO NOTHING RETURNING id`, and commits. The outcome carries `accepted`,
+  `duplicates = events.len() - accepted`, and the stored events in request order with their resolved
+  device ids. The existing sequential helpers remain for tests and other callers.
+- **Handler (`crates/krida-server/src/routes/agent.rs`).** Protocol version, batch validation and the
+  foreign `pc_id` refusal still run before the transaction, so invalid or cross-PC batches write nothing,
+  including liveness. The handler calls `store::ingest_event_batch`, then runs `alerts::on_event` after
+  commit in request order for stored events only, logging and continuing if a rule fails. The response
+  contract (`accepted`, `duplicates`, `rejected`) is unchanged.
+- **Atomicity and alert semantics.** A database failure anywhere in the batch now rolls back events,
+  device state and liveness together; previously liveness was a separate committed statement and a
+  partial batch could survive a 500. Because all events commit before rules run, count-based rules see
+  the whole batch: `repeated_removals` raises on the first qualifying disconnect in request order with a
+  detail counting all committed disconnects, whereas the old per-event loop used the threshold event as
+  evidence. This is explicit and covered by the alert test; `tests/engine.rs` continues to use the
+  sequential store helpers.
+- **Tests (`crates/krida-server/tests/http.rs`).** Added `batch_event` and `agent_event` helpers and six
+  HTTP tests: `ingested_batches_apply_device_state_like_sequential_events`,
+  `duplicate_identifiers_in_one_batch_store_once_and_count_as_duplicates`,
+  `concurrent_batches_for_one_pc_store_each_event_once`,
+  `invalid_foreign_protocol_and_oversized_batches_write_nothing`,
+  `a_database_failure_rolls_back_the_whole_batch_and_retry_succeeds` and
+  `batch_alerts_cover_only_stored_events_and_do_not_repeat_on_replay`. Added ignored measurement test
+  `crates/krida-server/tests/ingest_measurement.rs` (three scenarios, five 200-event HTTP batches each,
+  own scratch schemas) for the before/after round-trip figures.
+- **Docs.** `ARCHITECTURE.md` (§7.2 liveness, §7.3 idempotency/atomicity contradiction reconciled with §9,
+  §9 failure row, §10 ingestion row, alert-engine entry point), `SECURITY.md` (§12.1 ingestion security
+  checks), `TESTING_STRATEGY.md` (§5.6 historical note and new §6.15), `PERFORMANCE.md` (§10),
+  `DECISIONS.md` (D-082), `PROJECT_STATUS.md` (§1, §2, §18.20, §19, §20, §38) and `README.md`.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Passed** | Clean |
+| `cargo clippy --workspace --all-targets --features krida-server/integration -- -D warnings` | **Passed** | Exit 0, no warnings |
+| `cargo test --workspace --features krida-server/integration` (with `KRIDA_TEST_DATABASE_URL`) | **Passed** — 465 passed, 0 failed, 4 ignored | 119 agent unit (1 ignored) plus 1 dropped-TCP integration, 134 core, 118 server unit (2 ignored), 19 engine, 67 HTTP (up from 61), 1 ignored ingestion measurement (new), 1 migration, 5 security, 1 doctest; ignored count is 4 because the new measurement test joins the three pre-existing ignores |
+| `cargo build --workspace --release` | **Passed** | Exit 0, final tree |
+| `cargo audit` | **Passed** — 0 vulnerabilities, 0 warnings | cargo-audit 0.23.0, 1 654 advisories loaded, 353 crate dependencies scanned |
+| `cargo deny check` | **Passed** | Exit 0 — `advisories ok, bans ok, licenses ok, sources ok`; duplicate-version warnings only; no advisory ignores |
+| `scripts/release/test-release-scripts.ps1` | **Passed** — 24 of 24 checks | Release script suite re-run after the final tree |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** — 17 files, 163 tests | No web files changed; gate re-run on the final tree |
+| `git diff --check` and UTF-8/secret scan | **Passed** | No whitespace errors; changed docs decode cleanly; no secrets in the diff |
+| New HTTP batch tests | **Passed** — 6 of 6 | `cargo test -p krida-server --features integration --test http batch` |
+| Ignored ingestion measurement (not part of suite) | **Passed** — 3 scenarios | `ingest_measurement.rs`: debug, in-process router, loopback PostgreSQL 16, 5 × 200-event batches; medians 313 ms (1.57 ms/event) keyboard disconnects, 445 ms (2.23 ms/event) toggle, 50 ms (0.25 ms/event) storage connects; baseline 3 020 ms (15.10), 3 112 ms (15.56), 2 648 ms (13.24) |
+| Per-batch latency distribution under Stage 12 fleet load and release build | **Not tested** | Measurement is debug, in-process and loopback only; the Stage 05 TLS/smoke range (16–508 ms) was not re-run under identical conditions |
+| Alert-path batching | **Not tested** | Out of scope: post-commit alerts still run per stored event, explaining the residual 1.57–2.23 ms/event on alertable bursts |
+| Physical hardware, real venue LAN, AT/cross-browser, one-hour idle CPU, multi-hour soak | **Not tested** | Unchanged from earlier scopes |
+| Elevated service/MSI and native PostgreSQL paths | **Blocked** | Unprivileged shell, WiX unavailable, no native PostgreSQL binaries; unchanged from earlier stages |
+
+### Known limitations
+
+- The measurement uses the debug test profile, an in-process Axum router and loopback PostgreSQL 16 in
+  Docker; it excludes TLS, a real network socket and fleet concurrency, and no release-build figure or
+  Stage 12 load distribution was collected. The Stage 05 16–508 ms TLS/smoke range remains un-reproduced
+  under identical conditions and "Per-batch latency distribution under load" stays open in §19.
+- The alert path is still per stored event after commit and dominates alertable bursts (1.57–2.23
+  ms/event against 0.25 ms/event for non-alertable storage connects). If a rule fails, the event remains
+  stored without its alert, as before.
+- `repeated_removals` evidence within a single batch now points at the first qualifying disconnect in
+  request order and its detail counts the whole committed batch; a consumer expecting the old
+  threshold-event evidence from sequential delivery should be aware of the documented change.
+- Liveness now rolls back with a failed batch instead of committing before event writes. This is the
+  intended atomic behaviour, but it differs from the previous path where a mid-batch failure still
+  refreshed `last_seen_at`.
+- The batch is held in memory while being processed (bounded by `MAX_BATCH_EVENTS = 200`). The ignored
+  test count is now 4 (two server unit measurement tests, one agent test and the new ingestion
+  measurement); all database tests remain debug-build Docker/loopback integration tests.

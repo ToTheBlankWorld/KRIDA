@@ -526,6 +526,9 @@ Stage 06 added the alert engine. These checks ran against a real database throug
 | `audit_log` still rejects `UPDATE` and `DELETE` | Automated, real database | **Passed** |
 | Event and alert history are read-only surfaces | `GET /events`, `GET /alerts/{id}` only; no write route exists. Cursor and filter input is validated (`invalid_kind`, `invalid_limit`, `invalid_since`, `invalid_range`, `invalid_cursor`) | **Passed** |
 | A rule that does not exist cannot be patched | Automated: `PATCH /alert-rules/not_a_kind` → 404 | **Passed** |
+| Rejected ingestion batches write nothing, including liveness | Automated: `invalid_foreign_protocol_and_oversized_batches_write_nothing` sends one malformed event, a foreign `pc_id`, protocol version 2 and 201 events after seeding stale liveness; each is refused `400`/`403`, event and device counts stay zero and `last_seen_at` is unchanged; a valid empty batch refreshes liveness once | **Passed** (post-1.0.0) |
+| A database failure mid-batch rolls the whole batch back | Automated: `a_database_failure_rolls_back_the_whole_batch_and_retry_succeeds` injects a trigger failure on the second event, asserts `500 internal_error` with no event, device row or liveness change, then drops the trigger and replays the same batch to `200 accepted: 2` with one device | **Passed** (post-1.0.0) |
+| Concurrent overlapping deliveries for one PC store each event once | Automated: `concurrent_batches_for_one_pc_store_each_event_once` races two three-event batches sharing IDs in opposite order; both answer `200`, `accepted` sums to 3, `duplicates` sums to 3, and exactly 3 events and 2 devices are stored (D-082) | **Passed** (post-1.0.0) |
 
 Stage 07 added the dashboard's serving path and the live channel (`PROJECT_STATUS.md` §9):
 

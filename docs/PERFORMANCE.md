@@ -282,3 +282,51 @@ The known performance gaps from Stages 12 and 14 (one-hour idle CPU window, real
 latency distribution, multi-hour soak, dashboard/live-channel load) remain open after Stage 15 and are
 carried as post-1.0.0 items in `PROJECT_STATUS.md` §19. They are limitations of the v1.0.0 release, not
 resolved or reclassified by packaging work.
+
+## 10. Post-1.0.0 ingestion batch round trips (§38)
+
+**What changed.** `POST /api/v1/agent/events` previously ran `mark_seen` once and then, for every event
+in the batch, an `upsert_device`, a `set_device_presence` and an `insert_event` round trip (plus the
+alert path for stored events). A 200-event batch therefore issued hundreds of sequential statements,
+and a database failure part-way through left a committed prefix. D-082 replaces the handler loop with
+`store::ingest_event_batch`: one transaction, one liveness update, one set-based device upsert per
+distinct stable key, one set-based event insert and post-commit alerts for stored events in request
+order. The wire contract (`accepted`, `duplicates`, `rejected`) is unchanged.
+
+**Context.** 2026-12-17, Windows 11 x64 (10.0.26300), Intel Xeon E-2146G (6 cores / 12 threads), 31.8 GiB
+RAM, `rustc 1.100.1`, **debug test profile** (unoptimised — a floor, not a capacity claim), PostgreSQL
+16-alpine in Docker on `127.0.0.1:5432` on the same host. The server router was invoked in-process with
+`tower::ServiceExt::oneshot`, so the timing excludes TLS, a TCP loopback socket and JSON transfer over a
+network; it includes real login/enrolment sessions, agent authentication, request extraction, the full
+handler and SQL against the real connection pool.
+
+**Method.** `crates/krida-server/tests/ingest_measurement.rs` (ignored test, run explicitly) creates a
+fresh migrated scratch schema per scenario, enrols one PC and sends five 200-event batches through the
+real router. Each scenario changes only the event mix: `disconnect-burst` sends 200 `device_disconnected`
+events for one keyboard (every stored event takes the alertable path after commit), `toggle-burst`
+alternates connect/disconnect for one keyboard, and `storage-connect-burst` sends 200
+`device_connected` events for one storage device (the alert path returns early because storage is not
+alertable). The median and maximum of the five wall-clock batch latencies are reported. The baseline was
+measured with the same harness and method against the previous sequential handler before the change;
+the post column is the final tree. Command:
+`KRIDA_TEST_DATABASE_URL=... cargo test -p krida-server --features integration --test ingest_measurement -- --ignored --nocapture`.
+
+| Scenario (5 × 200-event batches) | Baseline median | Post median | Post max | Post median ms/event | Reduction |
+| --- | --- | --- | --- | --- | --- |
+| `disconnect-burst` | 3 020 ms (15.10 ms/event) | **313 ms** | 330 ms | **1.57** | 9.6× |
+| `toggle-burst` | 3 112 ms (15.56 ms/event) | **445 ms** | 466 ms | **2.23** | 7.0× |
+| `storage-connect-burst` | 2 648 ms (13.24 ms/event) | **50 ms** | 73 ms | **0.25** | 53.0× |
+
+**Interpretation.** Removing the per-event round trips cuts the storage-connect burst by ~53× and
+confirms the old cost was the write loop rather than the alert path. The two keyboard bursts improve by
+~7–10× but still measure 1.57–2.23 ms/event because `alerts::on_event` runs after commit for every
+stored event (each alertable event performs count/rule/cooldown reads, and some raise audit writes);
+alert-path batching is not part of this scope. The five storage samples spanned a 50 ms median to
+73 ms maximum, so the figures are order-of-magnitude evidence of the structural change, not a benchmark.
+
+**Not tested / limits.** Debug test profile, in-process router, loopback PostgreSQL in Docker, no TLS,
+no network, single process and default pool; no release-build measurement and no re-run under the
+Stage 12 100-agent load or a per-batch p50/p95 distribution under load. The Stage 05 smoke range
+(16–508 ms per answered batch over its original TLS/smoke path) was not reproduced under identical
+conditions; `PROJECT_STATUS.md` §19 still carries per-batch latency distribution under load as open.
+The old sequential store helpers remain for `tests/engine.rs` and are unaffected by this measurement.

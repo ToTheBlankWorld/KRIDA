@@ -28,6 +28,7 @@ use krida_core::session::DisconnectionPolicy;
 use sqlx::PgPool;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -704,6 +705,238 @@ pub async fn set_device_presence(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// One event actually stored by [`ingest_event_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredBatchEvent {
+    /// Index of the event in the request batch.
+    pub index: usize,
+    /// Device row the event was linked to, when the event concerned one.
+    pub device_id: Option<DeviceId>,
+}
+
+/// What persisting a validated ingestion batch wrote.
+#[derive(Debug, Clone)]
+pub struct BatchIngestOutcome {
+    /// Events stored by this batch.
+    pub accepted: usize,
+    /// Events already present, including repeats of an identifier inside the same batch.
+    pub duplicates: usize,
+    /// Stored events in request order, for post-commit alert evaluation.
+    pub stored: Vec<StoredBatchEvent>,
+}
+
+/// State accumulated for one device across all events in a batch.
+struct DeviceAccumulator {
+    /// Snapshot from the last event in the batch that named this device.
+    snapshot: DeviceSnapshot,
+    /// Whether the last event left the device present.
+    present: bool,
+    /// Whether any event in the batch reported the device present. A present
+    /// event clears `absent_since`, so a later disconnect starts a new absence
+    /// window even if the device was already absent before the batch.
+    saw_present: bool,
+}
+
+/// Persists one validated event batch in a single transaction.
+///
+/// The previous shape issued an upsert, a presence update and an event insert
+/// for every event; a 200-event batch meant hundreds of sequential round trips
+/// and a database failure part-way through left a prefix of the batch behind.
+/// Here the device states are collapsed to one row per stable key (last snapshot
+/// wins, with `saw_present` preserving the clear-then-absent transition) and
+/// written with one set-based upsert; unique event identifiers are inserted with
+/// one set-based statement; liveness is updated once; and all of it commits or
+/// rolls back together. Event order is preserved in `stored` so alert rules can
+/// run afterwards for exactly the events that were inserted.
+///
+/// Duplicate event identifiers inside the same batch still count as duplicates
+/// and only the first occurrence is stored, while device state still reflects
+/// every occurrence, matching the old sequential path.
+pub async fn ingest_event_batch(
+    pool: &PgPool,
+    pc_id: PcId,
+    events: &[DeviceEvent],
+) -> anyhow::Result<BatchIngestOutcome> {
+    // Serialising the payloads first keeps a (theoretical) serialisation failure
+    // before the first write, like validation in the handler.
+    let payloads: Vec<serde_json::Value> = events
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()?;
+
+    let mut devices: BTreeMap<String, DeviceAccumulator> = BTreeMap::new();
+    for event in events {
+        if let Some(snapshot) = &event.device {
+            let present = event.kind != krida_core::event::EventKind::DeviceDisconnected;
+            let entry = devices
+                .entry(snapshot.key.clone())
+                .or_insert_with(|| DeviceAccumulator {
+                    snapshot: snapshot.clone(),
+                    present,
+                    saw_present: present,
+                });
+            entry.snapshot = snapshot.clone();
+            entry.present = present;
+            entry.saw_present |= present;
+        }
+    }
+
+    // One identifier maps to one event row. Keep the first occurrence in request
+    // order so the stored payload is the one the old sequential path kept.
+    let mut seen_ids = HashSet::new();
+    let first_occurrences: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| seen_ids.insert(event.event_id).then_some(index))
+        .collect();
+
+    let mut tx = pool.begin().await?;
+
+    // Liveness is part of the same unit of work: a failed batch must not prove
+    // the machine reported anything.
+    sqlx::query("UPDATE pcs SET last_seen_at = now(), status = 'online' WHERE id = $1")
+        .bind(pc_id.as_uuid())
+        .execute(&mut *tx)
+        .await?;
+
+    let mut device_ids: HashMap<String, DeviceId> = HashMap::new();
+    if !devices.is_empty() {
+        let device_rows: Vec<serde_json::Value> = devices
+            .iter()
+            .map(|(key, acc)| {
+                let snapshot = &acc.snapshot;
+                serde_json::json!({
+                    "id": DeviceId::new().as_uuid(),
+                    "stable_key": key,
+                    "tier": snapshot.tier.prefix(),
+                    // Preserves the exact value the previous upsert stored. The
+                    // column's historical spelling is lowercase Debug output.
+                    "category": format!("{:?}", snapshot.category).to_lowercase(),
+                    "name": snapshot.name.clone(),
+                    "vendor_id": i32::from(snapshot.vendor_id),
+                    "product_id": i32::from(snapshot.product_id),
+                    "port": snapshot.port.clone(),
+                    "present": acc.present,
+                    "saw_present": acc.saw_present,
+                })
+            })
+            .collect();
+
+        let rows = sqlx::query(
+            "WITH incoming AS ( \
+                 SELECT * FROM jsonb_to_recordset($2::jsonb) AS r( \
+                     id uuid, stable_key text, tier text, category text, name text, \
+                     vendor_id integer, product_id integer, port text, \
+                     present boolean, saw_present boolean) \
+             ), merged AS ( \
+                 SELECT i.id, i.stable_key, i.tier, i.category, i.name, i.vendor_id, \
+                        i.product_id, i.port, i.present, \
+                        CASE \
+                            WHEN i.present THEN NULL \
+                            WHEN i.saw_present OR d.absent_since IS NULL THEN now() \
+                            ELSE d.absent_since \
+                        END AS absent_since \
+                 FROM incoming i \
+                 LEFT JOIN devices d ON d.pc_id = $1 AND d.stable_key = i.stable_key \
+             ) \
+             INSERT INTO devices \
+                 (id, pc_id, stable_key, tier, category, name, vendor_id, product_id, port, \
+                  present, absent_since) \
+             SELECT id, $1, stable_key, tier, category, name, vendor_id, product_id, port, \
+                    present, absent_since \
+             FROM merged \
+             ORDER BY stable_key \
+             ON CONFLICT (pc_id, stable_key) DO UPDATE SET \
+                 name = EXCLUDED.name, \
+                 category = EXCLUDED.category, \
+                 port = EXCLUDED.port, \
+                 tier = EXCLUDED.tier, \
+                 present = EXCLUDED.present, \
+                 last_seen = now(), \
+                 absent_since = EXCLUDED.absent_since \
+             RETURNING id, stable_key",
+        )
+        .bind(pc_id.as_uuid())
+        .bind(serde_json::Value::Array(device_rows))
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for row in rows {
+            device_ids.insert(row.get("stable_key"), DeviceId::from_uuid(row.get("id")));
+        }
+    }
+
+    let event_device_ids: Vec<Option<DeviceId>> = events
+        .iter()
+        .map(|event| match &event.device {
+            Some(snapshot) => device_ids
+                .get(&snapshot.key)
+                .copied()
+                .map(Some)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "device {} was not returned by the batch upsert",
+                        snapshot.key
+                    )
+                }),
+            None => Ok(None),
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+
+    let mut event_rows: Vec<serde_json::Value> = Vec::with_capacity(first_occurrences.len());
+    for &index in &first_occurrences {
+        let event = &events[index];
+        event_rows.push(serde_json::json!({
+            "id": event.event_id.as_uuid(),
+            "pc_id": event.pc_id.as_uuid(),
+            "device_id": event_device_ids[index].map(DeviceId::as_uuid),
+            "kind": event.kind.code(),
+            "occurred_at": krida_core::timestamp::format(event.occurred_at),
+            "payload": &payloads[index],
+        }));
+    }
+
+    let mut inserted_ids: HashSet<Uuid> = HashSet::new();
+    if !event_rows.is_empty() {
+        let rows = sqlx::query(
+            "INSERT INTO device_events (id, pc_id, device_id, kind, occurred_at, payload) \
+             SELECT id, pc_id, device_id, kind, occurred_at, payload \
+             FROM jsonb_to_recordset($1::jsonb) AS r( \
+                 id uuid, pc_id uuid, device_id uuid, kind text, \
+                 occurred_at timestamptz, payload jsonb) \
+             ORDER BY id \
+             ON CONFLICT (id) DO NOTHING \
+             RETURNING id",
+        )
+        .bind(serde_json::Value::Array(event_rows))
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in rows {
+            inserted_ids.insert(row.get("id"));
+        }
+    }
+
+    tx.commit().await?;
+
+    let mut stored = Vec::with_capacity(inserted_ids.len());
+    for &index in &first_occurrences {
+        let event = &events[index];
+        if inserted_ids.contains(&event.event_id.as_uuid()) {
+            stored.push(StoredBatchEvent {
+                index,
+                device_id: event_device_ids[index],
+            });
+        }
+    }
+    let accepted = stored.len();
+    let duplicates = events.len() - accepted;
+    Ok(BatchIngestOutcome {
+        accepted,
+        duplicates,
+        stored,
+    })
 }
 
 // --- Asset register (stage 08) --------------------------------------------

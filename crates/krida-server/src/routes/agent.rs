@@ -131,18 +131,12 @@ async fn ingest(
         .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
 
     // Every event is validated before anything is written, so a rejected batch
-    // leaves no trace. A database failure part-way through the writes below is a
-    // different case: the surviving rows are real, the response is a 500, and the
-    // agent retries the whole batch — which is safe because each event carries its
-    // own identifier and re-delivery is recognised as a duplicate.
-    for event in &body.events {
-        event
-            .validate()
-            .map_err(|error| ApiError::invalid(error.code(), error.to_string()))?;
-    }
+    // leaves no trace. The writes themselves now run in one transaction: a
+    // database failure rolls the whole batch back, the response is a 500, and
+    // the agent retries it safely because each event carries its own identifier.
+    // An event claiming to belong to another PC is refused before the transaction
+    // opens: a compromised agent may only write about itself.
 
-    // An agent may only write about itself. Without this check, a compromised
-    // PC could inject events into another machine's history.
     if body.events.iter().any(|event| event.pc_id != agent.pc_id) {
         warn!(%agent.pc_id, "event batch contained a foreign pc_id");
         return Err(ApiError::Forbidden {
@@ -150,49 +144,23 @@ async fn ingest(
         });
     }
 
-    // A validated batch proves the agent is alive; liveness is written once per
-    // batch rather than once per request.
-    store::mark_seen(&state.db, agent.pc_id)
+    let outcome = store::ingest_event_batch(&state.db, agent.pc_id, &body.events)
         .await
         .map_err(ApiError::Internal)?;
 
-    let mut accepted = 0usize;
-    let mut duplicates = 0usize;
-
-    for event in &body.events {
-        let device_id = match &event.device {
-            Some(snapshot) => {
-                let id = store::upsert_device(&state.db, agent.pc_id, snapshot)
-                    .await
-                    .map_err(ApiError::Internal)?;
-                let present = event.kind != krida_core::event::EventKind::DeviceDisconnected;
-                store::set_device_presence(&state.db, id, present)
-                    .await
-                    .map_err(ApiError::Internal)?;
-                Some(id)
-            }
-            None => None,
-        };
-
-        let payload =
-            serde_json::to_value(event).map_err(|error| ApiError::Internal(error.into()))?;
-        let inserted = store::insert_event(&state.db, event, device_id, &payload)
-            .await
-            .map_err(ApiError::Internal)?;
-
-        if inserted {
-            accepted += 1;
-            if let Err(error) = crate::alerts::on_event(&state, event, device_id).await {
-                warn!(error = %error, "alert rule failed");
-            }
-        } else {
-            duplicates += 1;
+    // Alert rules run only for events that were inserted, in request order. They
+    // run after commit because the evidence row must already exist for the
+    // alert's foreign key; a rule failure still costs an alert, not the event.
+    for stored in &outcome.stored {
+        let event = &body.events[stored.index];
+        if let Err(error) = crate::alerts::on_event(&state, event, stored.device_id).await {
+            warn!(error = %error, "alert rule failed");
         }
     }
 
     Ok(Json(EventBatchResponse {
-        accepted,
-        duplicates,
+        accepted: outcome.accepted,
+        duplicates: outcome.duplicates,
         rejected: 0,
     }))
 }

@@ -302,6 +302,44 @@ fn event_id(n: u128) -> String {
     format!("01920000-0000-7000-8000-{n:012}")
 }
 
+/// Builds a device event with a current occurrence time and explicit device fields.
+fn batch_event(
+    id: &str,
+    pc_id: &str,
+    kind: &str,
+    key: &str,
+    category: &str,
+    name: &str,
+    port: Option<&str>,
+) -> Value {
+    json!({
+        "event_id": id,
+        "pc_id": pc_id,
+        "occurred_at": timestamp::format(timestamp::now()),
+        "kind": kind,
+        "device": {
+            "key": key,
+            "tier": "serial",
+            "category": category,
+            "name": name,
+            "vendor_id": 1133,
+            "product_id": 50076,
+            "port": port
+        }
+    })
+}
+
+/// Builds an agent lifecycle event, which carries no device.
+fn agent_event(id: &str, pc_id: &str, kind: &str) -> Value {
+    json!({
+        "event_id": id,
+        "pc_id": pc_id,
+        "occurred_at": timestamp::format(timestamp::now()),
+        "kind": kind,
+        "device": null
+    })
+}
+
 /// Reads the test database URL, or skips the test while saying so.
 ///
 /// A test that returns early without a word is indistinguishable from a test
@@ -470,6 +508,651 @@ async fn ingestion_is_idempotent() {
         1,
         "the replay must not have stored a second row"
     );
+}
+
+#[tokio::test]
+async fn ingested_batches_apply_device_state_like_sequential_events() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-BATCH-STATE").await;
+    let pc_uuid: uuid::Uuid = pc_id.parse().expect("pc id");
+
+    let key = "serial:BATCH-ST-1";
+    let first_batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(100), &pc_id, "device_connected", key, "storage", "Storage A", Some("USB 1")),
+            batch_event(&event_id(101), &pc_id, "device_disconnected", key, "storage", "Storage A renamed", Some("USB 2")),
+            agent_event(&event_id(102), &pc_id, "agent_started"),
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(first_batch.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 3, "{body}");
+    assert_eq!(body["duplicates"], 0, "{body}");
+    assert_eq!(body["rejected"], 0, "{body}");
+
+    let row: (
+        uuid::Uuid,
+        String,
+        Option<String>,
+        bool,
+        Option<time::OffsetDateTime>,
+        time::OffsetDateTime,
+        time::OffsetDateTime,
+    ) = sqlx::query_as(
+        "SELECT id, name, port, present, absent_since, first_seen, last_seen \
+         FROM devices WHERE pc_id = $1 AND stable_key = $2",
+    )
+    .bind(pc_uuid)
+    .bind(key)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("device row");
+    assert_eq!(row.1, "Storage A renamed", "last snapshot wins");
+    assert_eq!(row.2.as_deref(), Some("USB 2"));
+    assert!(!row.3, "the final event disconnected the device");
+    assert!(
+        row.4.is_some(),
+        "a newly absent device records when it left"
+    );
+    let device_id = row.0;
+    let first_seen = row.5;
+    let first_last_seen = row.6;
+    assert!(first_last_seen >= first_seen);
+
+    // Stored payloads and device links match the original report.
+    let stored_events: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM device_events WHERE pc_id = $1")
+            .bind(pc_uuid)
+            .fetch_one(&harness.pool)
+            .await
+            .expect("event count");
+    assert_eq!(stored_events, 3);
+    let (payload, linked_device): (Value, Option<uuid::Uuid>) =
+        sqlx::query_as("SELECT payload, device_id FROM device_events WHERE id = $1")
+            .bind(event_id(100).parse::<uuid::Uuid>().expect("event id"))
+            .fetch_one(&harness.pool)
+            .await
+            .expect("event row");
+    assert_eq!(payload, first_batch["events"][0]);
+    assert_eq!(linked_device, Some(device_id));
+    let system_link: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT device_id FROM device_events WHERE id = $1")
+            .bind(event_id(102).parse::<uuid::Uuid>().expect("event id"))
+            .fetch_one(&harness.pool)
+            .await
+            .expect("system event");
+    assert!(system_link.is_none());
+
+    // A later disconnect keeps the original absence timestamp and first_seen.
+    let absent_before = row.4.expect("absent since");
+    let second_batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(103), &pc_id, "device_disconnected", key, "storage", "Storage B", Some("USB 3")),
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(second_batch)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 1, "{body}");
+    let after_repeat: (
+        String,
+        Option<String>,
+        bool,
+        Option<time::OffsetDateTime>,
+        time::OffsetDateTime,
+        time::OffsetDateTime,
+    ) = sqlx::query_as(
+        "SELECT name, port, present, absent_since, first_seen, last_seen \
+         FROM devices WHERE id = $1",
+    )
+    .bind(device_id)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("device after repeat");
+    assert_eq!(after_repeat.0, "Storage B");
+    assert_eq!(after_repeat.1.as_deref(), Some("USB 3"));
+    assert!(!after_repeat.2);
+    assert_eq!(after_repeat.3, Some(absent_before));
+    assert_eq!(after_repeat.4, first_seen);
+    assert!(after_repeat.5 >= first_last_seen);
+
+    // An arrival clears absence; first_seen is still preserved.
+    let third_batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(104), &pc_id, "device_connected", key, "storage", "Storage C", None),
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(third_batch)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after_connect: (
+        String,
+        Option<String>,
+        bool,
+        Option<time::OffsetDateTime>,
+        time::OffsetDateTime,
+    ) = sqlx::query_as(
+        "SELECT name, port, present, absent_since, first_seen FROM devices WHERE id = $1",
+    )
+    .bind(device_id)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("device after connect");
+    assert_eq!(after_connect.0, "Storage C");
+    assert_eq!(after_connect.1, None);
+    assert!(after_connect.2);
+    assert_eq!(after_connect.3, None, "presence clears absence");
+    assert_eq!(after_connect.4, first_seen);
+
+    // A connect followed by a disconnect in the same batch starts a fresh
+    // absence window instead of reusing the old timestamp.
+    sqlx::query("UPDATE devices SET absent_since = '2020-01-01T00:00:00Z' WHERE id = $1")
+        .bind(device_id)
+        .execute(&harness.pool)
+        .await
+        .expect("seed old absence");
+    let fourth_batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(105), &pc_id, "device_connected", key, "storage", "Storage D", Some("USB 4")),
+            batch_event(&event_id(106), &pc_id, "device_disconnected", key, "storage", "Storage E", None),
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(fourth_batch)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let reset: (String, bool, Option<time::OffsetDateTime>) =
+        sqlx::query_as("SELECT name, present, absent_since FROM devices WHERE id = $1")
+            .bind(device_id)
+            .fetch_one(&harness.pool)
+            .await
+            .expect("device after reset");
+    assert_eq!(reset.0, "Storage E");
+    assert!(!reset.1);
+    let reset_at = reset.2.expect("new absence timestamp");
+    assert!(
+        reset_at > timestamp::parse("2021-01-01T00:00:00Z").expect("cutoff"),
+        "a connect then disconnect in one batch must reset absent_since, got {reset_at}"
+    );
+
+    // A brand-new device that arrives and leaves within one batch ends absent.
+    let fifth_batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(107), &pc_id, "device_connected", "serial:BATCH-ST-2", "storage", "New X", Some("USB 5")),
+            batch_event(&event_id(108), &pc_id, "device_disconnected", "serial:BATCH-ST-2", "storage", "New Y", None),
+            batch_event(&event_id(109), &pc_id, "device_disconnected", "serial:BATCH-ST-2", "storage", "New Z", None),
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(fifth_batch)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let new_device: (String, bool, Option<time::OffsetDateTime>, i64) = sqlx::query_as(
+        "SELECT name, present, absent_since, \
+             (SELECT count(*) FROM devices WHERE pc_id = $1 AND stable_key = 'serial:BATCH-ST-2') \
+         FROM devices WHERE pc_id = $1 AND stable_key = 'serial:BATCH-ST-2'",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("new device");
+    assert_eq!(new_device.0, "New Z");
+    assert!(!new_device.1);
+    assert!(new_device.2.is_some());
+    assert_eq!(new_device.3, 1, "one row per stable key");
+}
+
+#[tokio::test]
+async fn duplicate_identifiers_in_one_batch_store_once_and_count_as_duplicates() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-BATCH-DUP").await;
+    let pc_uuid: uuid::Uuid = pc_id.parse().expect("pc id");
+
+    let duplicate = event_id(200);
+    let first_batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&duplicate, &pc_id, "device_connected", "serial:DUP-1", "storage", "First Name", Some("USB 1")),
+            batch_event(&duplicate, &pc_id, "device_disconnected", "serial:DUP-1", "storage", "Second Name", Some("USB 2")),
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(first_batch.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 1, "{body}");
+    assert_eq!(body["duplicates"], 1, "{body}");
+
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM device_events WHERE pc_id = $1")
+        .bind(pc_uuid)
+        .fetch_one(&harness.pool)
+        .await
+        .expect("stored count");
+    assert_eq!(stored, 1, "the repeated identifier must be stored once");
+    let payload: Value = sqlx::query_scalar("SELECT payload FROM device_events WHERE id = $1")
+        .bind(duplicate.parse::<uuid::Uuid>().expect("duplicate id"))
+        .fetch_one(&harness.pool)
+        .await
+        .expect("payload");
+    assert_eq!(
+        payload["device"]["name"], "First Name",
+        "the first occurrence is the stored evidence"
+    );
+    let device: (String, bool, Option<time::OffsetDateTime>) = sqlx::query_as(
+        "SELECT name, present, absent_since FROM devices WHERE pc_id = $1 AND stable_key = 'serial:DUP-1'",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("device");
+    assert_eq!(device.0, "Second Name");
+    assert!(!device.1);
+    assert!(device.2.is_some());
+
+    // Replaying the whole batch writes neither events nor a second device row.
+    let (status, body, _) = send_agent(&app, &credential, Some(first_batch)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 0, "{body}");
+    assert_eq!(body["duplicates"], 2, "{body}");
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM device_events WHERE pc_id = $1), \
+                (SELECT count(*) FROM devices WHERE pc_id = $1)",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("counts");
+    assert_eq!(counts, (1, 1));
+}
+
+#[tokio::test]
+async fn concurrent_batches_for_one_pc_store_each_event_once() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-BATCH-CONC").await;
+    let pc_uuid: uuid::Uuid = pc_id.parse().expect("pc id");
+
+    // Two overlapping deliveries for the same PC (for example a retry racing the
+    // original request) carry the same events in opposite order. The liveness
+    // update locks the PC row first, serialising the two transactions, and the
+    // primary-key conflict keeps the overlap from storing any event twice.
+    let first = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(700), &pc_id, "device_connected", "serial:CONC-1", "storage", "Conc A", Some("USB 1")),
+            batch_event(&event_id(701), &pc_id, "device_disconnected", "serial:CONC-1", "storage", "Conc B", Some("USB 1")),
+            batch_event(&event_id(702), &pc_id, "device_connected", "serial:CONC-2", "storage", "Conc C", Some("USB 2")),
+        ]
+    });
+    let second = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(702), &pc_id, "device_connected", "serial:CONC-2", "storage", "Conc C", Some("USB 2")),
+            batch_event(&event_id(701), &pc_id, "device_disconnected", "serial:CONC-1", "storage", "Conc B", Some("USB 1")),
+            batch_event(&event_id(700), &pc_id, "device_connected", "serial:CONC-1", "storage", "Conc A", Some("USB 1")),
+        ]
+    });
+    let submit = |body: Value| {
+        let app = app.clone();
+        let credential = credential.clone();
+        tokio::spawn(async move { send_agent(&app, &credential, Some(body)).await })
+    };
+    let timeout = std::time::Duration::from_secs(10);
+    let (left, right) = tokio::join!(
+        tokio::time::timeout(timeout, submit(first)),
+        tokio::time::timeout(timeout, submit(second)),
+    );
+    let (left_status, left_body, _) = left.expect("first batch timed out").expect("first task");
+    let (right_status, right_body, _) =
+        right.expect("second batch timed out").expect("second task");
+    assert_eq!(left_status, StatusCode::OK, "{left_body}");
+    assert_eq!(right_status, StatusCode::OK, "{right_body}");
+    let accepted = left_body["accepted"].as_u64().expect("left accepted")
+        + right_body["accepted"].as_u64().expect("right accepted");
+    let duplicates = left_body["duplicates"].as_u64().expect("left duplicates")
+        + right_body["duplicates"].as_u64().expect("right duplicates");
+    assert_eq!(accepted, 3, "each unique event is stored by one request");
+    assert_eq!(duplicates, 3, "the overlap is acknowledged as duplicates");
+
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM device_events WHERE pc_id = $1), \
+                (SELECT count(*) FROM devices WHERE pc_id = $1)",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("counts");
+    assert_eq!(counts, (3, 2));
+}
+
+#[tokio::test]
+async fn invalid_foreign_protocol_and_oversized_batches_write_nothing() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-BATCH-GUARD").await;
+    let (other, _, _) = enrol(&app, &cookie, "PC-BATCH-OTHER").await;
+    let pc_uuid: uuid::Uuid = pc_id.parse().expect("pc id");
+
+    let liveness = || async {
+        let last_seen: Option<time::OffsetDateTime> =
+            sqlx::query_scalar("SELECT last_seen_at FROM pcs WHERE id = $1")
+                .bind(pc_uuid)
+                .fetch_one(&harness.pool)
+                .await
+                .expect("liveness");
+        last_seen
+    };
+    let counts = || async {
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM device_events WHERE pc_id = $1), \
+                    (SELECT count(*) FROM devices WHERE pc_id = $1)",
+        )
+        .bind(pc_uuid)
+        .fetch_one(&harness.pool)
+        .await
+        .expect("counts");
+        counts
+    };
+
+    // Put liveness at a recognisable stale value; rejected batches must not
+    // touch it, while a valid batch must.
+    let stale = timestamp::parse("2020-01-01T00:00:00Z").expect("timestamp");
+    sqlx::query("UPDATE pcs SET last_seen_at = $2 WHERE id = $1")
+        .bind(pc_uuid)
+        .bind(stale)
+        .execute(&harness.pool)
+        .await
+        .expect("seed liveness");
+
+    // One malformed event rejects the whole batch before liveness is written.
+    let invalid = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(300), &pc_id, "device_connected", "serial:G-1", "storage", "Good", Some("USB 1")),
+            {
+                "event_id": event_id(301),
+                "pc_id": pc_id,
+                "occurred_at": timestamp::format(timestamp::now()),
+                "kind": "device_connected",
+                "device": null
+            }
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(invalid)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "malformed_payload", "{body}");
+    assert_eq!(counts().await, (0, 0));
+    assert_eq!(liveness().await, Some(stale));
+
+    // A foreign pc_id rejects the batch before any row or liveness write.
+    let foreign = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(302), &pc_id, "device_connected", "serial:G-2", "storage", "Own", Some("USB 2")),
+            batch_event(&event_id(303), &other, "device_connected", "serial:G-3", "storage", "Foreign", Some("USB 3"))
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(foreign)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "permission_denied", "{body}");
+    assert_eq!(counts().await, (0, 0));
+    assert_eq!(liveness().await, Some(stale));
+
+    // Wrong protocol version is refused before validation or writes.
+    let wrong_protocol = json!({
+        "protocol_version": 2,
+        "events": [
+            batch_event(&event_id(304), &pc_id, "device_connected", "serial:G-4", "storage", "Future", Some("USB 4"))
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(wrong_protocol)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "unsupported_protocol", "{body}");
+    assert_eq!(counts().await, (0, 0));
+    assert_eq!(liveness().await, Some(stale));
+
+    // More than 200 events is refused before writes.
+    let oversized_events: Vec<Value> = (0..=krida_core::event::MAX_BATCH_EVENTS)
+        .map(|n| agent_event(&event_id(400 + n as u128), &pc_id, "agent_started"))
+        .collect();
+    let oversized = json!({ "protocol_version": 1, "events": oversized_events });
+    let (status, body, _) = send_agent(&app, &credential, Some(oversized)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "batch_too_large", "{body}");
+    assert_eq!(counts().await, (0, 0));
+    assert_eq!(liveness().await, Some(stale));
+
+    // A valid empty batch is accepted and proves liveness once.
+    let (status, body, _) = send_agent(
+        &app,
+        &credential,
+        Some(json!({ "protocol_version": 1, "events": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 0, "{body}");
+    assert_eq!(body["duplicates"], 0, "{body}");
+    assert_eq!(body["rejected"], 0, "{body}");
+    assert!(
+        liveness().await.expect("liveness") > stale,
+        "a valid batch refreshes liveness"
+    );
+}
+
+#[tokio::test]
+async fn a_database_failure_rolls_back_the_whole_batch_and_retry_succeeds() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-BATCH-ATOMIC").await;
+    let pc_uuid: uuid::Uuid = pc_id.parse().expect("pc id");
+
+    let failing_id = event_id(502);
+    sqlx::query(
+        "CREATE FUNCTION fail_batch_event() RETURNS trigger AS $$ \
+         BEGIN \
+             IF NEW.id = '01920000-0000-7000-8000-000000000502'::uuid THEN \
+                 RAISE EXCEPTION 'injected batch failure'; \
+             END IF; \
+             RETURN NEW; \
+         END; \
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&harness.pool)
+    .await
+    .expect("fail function");
+    sqlx::query(
+        "CREATE TRIGGER fail_batch_event_trigger BEFORE INSERT ON device_events \
+         FOR EACH ROW EXECUTE FUNCTION fail_batch_event()",
+    )
+    .execute(&harness.pool)
+    .await
+    .expect("fail trigger");
+
+    let stale = timestamp::parse("2020-01-01T00:00:00Z").expect("timestamp");
+    sqlx::query("UPDATE pcs SET last_seen_at = $2 WHERE id = $1")
+        .bind(pc_uuid)
+        .bind(stale)
+        .execute(&harness.pool)
+        .await
+        .expect("seed liveness");
+
+    let batch = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(501), &pc_id, "device_connected", "serial:TXN-1", "storage", "First", Some("USB 1")),
+            batch_event(&failing_id, &pc_id, "device_disconnected", "serial:TXN-1", "storage", "Second", Some("USB 2"))
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(batch.clone())).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["code"], "internal_error", "{body}");
+
+    let counts: (i64, i64, Option<time::OffsetDateTime>) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM device_events WHERE pc_id = $1), \
+                (SELECT count(*) FROM devices WHERE pc_id = $1), \
+                (SELECT last_seen_at FROM pcs WHERE id = $1)",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("post-failure state");
+    assert_eq!(counts.0, 0, "no event from the failed batch survives");
+    assert_eq!(counts.1, 0, "no device from the failed batch survives");
+    assert_eq!(counts.2, Some(stale), "liveness rolled back with the batch");
+
+    // Remove the injected fault and replay the same batch: the agent's retry
+    // stores both events exactly once.
+    sqlx::query("DROP TRIGGER fail_batch_event_trigger ON device_events")
+        .execute(&harness.pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION fail_batch_event()")
+        .execute(&harness.pool)
+        .await
+        .expect("drop function");
+    let (status, body, _) = send_agent(&app, &credential, Some(batch)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 2, "{body}");
+    assert_eq!(body["duplicates"], 0, "{body}");
+    let retried: (i64, i64, Option<time::OffsetDateTime>) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM device_events WHERE pc_id = $1), \
+                (SELECT count(*) FROM devices WHERE pc_id = $1), \
+                (SELECT last_seen_at FROM pcs WHERE id = $1)",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("post-retry state");
+    assert_eq!(retried.0, 2);
+    assert_eq!(retried.1, 1);
+    assert!(
+        retried.2.expect("retry liveness") > stale,
+        "the retry committed liveness alongside the rows"
+    );
+}
+
+#[tokio::test]
+async fn batch_alerts_cover_only_stored_events_and_do_not_repeat_on_replay() {
+    let Some(base) = require_database() else {
+        return;
+    };
+    let harness = Harness::new(&base).await;
+    let app = harness.router();
+    let cookie = owner_cookie(&app).await;
+    let (pc_id, credential, _) = enrol(&app, &cookie, "PC-BATCH-ALERT").await;
+    let pc_uuid: uuid::Uuid = pc_id.parse().expect("pc id");
+
+    let duplicate = event_id(600);
+    let strangers = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&duplicate, &pc_id, "unknown_device", "serial:UNK-1", "other", "Stranger 1", Some("USB 1")),
+            batch_event(&duplicate, &pc_id, "unknown_device", "serial:UNK-1", "other", "Stranger 1", Some("USB 1")),
+            batch_event(&event_id(601), &pc_id, "unknown_device", "serial:UNK-2", "other", "Stranger 2", Some("USB 2"))
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(strangers.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 2, "{body}");
+    assert_eq!(body["duplicates"], 1, "{body}");
+    let alerts: Vec<(String, Option<uuid::Uuid>, Option<uuid::Uuid>)> = sqlx::query_as(
+        "SELECT kind, device_id, event_id FROM alerts WHERE kind = 'unknown_device' ORDER BY created_at",
+    )
+    .fetch_all(&harness.pool)
+    .await
+    .expect("unknown alerts");
+    assert_eq!(alerts.len(), 2, "one alert per stored unknown device");
+    for (_, _, event) in &alerts {
+        assert!(event.is_some(), "an alert must point at a stored event");
+    }
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM device_events WHERE pc_id = $1 AND kind = 'unknown_device'",
+    )
+    .bind(pc_uuid)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("stored");
+    assert_eq!(stored, 2);
+
+    let (status, body, _) = send_agent(&app, &credential, Some(strangers)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 0, "{body}");
+    assert_eq!(body["duplicates"], 3, "{body}");
+    let alerts_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM alerts WHERE kind = 'unknown_device'")
+            .fetch_one(&harness.pool)
+            .await
+            .expect("alert count");
+    assert_eq!(alerts_after, 2, "a replay must not raise alerts again");
+
+    // Three disconnects of one protected keyboard in one batch cross the
+    // repeated-removals threshold once and point at a stored batch event.
+    let removals = json!({
+        "protocol_version": 1,
+        "events": [
+            batch_event(&event_id(610), &pc_id, "device_disconnected", "serial:BATCH-KB", "keyboard", "Keyboard", Some("USB 3")),
+            batch_event(&event_id(611), &pc_id, "device_disconnected", "serial:BATCH-KB", "keyboard", "Keyboard", Some("USB 3")),
+            batch_event(&event_id(612), &pc_id, "device_disconnected", "serial:BATCH-KB", "keyboard", "Keyboard", Some("USB 3"))
+        ]
+    });
+    let (status, body, _) = send_agent(&app, &credential, Some(removals.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let repeated: Vec<(Option<uuid::Uuid>, String)> = sqlx::query_as(
+        "SELECT event_id, detail FROM alerts WHERE kind = 'repeated_removals' AND pc_id = $1",
+    )
+    .bind(pc_uuid)
+    .fetch_all(&harness.pool)
+    .await
+    .expect("repeated alert");
+    assert_eq!(repeated.len(), 1, "one alert per incident");
+    let evidence = repeated[0].0.expect("evidence event");
+    // All events in the batch are committed before alert rules run, so the first
+    // disconnect in request order already counts the whole batch. The evidence
+    // is therefore the first event, not the third as in the old per-event loop.
+    assert_eq!(evidence, event_id(610).parse::<uuid::Uuid>().expect("uuid"));
+    assert!(
+        repeated[0].1.contains("disconnected 3 times"),
+        "the count covers the whole committed batch: {}",
+        repeated[0].1
+    );
+    let evidence_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM device_events WHERE id = $1 AND kind = 'device_disconnected'",
+    )
+    .bind(evidence)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("evidence row");
+    assert_eq!(evidence_rows, 1);
+
+    let (status, body, _) = send_agent(&app, &credential, Some(removals)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["accepted"], 0, "{body}");
+    assert_eq!(body["duplicates"], 3, "{body}");
+    let repeated_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM alerts WHERE kind = 'repeated_removals'")
+            .fetch_one(&harness.pool)
+            .await
+            .expect("repeated count");
+    assert_eq!(repeated_after, 1, "cooldown and replay keep one alert");
 }
 
 #[tokio::test]
