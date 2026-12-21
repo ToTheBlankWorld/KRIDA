@@ -29,7 +29,7 @@ export function Table({ className, ...props }: ComponentProps<"table">) {
 
 export function Thead({ children }: { children: ReactNode }) {
   return (
-    <thead className="border-b border-border bg-surface-2/45 text-[10px] uppercase tracking-[0.12em] text-muted">
+    <thead className="border-b border-border/80 bg-surface-2/55 font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
       {children}
     </thead>
   );
@@ -41,7 +41,7 @@ export function Tbody({ children }: { children: ReactNode }) {
 
 export function Tr({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <tr className={cn("transition-colors hover:bg-surface-2/55", className)}>{children}</tr>
+    <tr className={cn("transition-colors hover:bg-accent/[0.045]", className)}>{children}</tr>
   );
 }
 

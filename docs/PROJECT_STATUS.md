@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| As of | 2026-12-17 |
+| As of | 2026-12-21 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40 and the two-hour mixed and idle soak in §41 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41 and the "arcade after dark" dashboard restyle in §42 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested), and a two-hour 30-agent mixed soak alongside a concurrent idle agent delivered 108 146 events exactly once with 0 failures/duplicates/dropped, p95 accepted-batch round trip 42.5 ms, server peak working set 28.70 MiB and idle-agent peak working set 23.76 MiB (a small slow post-warm-up server working-set drift is disclosed; month-long stability remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -4078,3 +4078,53 @@ needed to show whether the drift is bounded. That is carried as a Low open item 
 - The health-sample counter totals 3 630 (121 per agent, including a final local shutdown sample that was
   never uploaded); the server stored 3 600 rows (120 per PC), deduplicating the repeated heartbeat-carried
   snapshot by `(pc_id, sampled_at)`. The four ignored tests are unchanged pre-existing ignores.
+
+---
+
+## 42. Post-1.0.0 visual restyle: "arcade after dark" identity and K tile mark (2026-12-21)
+
+*Not a new stage: presentation-only restyle of the existing Stage 07-10 dashboard requested by the
+owner, who rejected the previous dark-blue/mint "night desk" look and shield logo. No API contract,
+database migration, route permission, alert rule or client-side authorization rule changed. Rationale
+and trade-offs are recorded in D-086.*
+
+### What changed
+
+- Warm obsidian + electric tangerine + ivory tokens across both themes (web/src/styles/index.css),
+  with the light background now `#f7f3ec` and dark `#0b0a0f` synced through `theme.tsx`,
+  `public/theme-init.js`, `index.html` and `theme.test.tsx`. The geometric K tile mark lives in
+  `web/src/components/Brand.tsx` (shared by the shell and sign-in screen) and `web/public/favicon.svg`;
+  it replaces the shield icon.
+- Floating glass sidebar rail, pill navigation, compact server card and redesigned top bar in
+  `AppShell.tsx`; modal mobile drawer roles, labels, focus trap and dismissal are unchanged.
+- Command-center overview (`OverviewPage.tsx`): status hero card, CSS conic-gradient fleet-pulse ring,
+  six bento metric tiles, and glass alert/fleet lists. All API calls, permissions and counts are
+  unchanged. Login (`LoginPage.tsx`) is a split-screen editorial panel with numbered highlights
+  (hidden below `sm` so the form stays reachable) and a glass sign-in card; asserted strings,
+  labels, single `main` landmark and error handling are unchanged.
+- Shared primitives restyled (`PageHeader`, `card`, `button`, `badge`/`Stat`, `input`,
+  `table`, `toolbar`, `dialog`, `menu`, `states`); the six list tables now use `.panel`.
+  Effects are CSS-only (gradients, backdrop blur, one pulse keyframe) under the existing
+  `prefers-reduced-motion` override; autofill colours use an in-palette box-shadow plus outline focus.
+- No dependency was added. `README.md`, D-086 and this section record the restyle; the existing
+  screenshot gallery is explicitly labelled as pre-restyle.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Final tree: JS **209.6 KiB** / 210, CSS **11.0 KiB** / 20, entry **166.3 KiB** / 180 |
+| Contrast and theme-token unit tests | **Passed** | `web/src/styles/contrast.test.ts` AA checks both themes; `theme.test.tsx` light `theme-color` is `#f7f3ec` |
+| Shell / auth / dialog / inventory UI tests | **Passed** | 163 tests include login landmark, error toast, account menu, mobile drawer focus trap and focus return |
+| Headless Chromium visual check (preview server) | **Passed** - login dark/light/mobile, overview dark/light/mobile, alerts | Playwright captures at 1440x900 and 390x844 against `http://127.0.0.1:18446`; offline simulator data; autofill styling and focus outline verified in computed styles |
+| Shell/dashboard behaviour and server-side authorization | **Passed** - unchanged | No Rust crate, route, query, permission or schema touched; same 17 test files / 163 tests as the pre-restyle baseline |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Not installed on the reference host |
+| Firefox / WebKit | **Not tested** | Visual checks ran in Chromium only |
+| Screenshot gallery recapture under the new palette | **Not tested** | `docs/screenshots/` still holds the 2026-12-16 night-desk captures; README labels them as pre-restyle |
+
+**Interpretation.** The restyle is complete and verified against the web quality gate and headless
+Chromium captures in both themes and at mobile width. The JavaScript budget remains tight (about
+0.4 KiB headroom), so any further UI feature needs its own bundle decision. The live preview at
+`http://127.0.0.1:18446` was rebuilt from the production `dist` and shows the new identity. The
+README screenshot gallery remains stale until recaptured and is honestly labelled; it is carried as a
+documentation follow-up, not a functional defect.

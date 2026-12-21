@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Design tokens — KRIDA "night desk" system.
+ * Design tokens — KRIDA "arcade after dark" system.
  *
  * Dark is the default because a venue console is looked at in a dim room next to
  * gaming PCs. A complete light theme is a first-class choice, not an afterthought
@@ -9,8 +9,8 @@
  *
  * Tailwind utilities are bound to these variables with `@theme inline`, so
  * `bg-surface` follows `data-theme` without a `dark:` variant at every call site.
- * The palette is deliberately quiet: near-black ink, hairline borders and one
- * electric-mint signal colour reserved for focus, live state and primary action.
+ * The palette is warm obsidian + ivory with one electric-tangerine signal colour
+ * reserved for live state, focus and primary action.
  */
 @theme inline {
   --color-bg: var(--krida-bg);
@@ -72,51 +72,51 @@
   --krida-font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code",
     "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
 
-  --krida-bg: #070b10;
-  --krida-surface: #0c131c;
-  --krida-surface-2: #121c29;
-  --krida-border: #1e2c3d;
-  --krida-border-strong: #31465e;
-  --krida-text: #eef5fc;
-  --krida-muted: #9db0c6;
-  --krida-accent: #46e3b8;
-  --krida-accent-strong: #7ff0d1;
-  --krida-accent-text: #031d17;
-  --krida-accent-soft: #0b2a25;
-  --krida-critical: #ff8f8f;
-  --krida-critical-soft: #33161a;
-  --krida-warning: #ffcf7a;
-  --krida-warning-soft: #2e2410;
-  --krida-info: #8fc0ff;
-  --krida-info-soft: #12243d;
-  --krida-success: #72e6a1;
-  --krida-success-soft: #0d2a1a;
-  --krida-focus: #7ff0d1;
+  --krida-bg: #0b0a0f;
+  --krida-surface: #131118;
+  --krida-surface-2: #1c1924;
+  --krida-border: #2a2534;
+  --krida-border-strong: #463d58;
+  --krida-text: #f8f4ef;
+  --krida-muted: #aba2b8;
+  --krida-accent: #ff7a2f;
+  --krida-accent-strong: #ff9b61;
+  --krida-accent-text: #1a0900;
+  --krida-accent-soft: #341709;
+  --krida-critical: #ff7581;
+  --krida-critical-soft: #39141b;
+  --krida-warning: #ffc75a;
+  --krida-warning-soft: #33250a;
+  --krida-info: #7db9ff;
+  --krida-info-soft: #102440;
+  --krida-success: #62dfa2;
+  --krida-success-soft: #0c2a1d;
+  --krida-focus: #ffb07c;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --krida-bg: #f1f5f9;
-  --krida-surface: #ffffff;
-  --krida-surface-2: #e8eef5;
-  --krida-border: #cfdae6;
-  --krida-border-strong: #94a7bd;
-  --krida-text: #0b1521;
-  --krida-muted: #4c5f75;
-  --krida-accent: #0a6a5b;
-  --krida-accent-strong: #075246;
+  --krida-bg: #f7f3ec;
+  --krida-surface: #fffdf9;
+  --krida-surface-2: #f0e9de;
+  --krida-border: #ded4c4;
+  --krida-border-strong: #b5a792;
+  --krida-text: #1a141f;
+  --krida-muted: #635a6c;
+  --krida-accent: #c2410c;
+  --krida-accent-strong: #9a3412;
   --krida-accent-text: #ffffff;
-  --krida-accent-soft: #d7f3ec;
-  --krida-critical: #a01212;
-  --krida-critical-soft: #fce4e2;
-  --krida-warning: #7a4600;
-  --krida-warning-soft: #fcedcf;
-  --krida-info: #124a9a;
-  --krida-info-soft: #e2ecfb;
-  --krida-success: #0a6337;
-  --krida-success-soft: #dcf3e5;
-  --krida-focus: #0a6a5b;
+  --krida-accent-soft: #f8e3d5;
+  --krida-critical: #b42318;
+  --krida-critical-soft: #fbe3e0;
+  --krida-warning: #855100;
+  --krida-warning-soft: #f8ebcc;
+  --krida-info: #1d4ed8;
+  --krida-info-soft: #e1eafd;
+  --krida-success: #0b6b43;
+  --krida-success-soft: #d9f2e5;
+  --krida-focus: #c2410c;
 }
 
 html,
@@ -148,45 +148,129 @@ body {
 }
 
 @layer components {
-  .grid-backdrop {
-    background-image:
-      linear-gradient(to right, color-mix(in srgb, var(--krida-border) 42%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in srgb, var(--krida-border) 42%, transparent) 1px, transparent 1px);
-    background-size: 36px 36px;
-    mask-image: radial-gradient(ellipse 85% 65% at 45% 0%, black 10%, transparent 78%);
-  }
-
+  /* Soft tangerine + violet atmosphere behind the whole console. Kept on
+     gradients so it costs no extra DOM, image or script bytes. */
   .aurora-backdrop {
     background:
-      radial-gradient(52rem 28rem at 12% -10%, color-mix(in srgb, var(--krida-accent) 13%, transparent), transparent 65%),
-      radial-gradient(40rem 24rem at 92% 4%, color-mix(in srgb, var(--krida-info) 9%, transparent), transparent 70%);
+      radial-gradient(
+        46rem 30rem at 86% -8%,
+        color-mix(in srgb, var(--krida-accent) 17%, transparent),
+        transparent 66%
+      ),
+      radial-gradient(38rem 26rem at 2% 12%, rgb(124 92 255 / 0.13), transparent 68%),
+      radial-gradient(
+        40rem 28rem at 58% 112%,
+        color-mix(in srgb, var(--krida-accent) 8%, transparent),
+        transparent 70%
+      );
+  }
+
+  [data-theme="light"] .aurora-backdrop {
+    background:
+      radial-gradient(
+        44rem 28rem at 88% -10%,
+        color-mix(in srgb, var(--krida-accent) 14%, transparent),
+        transparent 64%
+      ),
+      radial-gradient(34rem 24rem at 0% 10%, rgb(124 92 255 / 0.08), transparent 66%),
+      radial-gradient(36rem 24rem at 55% 110%, rgb(255 196 120 / 0.18), transparent 70%);
+  }
+
+  /* Fine dotted matrix that fades out toward the fold. */
+  .grid-backdrop {
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--krida-border-strong) 60%, transparent) 1px,
+      transparent 1.2px
+    );
+    background-size: 22px 22px;
+    mask-image: radial-gradient(ellipse 82% 72% at 50% 0%, black 4%, transparent 76%);
   }
 
   .numeric {
     font-family: var(--krida-font-mono);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.04em;
   }
 
   .micro-label {
+    font-family: var(--krida-font-mono);
     font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
+    font-weight: 600;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--krida-muted);
   }
 
+  /* The shared glass surface: a hairline border, a soft top highlight and a
+     deep shadow that lifts the panel off the backdrop without muddying it. */
   .panel {
-    border: 1px solid var(--krida-border);
-    border-radius: 0.875rem;
-    background: color-mix(in srgb, var(--krida-surface) 94%, transparent);
+    border: 1px solid color-mix(in srgb, var(--krida-border) 86%, transparent);
+    border-radius: 1.25rem;
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--krida-surface) 96%, transparent),
+        color-mix(in srgb, var(--krida-surface) 88%, transparent)
+      );
     box-shadow:
-      inset 0 1px 0 0 color-mix(in srgb, white 4%, transparent),
-      0 18px 40px -32px rgb(0 0 0 / 0.7);
+      inset 0 1px 0 0 color-mix(in srgb, white 7%, transparent),
+      0 26px 60px -38px rgb(0 0 0 / 0.9);
+    backdrop-filter: blur(16px);
+  }
+
+  [data-theme="light"] .panel {
+    border-color: color-mix(in srgb, var(--krida-border) 90%, transparent);
+    box-shadow:
+      inset 0 1px 0 0 #ffffff,
+      0 22px 48px -34px rgb(70 45 20 / 0.28);
+  }
+
+  /* Brand tile: tangerine gradient with an embossed top edge. The glyph inside
+     paints with currentColor, which is `--krida-accent-text` in every theme. */
+  .brand-tile {
+    color: var(--krida-accent-text);
+    background:
+      linear-gradient(
+        140deg,
+        color-mix(in srgb, white 26%, var(--krida-accent-strong)) 0%,
+        var(--krida-accent) 52%,
+        color-mix(in srgb, var(--krida-accent) 78%, #7a2400) 100%
+      );
+    box-shadow:
+      inset 0 1px 0 0 color-mix(in srgb, white 45%, transparent),
+      inset 0 -2px 6px 0 color-mix(in srgb, #3b1000 26%, transparent),
+      0 12px 28px -12px color-mix(in srgb, var(--krida-accent) 70%, transparent);
   }
 
   .field-shell {
-    background: color-mix(in srgb, var(--krida-surface) 92%, transparent);
+    background: color-mix(in srgb, var(--krida-surface-2) 55%, transparent);
+  }
+
+  /* Keep browser autofill inside the palette instead of the default blue. */
+  .field-shell:-webkit-autofill,
+  .field-shell:-webkit-autofill:hover,
+  .field-shell:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--krida-text);
+    box-shadow: 0 0 0 100px var(--krida-surface-2) inset !important;
+    caret-color: var(--krida-text);
+  }
+
+  /* The autofill fill replaces the ring in box-shadow, so focus draws an outline. */
+  .field-shell:-webkit-autofill:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--krida-accent) 45%, transparent);
+    outline-offset: 0;
+  }
+
+  .text-gradient {
+    background: linear-gradient(
+      100deg,
+      var(--krida-accent-strong) 0%,
+      var(--krida-accent) 48%,
+      color-mix(in srgb, var(--krida-accent) 62%, #ffd9a8) 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
 }
 

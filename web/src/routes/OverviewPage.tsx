@@ -44,6 +44,7 @@ export function OverviewPage() {
   const alerts = openAlerts.data?.alerts ?? [];
   const fleet = pcs.data?.pcs ?? [];
   const totalPcs = summary.online + summary.offline;
+  const onlinePct = totalPcs === 0 ? 0 : Math.round((summary.online / totalPcs) * 100);
 
   const status = summary.critical_alerts > 0
     ? {
@@ -59,7 +60,7 @@ export function OverviewPage() {
           tone: "warning" as const,
           icon: ShieldAlert,
           title: `${plural(summary.open_alerts, "open alert")} waiting for review`,
-          copy: "Everything is reporting, but the alert queue still has entries an operator has not closed.",
+          copy: "Work the queue: review the evidence, acknowledge what is handled, then resolve with a reason.",
         }
       : {
           tone: "success" as const,
@@ -79,16 +80,20 @@ export function OverviewPage() {
         description="Live state of this venue: how many PCs are reporting, what needs an operator, and what the agents have seen in the last day."
       />
 
-      <Card className="relative mb-5 overflow-hidden border-border-strong/50 bg-gradient-to-br from-surface to-surface-2/50">
+      <Card className="relative mb-5 overflow-hidden rounded-[1.6rem] border-border-strong/40 bg-gradient-to-br from-surface via-surface to-surface-2/70">
         <div
-          className="pointer-events-none absolute -right-16 -top-24 size-64 rounded-full bg-accent/10 blur-3xl"
+          className="pointer-events-none absolute -right-16 -top-28 size-72 rounded-full bg-accent/20 blur-3xl"
           aria-hidden="true"
         />
-        <div className="relative flex flex-wrap items-center justify-between gap-5 px-5 py-5">
+        <div
+          className="pointer-events-none absolute -bottom-32 left-1/3 size-64 rounded-full bg-info/10 blur-3xl"
+          aria-hidden="true"
+        />
+        <div className="relative grid gap-6 px-5 py-6 lg:grid-cols-[1fr_auto] lg:items-center lg:px-7 lg:py-7">
           <div className="flex min-w-0 items-start gap-4">
             <span
               className={cn(
-                "grid size-11 shrink-0 place-items-center rounded-xl border",
+                "grid size-12 shrink-0 place-items-center rounded-2xl border shadow-[0_18px_40px_-20px_currentColor]",
                 status.tone === "critical" && "border-critical/35 bg-critical-soft text-critical",
                 status.tone === "warning" && "border-warning/35 bg-warning-soft text-warning",
                 status.tone === "success" && "border-success/35 bg-success-soft text-success",
@@ -109,27 +114,44 @@ export function OverviewPage() {
                 />
                 Venue status · live
               </p>
-              <h2 className="mt-1.5 text-lg font-semibold tracking-[-0.025em] text-text">
+              <h2 className="mt-2 text-2xl font-bold leading-tight tracking-[-0.035em] text-text">
                 {status.title}
               </h2>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">{status.copy}</p>
+              <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted">{status.copy}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/alerts"
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface-2 px-3.5 text-xs font-semibold text-text transition-colors hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              <ShieldAlert className="size-3.5 text-accent" aria-hidden="true" />
-              Open alert queue
-            </Link>
-            <Link
-              to="/sessions"
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface-2 px-3.5 text-xs font-semibold text-text transition-colors hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              <Timer className="size-3.5 text-accent" aria-hidden="true" />
-              Sessions board
-            </Link>
+
+          <div className="flex flex-wrap items-center gap-4 lg:gap-5">
+            <div className="flex items-center gap-3 rounded-2xl border border-border/70 bg-bg/35 px-3.5 py-3">
+              <div className="relative grid size-[72px] shrink-0 place-items-center rounded-full" role="img" aria-label={`${onlinePct}% of enrolled PCs online`} style={{ background: `conic-gradient(var(--krida-accent) ${onlinePct * 3.6}deg, var(--krida-surface-2) 0)` }}>
+                <div className="grid size-[54px] place-items-center rounded-full bg-surface" aria-hidden="true">
+                  <span className="numeric text-base font-semibold text-text">{onlinePct}%</span>
+                </div>
+              </div>
+              <div>
+                <p className="micro-label">Fleet pulse</p>
+                <p className="mt-1 text-xs font-semibold text-text">
+                  {summary.online} of {totalPcs} online
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">{summary.offline} offline</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/alerts"
+                className="inline-flex h-9 items-center gap-2 rounded-xl bg-accent px-3.5 text-xs font-bold text-accent-text shadow-[0_12px_26px_-14px_color-mix(in_srgb,var(--krida-accent)_85%,transparent)] transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              >
+                <ShieldAlert className="size-3.5" aria-hidden="true" />
+                Open alert queue
+              </Link>
+              <Link
+                to="/sessions"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface-2/70 px-3.5 text-xs font-bold text-text transition-colors hover:border-accent/45 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              >
+                <Timer className="size-3.5 text-accent" aria-hidden="true" />
+                Sessions board
+              </Link>
+            </div>
           </div>
         </div>
       </Card>
@@ -201,6 +223,7 @@ export function OverviewPage() {
         />
       </div>
 
+
       <div className="mt-5 grid gap-4 lg:grid-cols-5">
         <Card className="lg:col-span-3">
           <CardHeader
@@ -209,7 +232,7 @@ export function OverviewPage() {
             actions={
               <Link
                 to="/alerts"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                className="inline-flex items-center gap-1 text-xs font-bold text-accent hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 All alerts
                 <ArrowRight className="size-3" aria-hidden="true" />
@@ -228,16 +251,16 @@ export function OverviewPage() {
                 description="No peripheral has gone missing and every PC is reporting."
               />
             ) : (
-              <ul className="divide-y divide-border/60">
+              <ul className="divide-y divide-border/50">
                 {alerts.slice(0, 6).map((alert) => (
                   <li key={alert.id}>
                     <Link
                       to={`/alerts/${alert.id}`}
-                      className="group flex items-start gap-3 rounded-lg px-3 py-3 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      className="group flex items-start gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       <SeverityBadge severity={alert.severity} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-text group-hover:text-accent">
+                        <span className="block truncate text-[13px] font-semibold text-text group-hover:text-accent">
                           {alert.title ?? alert.kind}
                         </span>
                         <span className="mt-0.5 block truncate text-xs text-muted">
@@ -263,7 +286,7 @@ export function OverviewPage() {
             actions={
               <Link
                 to="/pcs"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                className="inline-flex items-center gap-1 text-xs font-bold text-accent hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 Full fleet
                 <ArrowRight className="size-3" aria-hidden="true" />
@@ -282,22 +305,24 @@ export function OverviewPage() {
                 description="Install the agent on a gaming PC and enrol it with a token from Settings."
               />
             ) : (
-              <ul className="divide-y divide-border/60">
+              <ul className="divide-y divide-border/50">
                 {fleet.slice(0, 6).map((pc) => (
                   <li key={pc.id}>
                     <Link
                       to={`/pcs/${pc.id}`}
-                      className="group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      className="group flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       <span
                         className={cn(
                           "size-2 shrink-0 rounded-full",
-                          pc.status === "online" ? "bg-success" : "bg-muted/50",
+                          pc.status === "online"
+                            ? "bg-success shadow-[0_0_0_3px_color-mix(in_srgb,var(--krida-success)_20%,transparent)]"
+                            : "bg-muted/50",
                         )}
                         aria-hidden="true"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-text group-hover:text-accent">
+                        <span className="block truncate text-[13px] font-semibold text-text group-hover:text-accent">
                           {pc.name}
                         </span>
                         <span className="mt-0.5 block truncate text-[11px] text-muted">

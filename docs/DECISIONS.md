@@ -2935,3 +2935,60 @@ windows; no runtime change was needed to run a multi-hour observation.
 - *Revisit if:* a multi-day or month-long soak shows the server working set continuing upward toward the
   budget, or a later single-host soak shows a different drift; if a real venue LAN or dashboard load
   changes the steady-state memory picture.
+
+---
+
+## D-086: The dashboard adopts the "arcade after dark" identity and a geometric K tile mark
+
+**Status:** Accepted — **Post-1.0.0** (2026-12-21)
+
+**Context.** The owner rejected the post-1.0.0 "night desk" look (dark navy surfaces with a teal/mint
+accent) and the shield icon used as the project mark, asking for a visibly different panel and dashboard
+plus a new logo. The web bundle has only 0.4 KiB of JavaScript headroom under the 210 KiB gzip ceiling,
+so the restyle could not add an animation or UI library, and the existing tests assert the login and
+account strings, the single login `main` landmark, the shell's roles and intersection behaviour, and
+WCAG AA contrast for every token in both themes. The server, API, RBAC and data model needed no change:
+this is presentation only.
+
+**Decision.**
+
+- Replace the palette with a warm **obsidian + electric tangerine + ivory** system. Token names stay
+  `--krida-*` and both `:root` (dark default) and `[data-theme="light"]` palettes are complete; the
+  light background moves to `#f7f3ec` and dark to `#0b0a0f`, synced through `theme.tsx`,
+  `public/theme-init.js`, `index.html` and the theme test.
+- Replace the shield mark with a geometric **K** monogram on a tangerine gradient tile: the shared
+  `BrandMark` component paints the glyph with `currentColor` so it works in both themes without a
+  second asset, and `web/public/favicon.svg` carries the same tile. The SVG path is a single element to
+  keep the entry bundle inside the JS ceiling.
+- Restructure the shell into a floating glass sidebar rail with a brand lockup, pill navigation and a
+  compact server status card; the top bar carries a live badge, theme toggle and account menu. Keep
+  the existing labels, roles and mobile modal drawer behaviour unchanged.
+- Redesign the overview as a command-center layout: status hero card with a CSS `conic-gradient`
+  fleet-pulse ring instead of an SVG gauge, six bento metric cards, and the alert/fleet lists in glass
+  panels. Keep all API calls, permissions and counts untouched.
+- Redesign the sign-in screen as a split-screen panel with an editorial headline, three numbered
+  highlights (hidden below the `sm` breakpoint so the form stays reachable on phones) and the glass
+  sign-in card. Preserve the exact heading, labels, button text and error toast strings asserted by
+  the auth tests.
+- Restyle shared primitives (card, button, badge/stat, input/textarea, table, dialog, menu, toolbar,
+  states, page header) and move the six list tables onto the shared `.panel` surface. Keep all effects
+  CSS-only (gradients, backdrop blur, a pulse keyframe) and inside the existing `prefers-reduced-motion`
+  override; add an autofill palette override that keeps the focus ring via an outline.
+- Update `README.md`, this ADR and `PROJECT_STATUS.md` §42; the screenshot gallery predates the restyle
+  and is labelled as such rather than silently left stale.
+
+**Consequences.**
+
+- *Positive:* the login, overview, alerts and light-theme captures show a distinct warm identity with
+  the new K mark; theme pre-paint, contrast and accessibility constraints still hold; no runtime
+  dependency, API contract or server authorization changed. Web gate passes: typecheck, lint, 17 test
+  files / 163 tests, build, and bundle check at **209.6 KiB JS** (210), **11.0 KiB CSS** (20) and
+  **166.3 KiB entry** (180); the lazy-loaded overview/login route chunks add no dependency cost.
+- *Negative:* JavaScript headroom is again at ~0.4 KiB (same as before the restyle), so a future
+  feature needs its own budget decision; the README screenshot gallery is only partially reflective of
+  the new palette until it is recaptured; browser captures were made on a scratch preview server with
+  offline simulator data rather than the release TLS harness.
+- *Neutral:* the visual system deliberately borrows glass/bento patterns from the referenced UI
+  libraries without importing them, preserving the self-hosted, offline-first CSP posture.
+- *Revisit if:* the owner wants a different direction for the logo or palette, or a future stage
+  regenerates the screenshot gallery / raises the bundle ceiling.

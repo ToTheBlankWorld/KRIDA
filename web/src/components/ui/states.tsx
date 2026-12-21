@@ -17,7 +17,7 @@ function Panel({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-surface/40 px-6 py-14 text-center",
+        "flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-surface/45 px-6 py-14 text-center backdrop-blur-sm",
         className,
       )}
     >
@@ -50,7 +50,7 @@ export function EmptyState({
   return (
     <Panel>
       <span
-        className="grid size-11 place-items-center rounded-xl border border-border bg-surface-2/60 text-muted"
+        className="grid size-12 place-items-center rounded-2xl border border-border bg-surface-2/70 text-accent"
         aria-hidden="true"
       >
         {icon ?? <Inbox className="size-5" />}

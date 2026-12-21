@@ -29,8 +29,13 @@
 All screenshots were captured from the release server (`krida-server.exe`) serving the
 production dashboard over loopback TLS with a scratch PostgreSQL database and a scratch
 venue CA. Demo data was seeded through the product's own HTTP API (enrollment tokens,
-agent heartbeats and events, inventory, sessions, alerts and policy) — never through raw
+agent heartbeats and events, inventory, sessions, alerts and policy) - never through raw
 SQL inserts.
+
+> **Gallery note:** the images below were captured before the December 2026
+> "arcade after dark" restyle (D-086). Routes, controls and flows are unchanged; the
+> palette, K-tile logo, glass shell and overview/login layout now follow the identity
+> described under [Dashboard experience](#dashboard-experience).
 
 ### Dashboard tour — dark theme
 
@@ -125,11 +130,15 @@ noise.
 
 ## Dashboard experience
 
-The post-1.0.0 dashboard refresh gives the venue console a cohesive **“night desk”
-control-room** identity while preserving the business rules of every screen.
+The post-1.0.0 dashboard refresh gives the venue console a cohesive **"arcade after dark"**
+identity: warm obsidian, electric tangerine and ivory, a geometric **K** monogram tile mark,
+floating glass panels, a redesigned command-center overview and a split-screen operator
+sign-in — while preserving the business rules of every screen.
 
-- **Two complete themes** — a dark default and a full light palette, with no flash before
-  first paint (`public/theme-init.js`) and `theme-color` synced for browser chrome.
+- **New brand mark** - the geometric K tile is a shared React component
+  (`web/src/components/Brand.tsx`) and the same motif is exported as `web/public/favicon.svg`.
+- **Two complete themes** - a warm dark default and a complete ivory light palette, with no
+  flash before first paint (`public/theme-init.js`) and `theme-color` synced for browser chrome.
 - **Bundled typography** — Manrope Variable for interface text and JetBrains Mono
   Variable for identifiers and numerics, served from the same origin through
   `@fontsource-variable/*` (no external font request, compatible with the strict CSP).
@@ -158,12 +167,18 @@ control-room** identity while preserving the business rules of every screen.
 
 Static UI test suite: **17 files, 163 tests passed** (`pnpm test`). Production build
 budgets measured by `pnpm bundle:check`: JavaScript **209.6 KiB** (budget 210 KiB), CSS
-**9.9 KiB** (budget 20 KiB), entry chunk **166.2 KiB** (budget 180 KiB).
+**11.0 KiB** (budget 20 KiB), entry chunk **166.3 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
 
 - Refreshed every dashboard screen and shared primitive without changing API contracts or
   server-side authorisation.
+- Restyled the console to the "arcade after dark" identity (D-086): warm obsidian/tangerine/ivory
+  tokens in both themes, the geometric K tile mark replacing the shield logo in the shell,
+  sign-in screen and favicon, a floating glass sidebar and top bar, a redesigned overview with
+  fleet-pulse ring and bento metric tiles, and a split-screen sign-in panel. Autofill colours are
+  brought back inside the palette; no animation or UI dependency was added, and the bundle stayed
+  within budget (209.6 KiB JS / 210, 11.0 KiB CSS / 20, entry 166.3 KiB / 180).
 - Fixed accessibility findings surfaced by the browser audit: the login screen now
   exposes a single `main` landmark, the account menu's accessible name matches its
   visible text, controlled dialogs return focus to their opener, the mobile navigation

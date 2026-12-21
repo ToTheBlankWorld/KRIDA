@@ -9,7 +9,6 @@ import {
   Package,
   ScrollText,
   ShieldAlert,
-  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Timer,
@@ -29,6 +28,7 @@ import { useAuth } from "../../app/auth";
 import { queryKeys } from "../../app/query";
 import { useTheme } from "../../app/theme";
 import { useLive } from "../../app/live";
+import { BrandMark } from "../Brand";
 import { ChangePasswordDialog } from "../administration/ChangePasswordDialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -124,18 +124,6 @@ const LIVE_COPY = {
   closed: { tone: "neutral", label: "Offline" },
 } as const;
 
-function BrandMark() {
-  return (
-    <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl border border-accent/35 bg-gradient-to-br from-accent-soft to-surface text-accent shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
-      <ShieldCheck className="size-5" aria-hidden="true" />
-      <span
-        className="pointer-events-none absolute -right-3 -top-3 size-8 rounded-full bg-accent/15 blur-md"
-        aria-hidden="true"
-      />
-    </span>
-  );
-}
-
 /** The application frame: sidebar, top bar and the routed screen. */
 export function AppShell({ children }: { children: ReactNode }) {
   const { session, can, logout } = useAuth();
@@ -210,24 +198,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   const serverHealthy = health.data?.status === "ok";
 
   const sidebar = (
-    <div className="flex h-full flex-col px-3 py-4">
-      <div className="flex items-center gap-3 px-2 pb-5">
-        <BrandMark />
+    <div className="relative flex h-full flex-col px-3.5 py-5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-accent/10 via-accent/[0.03] to-transparent" aria-hidden="true" />
+      <div className="relative flex items-center gap-3 px-1.5 pb-6">
+        <BrandMark className="size-11 rounded-2xl" />
         <div className="min-w-0">
-          <span className="block text-[15px] font-bold leading-none tracking-[0.2em] text-text">
+          <span className="block text-[17px] font-extrabold leading-none tracking-[0.16em] text-text">
             KRIDA
           </span>
-          <span className="mt-1.5 block text-[9px] font-bold uppercase tracking-[0.22em] text-muted">
+          <span className="mt-1.5 block font-mono text-[9px] font-medium uppercase tracking-[0.2em] text-muted">
             Venue console
           </span>
         </div>
       </div>
 
-      <nav aria-label="Main" className="flex flex-1 flex-col gap-5 overflow-y-auto">
+      <nav aria-label="Main" className="relative flex flex-1 flex-col gap-5 overflow-y-auto">
         {groups.map((group) => (
           <div key={group.label}>
-            <p className="micro-label mb-1.5 px-3">{group.label}</p>
-            <div className="flex flex-col gap-0.5">
+            <p className="micro-label mb-2 px-3">{group.label}</p>
+            <div className="flex flex-col gap-1">
               {group.entries.map((entry) => {
                 const Icon = entry.icon;
                 return (
@@ -238,11 +227,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     onClick={closeOnNavigate}
                     className={({ isActive }) =>
                       cn(
-                        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
+                        "group relative flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition-all duration-150",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                         isActive
-                          ? "border border-border/80 bg-surface-2 text-text shadow-[inset_2px_0_0_0_var(--krida-accent)]"
-                          : "border border-transparent text-muted hover:bg-surface-2/50 hover:text-text",
+                          ? "bg-accent text-accent-text shadow-[0_12px_26px_-14px_color-mix(in_srgb,var(--krida-accent)_85%,transparent)]"
+                          : "border border-transparent text-muted hover:bg-surface-2/70 hover:text-text",
                       )
                     }
                   >
@@ -251,7 +240,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         <Icon
                           className={cn(
                             "size-4 shrink-0 transition-colors",
-                            isActive ? "text-accent" : "text-muted/80 group-hover:text-text",
+                            isActive ? "text-accent-text" : "text-muted/80 group-hover:text-accent",
                           )}
                           aria-hidden="true"
                         />
@@ -266,32 +255,32 @@ export function AppShell({ children }: { children: ReactNode }) {
         ))}
       </nav>
 
-      <div className="mt-4 rounded-xl border border-border bg-surface-2/35 p-3">
+      <div className="relative mt-4 overflow-hidden rounded-2xl border border-border/80 bg-surface-2/50 p-3.5">
         <p className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                serverHealthy ? "bg-success" : "bg-muted",
-              )}
-              aria-hidden="true"
-            />
-            Server
+          <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+            <span className="relative flex size-2" aria-hidden="true">
+              <span
+                className={cn(
+                  "relative inline-flex size-2 rounded-full",
+                  serverHealthy ? "bg-success" : "bg-muted",
+                )}
+              />
+            </span>
+            Venue server
           </span>
-          <span className="numeric text-[11px] text-text">
+          <span className="numeric text-[11px] font-semibold text-text">
             {health.data !== undefined ? `v${health.data.version}` : "offline"}
           </span>
         </p>
-        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted">
-          <span>Protocol</span>
-          <span className="numeric text-text">
-            {health.data !== undefined ? health.data.protocol_version : "-"}
+        <div className="mt-3 flex items-center justify-between gap-2 text-[11px] text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            Protocol{" "}
+            <span className="numeric font-semibold text-text">
+              {health.data !== undefined ? health.data.protocol_version : "–"}
+            </span>
           </span>
-        </div>
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[10px] text-muted">
-          <span>On-premises</span>
-          <span className="inline-flex items-center gap-1 text-success">
-            <span className="size-1 rounded-full bg-current" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1.5 font-semibold text-success">
+            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
             LAN only
           </span>
         </div>
@@ -313,12 +302,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-hidden="true"
       />
       <div
-        className="grid-backdrop pointer-events-none fixed inset-x-0 top-0 h-64 opacity-50"
+        className="grid-backdrop pointer-events-none fixed inset-x-0 top-0 h-[30rem] opacity-70"
         aria-hidden="true"
       />
 
-      {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] border-r border-border bg-surface/75 backdrop-blur-xl md:block">
+      {/* Desktop sidebar: a floating glass rail rather than a wall-to-wall column. */}
+      <aside className="panel fixed inset-y-4 left-4 z-30 hidden w-[248px] overflow-hidden rounded-[1.6rem] md:block">
         {sidebar}
       </aside>
 
@@ -338,7 +327,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="absolute inset-y-0 left-0 w-72 border-r border-border bg-surface shadow-2xl"
+            className="absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-2xl"
           >
             <div className="absolute right-2 top-3 z-10">
               <Button
@@ -356,9 +345,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <div className="relative md:pl-[264px]">
-        <header className="sticky top-0 z-20 border-b border-border/80 bg-bg/75 backdrop-blur-xl">
-          <div className="flex h-16 items-center gap-3 px-4 lg:px-8">
+      <div className="relative md:pl-[272px]">
+        <header className="sticky top-0 z-20 border-b border-border/60 bg-bg/70 backdrop-blur-2xl">
+          <div className="flex h-[68px] items-center gap-3 px-4 lg:px-8">
             <Button
               ref={menuButton}
               variant="ghost"
@@ -373,18 +362,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
 
             <nav aria-label="Breadcrumb" className="min-w-0">
-              <ol className="flex items-center gap-1.5 text-xs text-muted">
+              <ol className="flex items-center gap-2 text-xs text-muted">
                 {crumbs.map((crumb, index) => (
-                  <li key={`${crumb}-${index}`} className="flex items-center gap-1.5">
+                  <li key={`${crumb}-${index}`} className="flex items-center gap-2">
                     {index > 0 && (
-                      <span aria-hidden="true" className="text-border-strong">
+                      <span aria-hidden="true" className="font-mono text-accent/70">
                         /
                       </span>
                     )}
                     <span
                       className={cn(
                         "truncate",
-                        index === crumbs.length - 1 && "font-semibold text-text",
+                        index === crumbs.length - 1 &&
+                          "font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-text",
                       )}
                       aria-current={index === crumbs.length - 1 ? "page" : undefined}
                     >
@@ -416,6 +406,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="rounded-full border border-border/70 bg-surface/60"
                   onClick={toggleTheme}
                   aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
                 >
@@ -430,8 +421,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               {session !== null && (
                 <Menu
                   trigger={
-                    <Button variant="secondary" size="sm" className="gap-2 pl-1.5">
-                      <span className="grid size-6 place-items-center rounded-md bg-accent-soft text-[10px] font-bold uppercase text-accent">
+                    <Button variant="secondary" size="sm" className="gap-2 rounded-full pl-1.5 pr-3.5">
+                      <span className="brand-tile grid size-6 place-items-center rounded-full text-[10px] font-extrabold uppercase">
                         {session.user.display_name.slice(0, 1)}
                       </span>
                       <span className="hidden max-w-32 truncate sm:inline">
@@ -471,7 +462,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <main
           id="main"
-          className="relative mx-auto w-full max-w-[1480px] px-4 py-7 lg:px-8 lg:py-8"
+          className="relative mx-auto w-full max-w-[1500px] px-4 py-7 lg:px-9 lg:py-9"
         >
           {children}
         </main>

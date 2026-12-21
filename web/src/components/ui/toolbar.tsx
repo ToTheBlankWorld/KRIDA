@@ -17,7 +17,7 @@ export function FilterBar({ label, children }: { label: string; children: ReactN
     <div
       role="search"
       aria-label={label}
-      className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface/80 px-3 py-2.5 shadow-[inset_0_1px_0_0_color-mix(in_srgb,white_3%,transparent)]"
+      className="panel mb-4 flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2.5"
     >
       {children}
     </div>
