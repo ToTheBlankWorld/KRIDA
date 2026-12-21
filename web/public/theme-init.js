@@ -16,7 +16,7 @@
           ? "light"
           : "dark";
     document.documentElement.dataset.theme = theme;
-    var colour = theme === "light" ? "#f7f3ec" : "#0b0a0f";
+    var colour = theme === "light" ? "#f4f3ed" : "#080a09";
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", colour);
   } catch (_error) {

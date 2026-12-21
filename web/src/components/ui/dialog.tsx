@@ -54,7 +54,7 @@ export function Dialog({
         <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
       )}
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
         <DialogPrimitive.Content
           onCloseAutoFocus={(event) => {
             if (!restoresFocus) return;
@@ -65,8 +65,8 @@ export function Dialog({
             opener.focus();
           }}
           className={cn(
-            "fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2",
-            "overflow-y-auto rounded-[1.5rem] border border-border-strong/50 bg-surface/95 p-6 shadow-[0_32px_90px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_color-mix(in_srgb,white_6%,transparent)] backdrop-blur-2xl",
+            "dialog-content fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2",
+            "overflow-y-auto rounded-2xl border border-border-strong/50 bg-surface/95 p-6 shadow-[0_32px_90px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_color-mix(in_srgb,white_6%,transparent)] backdrop-blur-2xl",
             "focus:outline-none",
             size === "lg" ? "max-w-2xl" : "max-w-md",
           )}

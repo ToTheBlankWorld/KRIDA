@@ -12,8 +12,8 @@ export type Theme = "dark" | "light";
 
 const STORAGE_KEY = "krida.theme";
 const THEME_COLOUR: Record<Theme, string> = {
-  dark: "#0b0a0f",
-  light: "#f7f3ec",
+  dark: "#080a09",
+  light: "#f4f3ed",
 };
 
 interface ThemeContextValue {

@@ -22,8 +22,12 @@ export interface ToastMessage {
   message: string;
 }
 
-/** How long a notification stays before it dismisses itself. */
-const LIFETIME_MS: Record<ToastKind, number> = {
+/**
+ * How long a notification stays before it dismisses itself.
+ *
+ * Exported so the toast host can draw a matching lifetime progress rail.
+ */
+export const TOAST_LIFETIME_MS: Record<ToastKind, number> = {
   success: 5_000,
   info: 5_000,
   // An error usually means "the change did not happen" and needs longer to
@@ -61,7 +65,7 @@ function schedule(id: number, kind: ToastKind): void {
   clearTimer(id);
   timers.set(
     id,
-    setTimeout(() => dismissToast(id), LIFETIME_MS[kind]),
+    setTimeout(() => dismissToast(id), TOAST_LIFETIME_MS[kind]),
   );
 }
 

@@ -1,7 +1,7 @@
 import { cn } from "../lib/cn";
 
 /**
- * The KRIDA mark: a bold geometric K cut into a tangerine tile.
+ * The KRIDA mark: a bold geometric K cut into an acid-lime tile.
  *
  * The tile paints its own gradient via `.brand-tile` and the glyph inherits
  * `currentColor`, so the same component reads correctly on dark, light and

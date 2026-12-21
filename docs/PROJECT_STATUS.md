@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-21 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41 and the "arcade after dark" dashboard restyle in §42 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42 and the "signal room" dashboard restyle in §43 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested), and a two-hour 30-agent mixed soak alongside a concurrent idle agent delivered 108 146 events exactly once with 0 failures/duplicates/dropped, p95 accepted-batch round trip 42.5 ms, server peak working set 28.70 MiB and idle-agent peak working set 23.76 MiB (a small slow post-warm-up server working-set drift is disclosed; month-long stability remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -4128,3 +4128,56 @@ Chromium captures in both themes and at mobile width. The JavaScript budget rema
 `http://127.0.0.1:18446` was rebuilt from the production `dist` and shows the new identity. The
 README screenshot gallery remains stale until recaptured and is honestly labelled; it is carried as a
 documentation follow-up, not a functional defect.
+
+---
+
+## 43. Post-1.0.0 visual restyle: "signal room" identity, Geist and motion primitives (2026-12-21)
+
+*Not a new stage: presentation-only refresh of the existing dashboard, requested after the owner
+rejected the D-086 tangerine look as still feeling AI-made and asked for professional colouring,
+type and effects plus custom notification, loading, number and homepage motion. No API contract,
+database migration, route permission or server-side authorization changed. Rationale and
+trade-offs are recorded in D-087.*
+
+### What changed
+
+- Carbon/ink + acid-lime + bone palette in `web/src/styles/index.css` (dark background `#080a09`,
+  light `#f4f3ed`), synced through `theme.tsx`, `public/theme-init.js`, `index.html` and
+  `theme.test.tsx`; both palettes stay AA contrast-tested. The K tile mark was recoloured in
+  `Brand.tsx`/`favicon.svg`.
+- Replaced Manrope/JetBrains Mono with self-hosted Geist Variable and Geist Mono Variable
+  (`@fontsource-variable/geist`, `@fontsource-variable/geist-mono`, imported in `web/src/main.tsx`);
+  both remain same-origin `.woff2` assets under CSP.
+- New motion/UI primitives: `CountUp` for numeric stats and the fleet percentage; `Toaster` pop
+  keyframe, icon shell, type rail and lifetime progress bar (lifetime constant exported from
+  `lib/toast.ts`); branded `FullScreenLoader` (orbit + ping + sweeping bar) reused by session check
+  and route `Suspense`; restyled `Spinner`/skeletons/states; animated aurora orbs, sweep lines,
+  signal bars and fleet ring sweep. All motion collapses under the existing
+  `prefers-reduced-motion` override.
+- Homepage (`OverviewPage.tsx`) and sign-in (`LoginPage.tsx`) redesigned/refreshed; shell
+  (`AppShell.tsx`), page header and shared primitives restyled to tighter radii and crisper
+  hairlines. Strings, labels, roles, focus and drawer behaviour asserted by tests are unchanged.
+- Bundle ceiling raised from 210 to 214 KiB JavaScript in `web/scripts/check-bundle.mjs` (D-087);
+  entry (180) and CSS (20) ceilings unchanged. `README.md`, D-087 and this section updated; the
+  existing `docs/screenshots/` gallery remains pre-D-086 and is labelled accordingly.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Final tree: JS **211.1 KiB** / 214, CSS **13.3 KiB** / 20, entry **167.2 KiB** / 180 |
+| Contrast and theme-token unit tests | **Passed** | `web/src/styles/contrast.test.ts` AA checks both themes; `theme.test.tsx` light `theme-color` is `#f4f3ed` |
+| Shell / auth / toast / dialog / inventory UI tests | **Passed** | 163 tests include toast roles/dismiss, login landmark, account menu, mobile drawer focus trap and focus return |
+| Headless Chromium visual check (LAN preview server) | **Passed** | Playwright captures at 1440x900 and 390x844 over TLS at `https://172.17.31.43:18446`: login dark/light/mobile, overview dark/light/mobile, alerts dark/light, settings, success toast and branded loading screen; offline simulator data |
+| axe-core audit on refreshed surfaces | **Passed** - 0 violations | axe-core 4.14.1 against login, overview, alerts and settings in both dark and light themes |
+| Rust workspace regression | **Passed** (re-run after change) | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; no Rust source changed |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Not installed on the reference host |
+| Firefox / WebKit | **Not tested** | Visual checks ran in Chromium only |
+| Screenshot gallery recapture under the new palette | **Not tested** | `docs/screenshots/` still holds pre-D-086 captures; README labels them as pre-restyle |
+
+**Interpretation.** The "signal room" refresh is complete and verified against the web quality
+gate, headless Chromium captures and axe-core in both themes and at mobile width. The JavaScript
+budget has about 2.9 KiB of headroom under the new documented 214 KiB ceiling. The live preview at
+`https://172.17.31.43:18446` serves the rebuilt production `dist`. The README screenshot gallery
+remains stale until recaptured and is honestly labelled; it is carried as a documentation
+follow-up, not a functional defect.

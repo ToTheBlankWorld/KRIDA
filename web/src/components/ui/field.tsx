@@ -46,7 +46,7 @@ export function Field({
     <div className={cn("flex flex-col gap-1.5", className)}>
       <Label.Root
         htmlFor={id}
-        className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted"
+        className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted"
       >
         {label}
       </Label.Root>

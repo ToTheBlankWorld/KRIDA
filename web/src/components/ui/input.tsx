@@ -11,8 +11,8 @@ export function Input({
   return (
     <input
       className={cn(
-        "field-shell h-10 w-full rounded-xl border px-3 text-sm text-text placeholder:text-muted/60",
-        "outline-none transition-colors duration-150",
+        "field-shell h-10 w-full rounded-[10px] border px-3 text-sm text-text placeholder:text-muted/55",
+        "outline-none transition-[border-color,box-shadow] duration-150",
         "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25",
         "disabled:cursor-not-allowed disabled:opacity-55",
         invalid ? "border-critical" : "border-border hover:border-border-strong",
@@ -33,8 +33,8 @@ export function Textarea({
   return (
     <textarea
       className={cn(
-        "field-shell min-h-20 w-full rounded-xl border px-3 py-2 text-sm text-text placeholder:text-muted/60",
-        "outline-none transition-colors duration-150",
+        "field-shell min-h-20 w-full rounded-[10px] border px-3 py-2 text-sm text-text placeholder:text-muted/55",
+        "outline-none transition-[border-color,box-shadow] duration-150",
         "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25",
         "disabled:cursor-not-allowed disabled:opacity-55",
         invalid ? "border-critical" : "border-border hover:border-border-strong",

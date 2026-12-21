@@ -11,15 +11,20 @@ export function Spinner({
   className?: string;
 }) {
   return (
-    <span className={cn("inline-flex items-center gap-2", className)} role="status">
+    <span className={cn("inline-flex items-center gap-2.5", className)} role="status">
       <span
         aria-hidden="true"
         className={cn(
-          "animate-spin rounded-full border-2 border-border-strong border-t-accent",
+          "relative inline-grid shrink-0 place-items-center",
           size === "sm" ? "size-3.5" : "size-5",
         )}
-      />
-      <span className="text-xs text-muted">{label}</span>
+      >
+        <span className="absolute inset-0 animate-spin rounded-full border-2 border-border-strong/55 border-t-accent" />
+        <span className="size-1 rounded-full bg-accent motion-safe:animate-pulse-soft" />
+      </span>
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
+        {label}
+      </span>
     </span>
   );
 }

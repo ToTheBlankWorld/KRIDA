@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
 
-/** A glass surface used for panels and metric cards. */
+/** A surface used for panels and metric cards. */
 export function Card({ className, ...props }: ComponentProps<"section">) {
   return <section className={cn("panel", className)} {...props} />;
 }
@@ -27,12 +27,12 @@ export function CardHeader({
       )}
     >
       <div className="min-w-0">
-        <h2 className="flex items-center gap-2 text-sm font-bold tracking-[-0.015em] text-text">
-          <span className="h-3.5 w-1 rounded-full bg-accent" aria-hidden="true" />
+        <h2 className="flex items-center gap-2.5 text-[13px] font-semibold tracking-[-0.015em] text-text">
+          <span className="h-3.5 w-[3px] rounded-full bg-accent" aria-hidden="true" />
           {title}
         </h2>
         {description !== undefined && (
-          <p className="mt-1 max-w-2xl pl-3 text-xs leading-relaxed text-muted">{description}</p>
+          <p className="mt-1 max-w-2xl pl-[13px] text-xs leading-relaxed text-muted">{description}</p>
         )}
       </div>
       {actions !== undefined && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { ApiRequestError } from "../../lib/api/client";
 import { cn } from "../../lib/cn";
+import { BrandMark } from "../Brand";
 import { Button } from "./button";
 import { Spinner } from "./spinner";
 
@@ -17,7 +18,7 @@ function Panel({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-surface/45 px-6 py-14 text-center backdrop-blur-sm",
+        "flex flex-col items-center justify-center gap-3 rounded-xl border border-border/80 bg-surface/45 px-6 py-12 text-center backdrop-blur-sm",
         className,
       )}
     >
@@ -31,7 +32,41 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
   return (
     <Panel>
       <Spinner label={label} />
+      <div aria-hidden="true" className="mt-1 flex w-full max-w-[220px] flex-col items-center gap-2">
+        <span className="skeleton h-2 w-full rounded-full" />
+        <span className="skeleton h-2 w-3/5 rounded-full" />
+      </div>
     </Panel>
+  );
+}
+
+/**
+ * Branded full-screen loader for the session check and lazy route chunks.
+ *
+ * The orbit spins around the K tile while an indeterminate bar sweeps beneath
+ * it; the label is the accessible status text.
+ */
+export function FullScreenLoader({ label = "Opening the console" }: { label?: string }) {
+  return (
+    <div
+      role="status"
+      className="relative flex min-h-screen flex-col items-center justify-center gap-6 overflow-hidden bg-bg px-6 text-center text-text"
+    >
+      <div className="aurora-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
+      <div className="relative grid place-items-center">
+        <span
+          aria-hidden="true"
+          className="absolute size-24 rounded-full border border-accent/20 opacity-40 motion-safe:animate-ping"
+        />
+        <span className="loader-orbit">
+          <BrandMark className="size-12 rounded-2xl" />
+        </span>
+      </div>
+      <div aria-hidden="true" className="relative h-1 w-44 overflow-hidden rounded-full bg-surface-2">
+        <span className="loader-bar block h-full w-1/2 rounded-full bg-accent" />
+      </div>
+      <p className="micro-label relative">{label}</p>
+    </div>
   );
 }
 
@@ -48,9 +83,9 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <Panel>
+    <Panel className="border-dashed">
       <span
-        className="grid size-12 place-items-center rounded-2xl border border-border bg-surface-2/70 text-accent"
+        className="grid size-11 place-items-center rounded-xl border border-border bg-surface-2/70 text-accent"
         aria-hidden="true"
       >
         {icon ?? <Inbox className="size-5" />}
@@ -113,7 +148,7 @@ export function ErrorState({
 /** Shown when the server refused the request because of the operator's role. */
 export function PermissionDenied({ permission }: { permission: string }) {
   return (
-    <Panel>
+    <Panel className="border-dashed">
       <span className="grid size-11 place-items-center rounded-xl border border-warning/30 bg-warning-soft text-warning">
         <Lock className="size-5" aria-hidden="true" />
       </span>

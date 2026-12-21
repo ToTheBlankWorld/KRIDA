@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="KRIDA">
   <defs>
     <linearGradient id="krida-tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffb27d" />
-      <stop offset="0.52" stop-color="#ff7a2f" />
-      <stop offset="1" stop-color="#d95611" />
+      <stop offset="0" stop-color="#e8ff8f" />
+      <stop offset="0.52" stop-color="#c8f04f" />
+      <stop offset="1" stop-color="#93bc22" />
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="17" fill="url(#krida-tile)" />
-  <rect x="1" y="1" width="62" height="62" rx="16" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.5" />
-  <path d="M21.5 16.5v31M44.5 16.5 28 32l16.5 15.5" fill="none" stroke="#1a0900" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round" />
+  <rect width="64" height="64" rx="16" fill="url(#krida-tile)" />
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.42" stroke-width="1.5" />
+  <path d="M21.5 16.5v31M44.5 16.5 28 32l16.5 15.5" fill="none" stroke="#0c1204" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

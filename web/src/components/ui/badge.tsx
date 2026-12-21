@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
+import { CountUp } from "./count-up";
 
 export type BadgeTone =
   | "neutral"
@@ -12,11 +13,11 @@ export type BadgeTone =
 
 const TONES: Record<BadgeTone, string> = {
   neutral: "bg-surface-2 text-muted border-border",
-  accent: "bg-accent-soft text-accent border-accent/40",
-  critical: "bg-critical-soft text-critical border-critical/40",
-  warning: "bg-warning-soft text-warning border-warning/40",
-  info: "bg-info-soft text-info border-info/40",
-  success: "bg-success-soft text-success border-success/40",
+  accent: "bg-accent-soft text-accent border-accent/35",
+  critical: "bg-critical-soft text-critical border-critical/35",
+  warning: "bg-warning-soft text-warning border-warning/35",
+  info: "bg-info-soft text-info border-info/35",
+  success: "bg-success-soft text-success border-success/35",
 };
 
 interface BadgeProps extends ComponentProps<"span"> {
@@ -36,7 +37,7 @@ export function Badge({ tone = "neutral", dot = false, className, children, ...p
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em]",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-[3px] font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.09em]",
         TONES[tone],
         className,
       )}
@@ -44,7 +45,7 @@ export function Badge({ tone = "neutral", dot = false, className, children, ...p
     >
       {dot && (
         <span
-          className="size-1.5 shrink-0 rounded-full bg-current shadow-[0_0_0_2px_color-mix(in_srgb,currentColor_20%,transparent)]"
+          className="size-1.5 shrink-0 rounded-full bg-current shadow-[0_0_0_2px_color-mix(in_srgb,currentColor_22%,transparent)]"
           aria-hidden="true"
         />
       )}
@@ -60,12 +61,14 @@ export function Stat({
   hint,
   tone = "neutral",
   icon,
+  className,
 }: {
   label: string;
   value: ReactNode;
   hint?: string;
   tone?: BadgeTone;
   icon?: ReactNode;
+  className?: string;
 }) {
   const valueTone: Record<BadgeTone, string> = {
     neutral: "text-text",
@@ -75,40 +78,27 @@ export function Stat({
     info: "text-info",
     success: "text-success",
   };
-  const glowTone: Record<BadgeTone, string> = {
-    neutral: "bg-border-strong",
-    accent: "bg-accent",
-    critical: "bg-critical",
-    warning: "bg-warning",
-    info: "bg-info",
-    success: "bg-success",
-  };
   return (
-    <div className="group panel relative overflow-hidden rounded-2xl p-4 transition duration-200 hover:-translate-y-0.5 hover:border-border-strong">
-      <span
-        className={cn(
-          "pointer-events-none absolute -right-8 -top-10 size-24 rounded-full opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-40",
-          glowTone[tone],
-        )}
-        aria-hidden="true"
-      />
+    <div className={cn("stat-card group panel relative overflow-hidden rounded-2xl p-4", className)}>
       <div className="relative flex items-center justify-between gap-2">
         <span className="micro-label">{label}</span>
         {icon !== undefined && (
-          <span className="grid size-8 place-items-center rounded-xl border border-border/80 bg-surface-2/70">
+          <span className="grid size-8 place-items-center rounded-lg border border-border/80 bg-surface-2/70 transition-colors duration-200 group-hover:border-accent/45">
             {icon}
           </span>
         )}
       </div>
       <p
         className={cn(
-          "numeric relative mt-3 text-[30px] leading-none font-semibold",
+          "numeric relative mt-4 text-[30px] leading-none font-semibold sm:text-[32px]",
           valueTone[tone],
         )}
       >
-        {value}
+        {typeof value === "number" ? <CountUp value={value} /> : value}
       </p>
-      {hint !== undefined && <p className="relative mt-2.5 text-[11px] text-muted">{hint}</p>}
+      {hint !== undefined && (
+        <p className="relative mt-2.5 text-[11px] leading-snug text-muted">{hint}</p>
+      )}
     </div>
   );
 }

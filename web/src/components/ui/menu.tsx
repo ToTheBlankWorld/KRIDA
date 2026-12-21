@@ -30,7 +30,7 @@ export function Menu({
         <MenuPrimitive.Content
           align={align}
           sideOffset={8}
-          className="z-50 min-w-52 rounded-2xl border border-border-strong/50 bg-surface/95 p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl"
+          className="z-50 min-w-52 rounded-xl border border-border-strong/50 bg-surface/95 p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl"
         >
           {children}
         </MenuPrimitive.Content>

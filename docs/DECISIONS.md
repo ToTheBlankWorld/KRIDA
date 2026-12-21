@@ -2992,3 +2992,72 @@ this is presentation only.
   libraries without importing them, preserving the self-hosted, offline-first CSP posture.
 - *Revisit if:* the owner wants a different direction for the logo or palette, or a future stage
   regenerates the screenshot gallery / raises the bundle ceiling.
+
+---
+
+## D-087: The dashboard adopts the "signal room" identity with bundled Geist and motion primitives
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-21)
+
+**Context.** The owner rejected the tangerine "arcade after dark" look delivered in D-086 as still
+feeling AI-made and asked for a professional palette, sizes and effects, more motion, a custom
+toast animation, a branded loading animation, animated numeric displays and a stronger homepage.
+The dashboard is still presentation-only over the existing API and RBAC. The web bundle sat at
+209.6 KiB against a 210 KiB JavaScript ceiling, so a new UI or animation dependency was not
+appropriate; the existing tests continue to pin the login strings/single `main`, toast roles and
+dismiss label, shell drawer behaviour and WCAG AA contrast for every `--krida-*` token in both
+themes.
+
+**Decision.**
+
+- Replace the palette with carbon/ink surfaces, an acid-lime signal accent and warm bone text.
+  Dark background becomes `#080a09` and light `#f4f3ed`, synced through `theme.tsx`,
+  `public/theme-init.js`, `index.html` and `theme.test.tsx`. Both palettes remain complete and AA
+  contrast-tested; `.text-gradient` gains a darker light-theme variant.
+- Replace Manrope/JetBrains Mono with self-hosted **Geist Variable** (interface) and
+  **Geist Mono Variable** (identifiers/numerics) from `@fontsource-variable/*`; imports stay in
+  `web/src/main.tsx`, and fonts remain same-origin files compatible with the CSP `font-src 'self'`.
+- Reduce the glass/glow language: smaller radii, crisper hairline panels, subtle noise and fine
+  grid, with two slow-drifting aurora orbs and animated sweep lines as ambient motion. All motion
+  is CSS-only or small React helpers and remains disabled by the global `prefers-reduced-motion`
+  override.
+- Add motion primitives without a dependency:
+  - `CountUp` (`web/src/components/ui/count-up.tsx`) animates every numeric `Stat` and the
+    fleet-pulse percentage (`requestAnimationFrame`, cubic ease-out; reduced-motion, test and
+    no-rAF environments render the final value immediately).
+  - `Toaster` gains a type-coloured rail, icon shell, spring pop (`.toast`/`@keyframes toast-pop`)
+    and a draining lifetime progress bar matched to the store's pause-on-hover/focus lifetime
+    (`TOAST_LIFETIME_MS`, exported from `lib/toast.ts`). Existing roles, labels and lifetimes are
+    unchanged.
+  - `FullScreenLoader` (session check and lazy route `Suspense` fallback) shows the K tile inside
+    a dashed orbit with a pulsing ping and sweeping indeterminate bar; `Spinner`/`LoadingState`
+    and skeletons were restyled to match. `App.tsx`/`ProtectedLayout.tsx` now reuse it.
+- Redesign the homepage (`OverviewPage.tsx`): animated status hero with sweep-line top edge,
+  live-signal equalizer bars, conic fleet-pulse ring with a rotating `.ring-sweep` highlight,
+  six metric cards with count-up values, and upgraded alert/fleet panels. The sign-in page keeps
+  the split-screen layout with the animated gradient headline, signal bars in the LAN badge,
+  sweeping card edge and an orbiting decorative ring. Shell/topbar/sidebar polish keeps the same
+  labels, roles, focus trap and mobile drawer behaviour.
+- Raise the documented JS gzip ceiling from 210 to 214 KiB (`web/scripts/check-bundle.mjs`) to
+  cover the new motion/loader/toast code while keeping headroom small; entry (180) and CSS (20)
+  ceilings are unchanged. Recolour the dependency-free `web/public/favicon.svg` to match and
+  update `web/src/components/Brand.tsx` documentation.
+
+**Consequences.**
+
+- *Positive:* the console has a distinctive, restrained professional identity with visibly richer
+  interaction feedback (numbers, toasts, loaders, ambient motion, page transitions) in both themes
+  and on mobile; no runtime dependency beyond two self-hosted font packages was added; API, RBAC
+  and server behaviour are untouched. Web gate passes: typecheck, lint, 17 files / 163 tests,
+  build and bundle check at **211.1 KiB JS** (214), **13.3 KiB CSS** (20), **167.2 KiB entry**
+  (180). Headless Chromium Playwright captures verified login/overview (dark, light, mobile),
+  toast, loading screen and alerts; axe-core reported 0 violations on login, overview, alerts and
+  settings in both themes.
+- *Negative:* JavaScript headroom is ~2.9 KiB, so the next UI feature needs its own budget
+  decision; the README screenshot gallery still predates D-086/D-087 and is labelled as such;
+  captures used the LAN preview server with offline simulator data, so the fleet-pulse ring shows
+  0% online in those images. Firefox/WebKit and NVDA/TalkBack remain **Not tested**.
+- *Neutral:* `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` replace the
+  previous font packages in `web/package.json`; both are OFL-1.1.
+- *Revisit if:* the owner rejects this direction or wants a different palette; a future feature
+  needs more JavaScript budget; or the screenshot gallery is recaptured from the release harness.

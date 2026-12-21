@@ -1,7 +1,7 @@
 import { Navigate, Outlet, useLocation } from "react-router";
 
 import { AppShell } from "../components/layout/AppShell";
-import { ErrorState, LoadingState } from "../components/ui/states";
+import { ErrorState, FullScreenLoader } from "../components/ui/states";
 import { useAuth } from "./auth";
 
 /**
@@ -16,11 +16,7 @@ export function ProtectedLayout() {
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <LoadingState label="Checking your session" />
-      </div>
-    );
+    return <FullScreenLoader label="Checking your session" />;
   }
 
   if (error !== null && error !== undefined && session === null) {

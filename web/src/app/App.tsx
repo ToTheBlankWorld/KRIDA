@@ -9,7 +9,7 @@ import { ProtectedLayout } from "./ProtectedLayout";
 import { createQueryClient } from "./query";
 import { ThemeProvider } from "./theme";
 import { Toaster } from "../components/Toaster";
-import { LoadingState } from "../components/ui/states";
+import { FullScreenLoader } from "../components/ui/states";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { LoginPage } from "../routes/LoginPage";
 
@@ -65,13 +65,7 @@ const queryClient = createQueryClient();
 /** The routing table. */
 export function AppRoutes() {
   return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-md px-4 py-16">
-          <LoadingState label="Loading the screen" />
-        </div>
-      }
-    >
+    <Suspense fallback={<FullScreenLoader label="Loading the screen" />}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<ProtectedLayout />}>
