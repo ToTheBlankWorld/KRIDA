@@ -59,7 +59,7 @@ export function HealthCard({ pcId }: { pcId: string }) {
               : `${String(sampled)} of ${String(points.length)} buckets carry a reading; the gaps are outages, not zeroes.`
         }
         actions={
-          <label className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
+          <label className="flex items-center gap-2 text-[12.5px] font-medium text-text">
             Range
             <Select
               label="Health history range"

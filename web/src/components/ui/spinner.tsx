@@ -15,16 +15,11 @@ export function Spinner({
       <span
         aria-hidden="true"
         className={cn(
-          "relative inline-grid shrink-0 place-items-center",
-          size === "sm" ? "size-3.5" : "size-5",
+          "inline-block shrink-0 animate-spin rounded-full border-2 border-border-strong/45 border-t-accent",
+          size === "sm" ? "size-3.5" : "size-4",
         )}
-      >
-        <span className="absolute inset-0 animate-spin rounded-full border-2 border-border-strong/55 border-t-accent" />
-        <span className="size-1 rounded-full bg-accent motion-safe:animate-pulse-soft" />
-      </span>
-      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-        {label}
-      </span>
+      />
+      <span className="text-xs font-medium text-muted">{label}</span>
     </span>
   );
 }

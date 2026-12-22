@@ -3061,3 +3061,79 @@ themes.
   previous font packages in `web/package.json`; both are OFL-1.1.
 - *Revisit if:* the owner rejects this direction or wants a different palette; a future feature
   needs more JavaScript budget; or the screenshot gallery is recaptured from the release harness.
+
+---
+
+## D-088: The dashboard adopts the "ledger desk" identity and removes decorative AI tells
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-22)
+
+**Context.** The owner rejected the D-087 "signal room" look (`3fbe646`) as still reading as
+AI-made and asked for polished, deliberate colouring. The tells were visible: a near-black
+background with a bright acid-lime accent, tracked-out uppercase micro-labels, monospace
+eyebrows, numbered `01/02/03` cards, repeated identical rounded tiles, glow shadows and
+decorative orbit/grid/aurora/signal-bar effects. The frontend remains presentation-only over
+the existing API and RBAC; no route, permission, server contract or security control changed.
+
+**Decision.**
+
+- Replace the palette in `web/src/styles/index.css` with the "ledger desk" system named
+  around the venue front desk:
+  - **Dark (default):** green-ink background `#0e1513`, surface `#141d1a`, raised surface
+    `#1b2723`, hairline border `#283630`, strong border `#3e5049`, text `#eef3f0`, muted
+    `#9baaa4`, and a muted petrol accent `#86c5b0` (`#a3d7c5` hover, dark text `#0b1a15`).
+  - **Light:** cool porcelain background `#f3f5f4`, white surface, `#e9eeeb` raised surface,
+    `#d8e0dc` border, `#15201c` text, `#58665f` muted, deep petrol accent `#1d5b51`
+    (`#15463e` hover, white accent text).
+  - **Status-only hues:** rust/coral critical, amber warning, denim info and sage success,
+    each with a soft tint used only for badges, alerts and states. Both palettes remain
+    complete in `contrast.test.ts` for WCAG AA and sync `theme.tsx`, `public/theme-init.js`,
+    `index.html` and `theme.test.tsx`.
+- Typeface: replace Geist Variable with self-hosted **Schibsted Grotesk Variable** for the
+  interface (one font family carries headings, body, labels and controls) and keep
+  **Geist Mono Variable** only for identifiers and numeric code. Both stay same-origin under
+  CSP `font-src 'self'`; package scripts and the bundle gate are unchanged.
+- Remove the decorative vocabulary from the CSS and components: aurora orbs, grid
+  backdrops, hero grid, sweeping lines, rotating orbit rings, equalizer bars, glow shadows,
+  gradient text, `rise`/`stagger` entrance delays and tracked uppercase micro-labels.
+  Surfaces are flat with 1px borders, 10-12px radii, a quiet 1px shadow, and readable
+  sentence-case labels (`12.5px` medium) instead of mono eyebrows. Meaning still never
+  relies on colour alone.
+- Recompose the two hero screens:
+  - `LoginPage.tsx` is a two-column layout: brand, promise and a plain ruled list of three
+    facts on the left; a clean bordered sign-in panel on the right with the same heading
+    (`Operator sign-in`), field labels, show/hide password control, button text and
+    cookie note asserted by tests. No third decorative column.
+  - `OverviewPage.tsx` is a composed operations view: a status panel with alert-queue and
+    sessions actions plus a plain fleet-availability bar (no conic ring), a single divided
+    metric strip for the six counters, then the existing alert and fleet panels. Data
+    fetching, counts, links and empty/error states are unchanged.
+- Restyle shell and primitives consistently (`BrandMark`, `AppShell`, `PageHeader`, buttons,
+  badges/`Stat`, cards, inputs, fields, tables, toolbars, dialogs, menus, toasts, tooltip,
+  pagination, loaders and states). Motion is limited to quick opacity/transform fades,
+  count-up numbers, toast progress and the full-screen loader ring/bar, all disabled by the
+  global `prefers-reduced-motion` override. The accent tile mark and flat recoloured
+  `favicon.svg` remain the only brand ornament.
+- No new dependency and no budget change: D-087's 214 KiB JS, 20 KiB CSS and 180 KiB entry
+  ceilings remain in force (`web/scripts/check-bundle.mjs`). `README.md`, D-088 and
+  `docs/PROJECT_STATUS.md` §44 record the change; the existing screenshot gallery remains
+  pre-restyle and is labelled accordingly.
+
+**Consequences.**
+
+- *Positive:* the console reads as a calm, cohesive venue operations desk in both themes and
+  at mobile width, without the generic dark-plus-neon/gradient/micro-label kit; secondary
+  CSS drops from 13.3 KiB to 9.3 KiB gzip and JS to 209.1 KiB, leaving 4.9 KiB of JS headroom.
+  Web gate passed: typecheck, lint, 17 files / 163 tests, build and bundle check (JS
+  **209.1 KiB** / 214, CSS **9.3 KiB** / 20, entry **166.2 KiB** / 180). Headless Chrome
+  captures of login, overview, alerts, sessions, fleet, inventory, events, audit, settings
+  and administration in dark/light plus mobile login/overview were reviewed; axe-core 4.14.1
+  reported 0 violations on login, overview, alerts and settings in both themes. No Rust
+  source changed.
+- *Negative:* `docs/screenshots/` still predates D-086/D-087/D-088 and is honestly labelled;
+  screenshots were captured against the LAN preview server with simulator data and a scratch
+  database, not the release harness; Firefox/WebKit and NVDA/TalkBack remain **Not tested**.
+- *Neutral:* `@fontsource-variable/geist` (sans) leaves `web/package.json` while
+  `@fontsource-variable/geist-mono` stays for identifiers/numerics; both remain OFL-1.1.
+- *Revisit if:* the owner requests further visual changes, a future feature needs more
+  JavaScript budget, or the screenshot gallery is recaptured.

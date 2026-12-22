@@ -30,7 +30,7 @@ export function Menu({
         <MenuPrimitive.Content
           align={align}
           sideOffset={8}
-          className="z-50 min-w-52 rounded-xl border border-border-strong/50 bg-surface/95 p-1.5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl"
+          className="z-50 min-w-52 rounded-[10px] border border-border bg-surface p-1.5 shadow-[0_18px_44px_-16px_rgba(0,0,0,0.4)]"
         >
           {children}
         </MenuPrimitive.Content>
@@ -52,7 +52,7 @@ export function MenuItem({
     <MenuPrimitive.Item
       onSelect={onSelect}
       className={cn(
-        "flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium outline-none",
+        "flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium outline-none",
         "data-[highlighted]:bg-surface-2",
         danger ? "text-critical data-[highlighted]:bg-critical-soft" : "text-text",
       )}
@@ -68,7 +68,7 @@ export function MenuSeparator() {
 
 export function MenuLabel({ children }: { children: ReactNode }) {
   return (
-    <MenuPrimitive.Label className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+    <MenuPrimitive.Label className="px-2.5 py-1 text-[11px] font-medium text-muted">
       {children}
     </MenuPrimitive.Label>
   );

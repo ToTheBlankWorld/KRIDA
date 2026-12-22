@@ -26,7 +26,8 @@ const KIB = 1024;
 // room" refresh added animated metric counters, the branded full-screen loader
 // and the toast lifetime rail; the total ceiling moved 210 -> 214 for that
 // presentation-only growth (D-087), while entry and CSS stay well inside their
-// ceilings.
+// ceilings. The D-088 "ledger desk" restyle removed decorative CSS and the Geist
+// sans package, so both budgets sit further below their ceilings without a change.
 const BUDGET = {
   js: 214,
   css: 20,

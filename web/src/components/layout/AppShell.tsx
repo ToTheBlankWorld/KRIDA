@@ -198,28 +198,24 @@ export function AppShell({ children }: { children: ReactNode }) {
   const serverHealthy = health.data?.status === "ok";
 
   const sidebar = (
-    <div className="relative flex h-full flex-col px-4 py-5">
-      <div
-        className="sweep-line pointer-events-none absolute inset-x-6 top-0 h-px"
-        aria-hidden="true"
-      />
-      <div className="flex items-center gap-3 px-1.5 pb-7">
-        <BrandMark className="size-10 rounded-xl" />
+    <div className="flex h-full flex-col px-4 py-5">
+      <div className="flex items-center gap-2.5 px-2 pb-7">
+        <BrandMark className="size-9 rounded-[10px]" />
         <div className="min-w-0">
-          <span className="block text-[16px] font-bold leading-none tracking-[0.2em] text-text">
+          <span className="block text-[16px] font-bold leading-none tracking-[-0.02em] text-text">
             KRIDA
           </span>
-          <span className="mt-1.5 block font-mono text-[9px] font-medium uppercase tracking-[0.2em] text-muted">
+          <span className="mt-1.5 block text-[11px] font-medium leading-none text-muted">
             Venue console
           </span>
         </div>
       </div>
 
-      <nav aria-label="Main" className="relative flex flex-1 flex-col gap-6 overflow-y-auto">
+      <nav aria-label="Main" className="flex flex-1 flex-col gap-5 overflow-y-auto">
         {groups.map((group) => (
           <div key={group.label}>
-            <p className="micro-label mb-2.5 px-2.5">{group.label}</p>
-            <div className="flex flex-col gap-1">
+            <p className="mb-1.5 px-3 text-[11px] font-medium text-muted">{group.label}</p>
+            <div className="flex flex-col gap-0.5">
               {group.entries.map((entry) => {
                 const Icon = entry.icon;
                 return (
@@ -230,11 +226,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     onClick={closeOnNavigate}
                     className={({ isActive }) =>
                       cn(
-                        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[13px] transition-[background-color,color,box-shadow] duration-150",
+                        "group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-colors duration-150",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                         isActive
-                          ? "bg-accent font-semibold text-accent-text shadow-[0_10px_24px_-14px_color-mix(in_srgb,var(--krida-accent)_75%,transparent)]"
-                          : "font-medium text-muted hover:bg-surface-2/75 hover:text-text",
+                          ? "bg-accent-soft font-semibold text-accent"
+                          : "font-medium text-muted hover:bg-surface-2/70 hover:text-text",
                       )
                     }
                   >
@@ -243,9 +239,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         <Icon
                           className={cn(
                             "size-4 shrink-0 transition-colors",
-                            isActive
-                              ? "text-accent-text"
-                              : "text-muted/70 group-hover:text-accent",
+                            isActive ? "text-accent" : "text-muted/75 group-hover:text-text",
                           )}
                           aria-hidden="true"
                         />
@@ -260,34 +254,30 @@ export function AppShell({ children }: { children: ReactNode }) {
         ))}
       </nav>
 
-      <div className="relative mt-5 overflow-hidden rounded-xl border border-border/80 bg-bg/40 p-3.5">
+      <div className="mt-5 border-t border-border px-2 pt-4">
         <p className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-            <span className="relative flex size-2" aria-hidden="true">
-              {serverHealthy && (
-                <span className="absolute inline-flex size-full rounded-full bg-success opacity-50 motion-safe:animate-ping" />
+          <span className="flex items-center gap-2 text-xs font-medium text-muted">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                serverHealthy ? "bg-success" : "bg-muted/50",
               )}
-              <span
-                className={cn(
-                  "relative inline-flex size-2 rounded-full",
-                  serverHealthy ? "bg-success" : "bg-muted",
-                )}
-              />
-            </span>
+              aria-hidden="true"
+            />
             Venue server
           </span>
-          <span className="numeric text-[11px] font-semibold text-text">
-            {health.data !== undefined ? `v${health.data.version}` : "offline"}
+          <span className="numeric text-xs font-medium text-text">
+            {health.data !== undefined ? `v${health.data.version}` : "Offline"}
           </span>
         </p>
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/60 pt-3 text-[11px] text-muted">
-          <span className="inline-flex items-center gap-1.5">
+        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-muted">
+          <span>
             Protocol{" "}
-            <span className="numeric font-semibold text-text">
+            <span className="numeric font-medium text-text">
               {health.data !== undefined ? health.data.protocol_version : "-"}
             </span>
           </span>
-          <span className="inline-flex items-center gap-1.5 font-semibold text-success">
+          <span className="inline-flex items-center gap-1.5 font-medium text-success">
             <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
             LAN only
           </span>
@@ -300,19 +290,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-bg text-text">
       <a
         href="#main"
-        className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
+        className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
       >
         Skip to content
       </a>
 
-      <div className="aurora-backdrop pointer-events-none fixed inset-0" aria-hidden="true" />
-      <div
-        className="grid-backdrop pointer-events-none fixed inset-x-0 top-0 h-[32rem] opacity-80"
-        aria-hidden="true"
-      />
-
-      {/* Desktop sidebar: a flush rail with a hairline edge. */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[244px] border-r border-border/70 bg-surface/45 backdrop-blur-xl md:block">
+      {/* Desktop sidebar: a solid rail with a hairline edge. */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[236px] border-r border-border bg-surface md:block">
         {sidebar}
       </aside>
 
@@ -322,7 +306,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             tabIndex={-1}
-            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/55"
             aria-label="Close navigation"
             onClick={dismissDrawer}
           />
@@ -332,7 +316,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-2xl"
+            className="absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-xl"
           >
             <div className="absolute right-2 top-3 z-10">
               <Button
@@ -350,9 +334,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <div className="relative md:pl-[244px]">
-        <header className="sticky top-0 z-20 border-b border-border/70 bg-bg/75 backdrop-blur-xl">
-          <div className="flex h-[62px] items-center gap-3 px-4 lg:px-8">
+      <div className="relative md:pl-[236px]">
+        <header className="sticky top-0 z-20 border-b border-border bg-bg">
+          <div className="flex h-14 items-center gap-3 px-4 lg:px-10">
             <Button
               ref={menuButton}
               variant="ghost"
@@ -367,19 +351,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
 
             <nav aria-label="Breadcrumb" className="min-w-0">
-              <ol className="flex items-center gap-2 text-xs text-muted">
+              <ol className="flex items-center gap-2 text-[13px] text-muted">
                 {crumbs.map((crumb, index) => (
                   <li key={`${crumb}-${index}`} className="flex items-center gap-2">
                     {index > 0 && (
-                      <span aria-hidden="true" className="font-mono text-border-strong">
+                      <span aria-hidden="true" className="text-border-strong">
                         /
                       </span>
                     )}
                     <span
                       className={cn(
                         "truncate",
-                        index === crumbs.length - 1 &&
-                          "font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-text",
+                        index === crumbs.length - 1 && "font-medium text-text",
                       )}
                       aria-current={index === crumbs.length - 1 ? "page" : undefined}
                     >
@@ -400,7 +383,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       }`
                 }
               >
-                <span tabIndex={0} className="inline-flex rounded-full">
+                <span tabIndex={0} className="inline-flex rounded-md">
                   <Badge tone={live.tone} dot>
                     {live.label}
                   </Badge>
@@ -409,9 +392,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
               <Tooltip label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
-                  className="rounded-lg border border-border/70 bg-surface/60"
+                  className="w-8 px-0"
                   onClick={toggleTheme}
                   aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
                 >
@@ -426,15 +409,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               {session !== null && (
                 <Menu
                   trigger={
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="gap-2 rounded-lg pl-1.5 pr-3"
-                    >
-                      <span className="brand-tile grid size-6 place-items-center rounded-md text-[10px] font-bold uppercase">
+                    <Button variant="secondary" size="sm" className="gap-2 pl-1 pr-2.5">
+                      <span className="brand-tile grid size-6 place-items-center rounded-md text-[11px] font-semibold">
                         {session.user.display_name.slice(0, 1)}
                       </span>
-                      <span className="hidden max-w-32 truncate sm:inline">
+                      <span className="hidden max-w-32 truncate font-medium sm:inline">
                         {session.user.display_name}
                       </span>
                       <span className="sr-only">Account menu</span>
@@ -467,16 +446,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
             </div>
           </div>
-          <div
-            key={location.pathname}
-            className="route-progress pointer-events-none absolute inset-x-0 bottom-[-1px] h-[2px] bg-accent/80"
-            aria-hidden="true"
-          />
         </header>
 
         <main
           id="main"
-          className="relative mx-auto w-full max-w-[1460px] px-4 py-7 lg:px-9 lg:py-8"
+          className="relative mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-10 lg:py-8"
         >
           <div key={location.pathname} className="page-enter">
             {children}

@@ -54,7 +54,7 @@ export function Dialog({
         <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
       )}
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
+        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/55" />
         <DialogPrimitive.Content
           onCloseAutoFocus={(event) => {
             if (!restoresFocus) return;
@@ -66,24 +66,24 @@ export function Dialog({
           }}
           className={cn(
             "dialog-content fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2",
-            "overflow-y-auto rounded-2xl border border-border-strong/50 bg-surface/95 p-6 shadow-[0_32px_90px_-24px_rgba(0,0,0,0.85),inset_0_1px_0_0_color-mix(in_srgb,white_6%,transparent)] backdrop-blur-2xl",
+            "overflow-y-auto rounded-[14px] border border-border bg-surface p-6 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.45)]",
             "focus:outline-none",
             size === "lg" ? "max-w-2xl" : "max-w-md",
           )}
         >
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>
-              <DialogPrimitive.Title className="text-base font-semibold tracking-[-0.02em] text-text">
+              <DialogPrimitive.Title className="text-base font-semibold tracking-[-0.015em] text-text">
                 {title}
               </DialogPrimitive.Title>
               {description !== undefined && (
-                <DialogPrimitive.Description className="mt-1 text-xs leading-relaxed text-muted">
+                <DialogPrimitive.Description className="mt-1 text-[13px] leading-relaxed text-muted">
                   {description}
                 </DialogPrimitive.Description>
               )}
             </div>
             <DialogPrimitive.Close
-              className="rounded-lg p-1 text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="rounded-md p-1 text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               aria-label="Close"
             >
               <X className="size-4" aria-hidden="true" />
@@ -91,7 +91,7 @@ export function Dialog({
           </div>
           {children}
           {footer !== undefined && (
-            <div className="mt-6 flex justify-end gap-2 border-t border-border/70 pt-4">{footer}</div>
+            <div className="mt-6 flex justify-end gap-2 border-t border-border pt-4">{footer}</div>
           )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

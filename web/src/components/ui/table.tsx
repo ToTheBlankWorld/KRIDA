@@ -29,19 +29,19 @@ export function Table({ className, ...props }: ComponentProps<"table">) {
 
 export function Thead({ children }: { children: ReactNode }) {
   return (
-    <thead className="border-b border-border/80 bg-surface-2/55 font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
+    <thead className="border-b border-border bg-surface-2/50 text-xs font-medium text-muted">
       {children}
     </thead>
   );
 }
 
 export function Tbody({ children }: { children: ReactNode }) {
-  return <tbody className="divide-y divide-border/60">{children}</tbody>;
+  return <tbody className="divide-y divide-border/80">{children}</tbody>;
 }
 
 export function Tr({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <tr className={cn("transition-colors hover:bg-accent/[0.045]", className)}>{children}</tr>
+    <tr className={cn("transition-colors hover:bg-surface-2/45", className)}>{children}</tr>
   );
 }
 
@@ -79,7 +79,7 @@ export function Th({
     <th
       scope="col"
       aria-sort={ariaSort}
-      className={cn("whitespace-nowrap px-4 py-3 font-bold", className)}
+      className={cn("whitespace-nowrap px-4 py-2.5 font-medium", className)}
     >
       {onSort === undefined ? (
         children
@@ -88,7 +88,7 @@ export function Th({
           type="button"
           onClick={onSort}
           className={cn(
-            "-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 uppercase tracking-[0.12em]",
+            "-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5",
             "transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
             sort === undefined ? "text-muted" : "text-text",
           )}

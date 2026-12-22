@@ -79,7 +79,7 @@ export function SessionDetailDialog({
       <div className="flex flex-col gap-5">
         <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-muted">PC</dt>
+            <dt className="text-xs text-muted">PC</dt>
             <dd className="mt-0.5">
               <Link
                 to={`/pcs/${session.pc_id}`}
@@ -90,17 +90,17 @@ export function SessionDetailDialog({
             </dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-muted">Booked end</dt>
+            <dt className="text-xs text-muted">Booked end</dt>
             <dd className="mt-0.5 text-text">
               {session.planned_end_at === null ? "Open-ended" : formatDateTime(session.planned_end_at)}
             </dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-muted">Remaining</dt>
+            <dt className="text-xs text-muted">Remaining</dt>
             <dd className="mt-0.5 text-text">{timing.remaining ?? "—"}</dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-muted">State</dt>
+            <dt className="text-xs text-muted">State</dt>
             <dd className="mt-0.5">
               {session.active ? (
                 <Badge tone={timing.overdue ? "warning" : "success"} dot>

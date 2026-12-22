@@ -56,7 +56,7 @@ describe("theme", () => {
   it("updates the browser chrome colour with the theme", async () => {
     const meta = document.createElement("meta");
     meta.name = "theme-color";
-    meta.content = "#080a09";
+    meta.content = "#0e1513";
     document.head.append(meta);
 
     render(
@@ -67,7 +67,7 @@ describe("theme", () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Force light" }));
-    expect(meta.getAttribute("content")).toBe("#f4f3ed");
+    expect(meta.getAttribute("content")).toBe("#f3f5f4");
 
     meta.remove();
   });

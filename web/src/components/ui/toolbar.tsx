@@ -17,7 +17,7 @@ export function FilterBar({ label, children }: { label: string; children: ReactN
     <div
       role="search"
       aria-label={label}
-      className="panel mb-4 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2.5"
+      className="panel mb-4 flex flex-wrap items-center gap-2 px-3 py-2.5"
     >
       {children}
     </div>
@@ -92,8 +92,8 @@ export function DateInput({
 }) {
   const id = useId();
   return (
-    <div className={cn("flex items-center gap-1.5", className)}>
-      <label htmlFor={id} className="text-[10px] font-bold uppercase tracking-[0.1em] text-muted">
+    <div className={cn("flex items-center gap-2", className)}>
+      <label htmlFor={id} className="text-xs font-medium text-muted">
         {label}
       </label>
       <Input
@@ -159,7 +159,7 @@ export function Select<T extends string>({
         className={cn(
           "rounded-lg border border-border bg-surface pl-2.5 text-text",
           "outline-none transition-colors hover:border-border-strong",
-          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-focus/35",
+          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20",
           size === "sm" ? "h-8 pr-7 text-xs" : "h-10 pr-8 text-sm",
           className,
         )}

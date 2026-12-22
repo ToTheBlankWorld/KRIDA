@@ -251,7 +251,7 @@ function EventDialog({ event, onClose }: { event: EventRecord; onClose: () => vo
           </dd>
         </div>
       </dl>
-      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">Payload</p>
+      <p className="mb-1 text-xs font-medium text-muted">Payload</p>
       <pre className="max-h-80 overflow-auto rounded-md border border-border bg-surface-2 p-3 text-[11px] leading-relaxed text-text">
         {JSON.stringify(event.payload, null, 2)}
       </pre>

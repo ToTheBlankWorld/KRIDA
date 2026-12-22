@@ -13,11 +13,11 @@ export type BadgeTone =
 
 const TONES: Record<BadgeTone, string> = {
   neutral: "bg-surface-2 text-muted border-border",
-  accent: "bg-accent-soft text-accent border-accent/35",
-  critical: "bg-critical-soft text-critical border-critical/35",
-  warning: "bg-warning-soft text-warning border-warning/35",
-  info: "bg-info-soft text-info border-info/35",
-  success: "bg-success-soft text-success border-success/35",
+  accent: "bg-accent-soft text-accent border-accent/25",
+  critical: "bg-critical-soft text-critical border-critical/25",
+  warning: "bg-warning-soft text-warning border-warning/25",
+  info: "bg-info-soft text-info border-info/25",
+  success: "bg-success-soft text-success border-success/25",
 };
 
 interface BadgeProps extends ComponentProps<"span"> {
@@ -37,24 +37,19 @@ export function Badge({ tone = "neutral", dot = false, className, children, ...p
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-[3px] font-mono text-[10px] font-semibold uppercase leading-none tracking-[0.09em]",
+        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium capitalize leading-none",
         TONES[tone],
         className,
       )}
       {...props}
     >
-      {dot && (
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-current shadow-[0_0_0_2px_color-mix(in_srgb,currentColor_22%,transparent)]"
-          aria-hidden="true"
-        />
-      )}
+      {dot && <span className="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />}
       {children}
     </span>
   );
 }
 
-/** A metric with its label, used across the overview and detail screens. */
+/** A metric cell used by the overview strip. */
 export function Stat({
   label,
   value,
@@ -75,30 +70,24 @@ export function Stat({
     accent: "text-accent",
     critical: "text-critical",
     warning: "text-warning",
-    info: "text-info",
-    success: "text-success",
+    info: "text-text",
+    success: "text-text",
   };
   return (
-    <div className={cn("stat-card group panel relative overflow-hidden rounded-2xl p-4", className)}>
-      <div className="relative flex items-center justify-between gap-2">
-        <span className="micro-label">{label}</span>
-        {icon !== undefined && (
-          <span className="grid size-8 place-items-center rounded-lg border border-border/80 bg-surface-2/70 transition-colors duration-200 group-hover:border-accent/45">
-            {icon}
-          </span>
-        )}
+    <div className={cn("bg-surface px-4 py-4 sm:px-5 sm:py-[18px]", className)}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted">{label}</span>
+        {icon !== undefined && <span className="shrink-0 text-muted">{icon}</span>}
       </div>
       <p
         className={cn(
-          "numeric relative mt-4 text-[30px] leading-none font-semibold sm:text-[32px]",
+          "numeric mt-3 text-[26px] font-semibold leading-none tracking-[-0.025em] sm:text-[28px]",
           valueTone[tone],
         )}
       >
         {typeof value === "number" ? <CountUp value={value} /> : value}
       </p>
-      {hint !== undefined && (
-        <p className="relative mt-2.5 text-[11px] leading-snug text-muted">{hint}</p>
-      )}
+      {hint !== undefined && <p className="mt-2 text-[11.5px] leading-snug text-muted">{hint}</p>}
     </div>
   );
 }

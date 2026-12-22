@@ -44,10 +44,7 @@ export function Field({
 
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <Label.Root
-        htmlFor={id}
-        className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-muted"
-      >
+      <Label.Root htmlFor={id} className="text-[12.5px] font-medium leading-5 text-text">
         {label}
       </Label.Root>
       {description !== undefined && (

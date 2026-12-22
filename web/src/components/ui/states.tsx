@@ -18,7 +18,7 @@ function Panel({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-xl border border-border/80 bg-surface/45 px-6 py-12 text-center backdrop-blur-sm",
+        "flex flex-col items-center justify-center gap-3 rounded-lg border border-border bg-surface px-6 py-12 text-center",
         className,
       )}
     >
@@ -32,9 +32,9 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
   return (
     <Panel>
       <Spinner label={label} />
-      <div aria-hidden="true" className="mt-1 flex w-full max-w-[220px] flex-col items-center gap-2">
-        <span className="skeleton h-2 w-full rounded-full" />
-        <span className="skeleton h-2 w-3/5 rounded-full" />
+      <div aria-hidden="true" className="mt-1 flex w-full max-w-[200px] flex-col items-center gap-2">
+        <span className="skeleton h-1.5 w-full rounded-full" />
+        <span className="skeleton h-1.5 w-3/5 rounded-full" />
       </div>
     </Panel>
   );
@@ -43,29 +43,22 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
 /**
  * Branded full-screen loader for the session check and lazy route chunks.
  *
- * The orbit spins around the K tile while an indeterminate bar sweeps beneath
+ * The tile sits inside a simple ring while an indeterminate bar sweeps beneath
  * it; the label is the accessible status text.
  */
 export function FullScreenLoader({ label = "Opening the console" }: { label?: string }) {
   return (
     <div
       role="status"
-      className="relative flex min-h-screen flex-col items-center justify-center gap-6 overflow-hidden bg-bg px-6 text-center text-text"
+      className="flex min-h-screen flex-col items-center justify-center gap-6 bg-bg px-6 text-center text-text"
     >
-      <div className="aurora-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
-      <div className="relative grid place-items-center">
-        <span
-          aria-hidden="true"
-          className="absolute size-24 rounded-full border border-accent/20 opacity-40 motion-safe:animate-ping"
-        />
-        <span className="loader-orbit">
-          <BrandMark className="size-12 rounded-2xl" />
-        </span>
-      </div>
-      <div aria-hidden="true" className="relative h-1 w-44 overflow-hidden rounded-full bg-surface-2">
+      <span className="loader-orbit">
+        <BrandMark className="size-11 rounded-[10px]" />
+      </span>
+      <div aria-hidden="true" className="h-1 w-40 overflow-hidden rounded-full bg-surface-2">
         <span className="loader-bar block h-full w-1/2 rounded-full bg-accent" />
       </div>
-      <p className="micro-label relative">{label}</p>
+      <p className="text-xs font-medium text-muted">{label}</p>
     </div>
   );
 }
@@ -83,9 +76,9 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <Panel className="border-dashed">
+    <Panel className="border-dashed bg-surface/60">
       <span
-        className="grid size-11 place-items-center rounded-xl border border-border bg-surface-2/70 text-accent"
+        className="grid size-10 place-items-center rounded-lg border border-border bg-surface-2/60 text-muted"
         aria-hidden="true"
       >
         {icon ?? <Inbox className="size-5" />}
@@ -127,8 +120,8 @@ export function ErrorState({
         ? error.message
         : "An unexpected error occurred.";
   return (
-    <Panel className="border-critical/40 bg-critical-soft/20">
-      <span className="grid size-11 place-items-center rounded-xl border border-critical/30 bg-critical-soft text-critical">
+    <Panel className="border-critical/35 bg-critical-soft/30">
+      <span className="grid size-10 place-items-center rounded-lg border border-critical/25 bg-critical-soft text-critical">
         <AlertTriangle className="size-5" aria-hidden="true" />
       </span>
       <div>
@@ -148,14 +141,14 @@ export function ErrorState({
 /** Shown when the server refused the request because of the operator's role. */
 export function PermissionDenied({ permission }: { permission: string }) {
   return (
-    <Panel className="border-dashed">
-      <span className="grid size-11 place-items-center rounded-xl border border-warning/30 bg-warning-soft text-warning">
+    <Panel className="border-dashed bg-surface/60">
+      <span className="grid size-10 place-items-center rounded-lg border border-warning/25 bg-warning-soft text-warning">
         <Lock className="size-5" aria-hidden="true" />
       </span>
       <div>
         <p className="text-sm font-semibold text-text">You do not have access</p>
         <p className="mx-auto mt-1 max-w-prose text-xs leading-relaxed text-muted">
-          This screen needs the <span className="numeric">{permission}</span> permission.
+          This screen needs the <span className="numeric font-mono">{permission}</span> permission.
           An owner or manager can grant it.
         </p>
       </div>

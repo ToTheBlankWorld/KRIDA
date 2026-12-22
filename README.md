@@ -33,8 +33,8 @@ agent heartbeats and events, inventory, sessions, alerts and policy) - never thr
 SQL inserts.
 
 > **Gallery note:** the images below were captured before the December 2026
-> dashboard refreshes (D-086 and D-087). Routes, controls and flows are unchanged; the
-> palette, K-tile logo, shell and overview/login layout now follow the "signal room"
+> dashboard refreshes (D-086, D-087 and D-088). Routes, controls and flows are unchanged;
+> the palette, K-tile logo, shell and overview/login layout now follow the "ledger desk"
 > identity described under [Dashboard experience](#dashboard-experience).
 
 ### Dashboard tour — dark theme
@@ -130,23 +130,24 @@ noise.
 
 ## Dashboard experience
 
-The post-1.0.0 dashboard refresh gives the venue console a crisp **"signal room"**
-identity: carbon-black surfaces, a high-voltage acid-lime accent and warm bone white,
-a geometric **K** monogram tile mark, editorial panels and a motion vocabulary built
-from data counters, live-signal bars and spring-eased notifications — while preserving
-the business rules of every screen.
+The post-1.0.0 dashboard refresh gives the venue console a calm **"ledger desk"**
+identity: deep green-ink surfaces in dark and cool porcelain in light, one muted
+petrol accent for primary actions and focus, and rust, amber, denim and sage reserved
+for status meaning. Surfaces are flat, bordered and typographically led — the geometric
+**K** monogram tile mark is the only brand ornament — while preserving the business
+rules of every screen.
 
-- **New brand mark** - the geometric K tile is a shared React component
+- **New brand mark** - the flat K tile is a shared React component
   (`web/src/components/Brand.tsx`) and the same motif is exported as `web/public/favicon.svg`.
-- **Two complete themes** - carbon dark default and a warm bone light palette, with no
+- **Two complete themes** - green-ink dark default and a porcelain light palette, with no
   flash before first paint (`public/theme-init.js`) and `theme-color` synced for browser chrome.
-- **Bundled typography** — Geist Variable for interface text and Geist Mono
-  Variable for identifiers and numerics, served from the same origin through
+- **Bundled typography** — Schibsted Grotesk Variable for interface text and Geist Mono
+  Variable only for identifiers and numerics, served from the same origin through
   `@fontsource-variable/*` (no external font request, compatible with the strict CSP).
-- **Live motion, restrained** — metric values count up, the fleet-pulse ring sweeps,
-  signal bars equalize, panels rise in sequence, notifications pop in with a draining
-  lifetime rail, and loading states show a branded orbiting K tile with a sweeping bar.
-  Every animation collapses to its final state under `prefers-reduced-motion`.
+- **Quiet motion** — values count up, notifications slide in with a draining lifetime
+  rail, dialogs and menus fade, and the branded full-screen loader uses a simple rotating
+  ring and bar. Every animation collapses to its final state under `prefers-reduced-motion`;
+  there are no ambient orbs, grids, signal bars, glow shadows or gradient text.
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
   colours; consistent cards, tables, filters, badges, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
@@ -171,21 +172,23 @@ the business rules of every screen.
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
 Static UI test suite: **17 files, 163 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check`: JavaScript **211.1 KiB** (budget 214 KiB, D-087), CSS
-**13.3 KiB** (budget 20 KiB), entry chunk **167.2 KiB** (budget 180 KiB).
+budgets measured by `pnpm bundle:check`: JavaScript **209.1 KiB** (budget 214 KiB, D-087),
+CSS **9.3 KiB** (budget 20 KiB), entry chunk **166.2 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
 
 - Refreshed every dashboard screen and shared primitive without changing API contracts or
   server-side authorisation.
-- Restyled the console to the "arcade after dark" identity (D-086) and then to the "signal
-  room" identity (D-087) after owner feedback: carbon/acid-lime/bone tokens in both themes,
-  Geist + Geist Mono bundled typography, the geometric K tile mark in the shell, sign-in
-  screen and favicon, a crisp sidebar shell, a command-center homepage with animated
-  count-up metrics, sweeping fleet-pulse ring and live-signal bars, a split-screen sign-in
-  panel, and branded loading/empty/error states. Autofill colours are brought back inside
-  the palette; no animation or UI library was added, and the documented JS ceiling moved
-  210 -> 214 KiB (measured 211.1 KiB, entry 167.2 KiB / 180, CSS 13.3 KiB / 20).
+- Restyled the console to the "arcade after dark" identity (D-086), then the "signal
+  room" identity (D-087), then replaced both with the "ledger desk" identity (D-088) after
+  owner feedback: green-ink/porcelain surfaces, a muted petrol accent and status-only
+  semantic colours in both themes; Schibsted Grotesk + Geist Mono bundled typography; the
+  K tile mark in the shell, sign-in screen and favicon; a flat sidebar and top bar; a
+  composed overview with status panel, availability bar and one divided metric strip; a
+  two-column sign-in page; and no glow, gradient, orbit, signal-bar or tracked uppercase
+  decoration. Autofill colours are brought back inside the palette; no animation or UI
+  library was added, and the documented JS ceiling stays at 214 KiB from D-087 (measured
+  209.1 KiB, entry 166.2 KiB / 180, CSS 9.3 KiB / 20).
 - Fixed accessibility findings surfaced by the browser audit: the login screen now
   exposes a single `main` landmark, the account menu's accessible name matches its
   visible text, controlled dialogs return focus to their opener, the mobile navigation

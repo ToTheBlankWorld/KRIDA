@@ -245,7 +245,7 @@ export function AlertDetailPage() {
           </>
         }
       >
-        <label htmlFor="alert-reason" className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted">
+        <label htmlFor="alert-reason" className="mb-1.5 block text-[12.5px] font-medium text-text">
           Reason
         </label>
         <textarea

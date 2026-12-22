@@ -29,19 +29,19 @@ const LOOKS: Record<ToastKind, ToastLook> = {
   success: {
     icon: CheckCircle2,
     iconTone: "text-success",
-    iconShell: "border-success/30 bg-success-soft",
+    iconShell: "border-success/25 bg-success-soft",
     rail: "bg-success",
   },
   error: {
     icon: AlertCircle,
     iconTone: "text-critical",
-    iconShell: "border-critical/30 bg-critical-soft",
+    iconShell: "border-critical/25 bg-critical-soft",
     rail: "bg-critical",
   },
   info: {
     icon: Info,
     iconTone: "text-info",
-    iconShell: "border-info/30 bg-info-soft",
+    iconShell: "border-info/25 bg-info-soft",
     rail: "bg-info",
   },
 };
@@ -52,7 +52,7 @@ export function Toaster() {
   return (
     <section
       aria-label="Notifications"
-      className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-stretch gap-2.5 sm:left-auto sm:w-[390px]"
+      className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col items-stretch gap-2.5 sm:left-auto sm:w-[384px]"
     >
       {toasts.map((item) => {
         const look = LOOKS[item.kind];
@@ -66,8 +66,8 @@ export function Toaster() {
             onFocusCapture={() => pauseToast(item.id)}
             onBlurCapture={() => resumeToast(item.id)}
             className={cn(
-              "toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-xl border border-border-strong/60 bg-surface/95 py-3 pl-4 pr-3 text-sm text-text backdrop-blur-xl",
-              "shadow-[0_24px_56px_-22px_rgba(0,0,0,0.85),inset_0_1px_0_0_color-mix(in_srgb,white_6%,transparent)]",
+              "toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-lg border border-border bg-surface py-3 pl-4 pr-3 text-sm text-text",
+              "shadow-[0_12px_32px_-16px_rgba(0,0,0,0.45)]",
               `toast-life-${item.kind} motion-safe:animate-toast-pop`,
             )}
           >
@@ -78,7 +78,7 @@ export function Toaster() {
             <span
               aria-hidden="true"
               className={cn(
-                "mt-px grid size-7 shrink-0 place-items-center rounded-lg border",
+                "mt-px grid size-7 shrink-0 place-items-center rounded-md border",
                 look.iconShell,
                 look.iconTone,
               )}
@@ -96,7 +96,7 @@ export function Toaster() {
             </button>
             <span
               aria-hidden="true"
-              className={cn("toast-progress absolute inset-x-0 bottom-0 h-[2px] opacity-60", look.rail)}
+              className={cn("toast-progress absolute inset-x-0 bottom-0 h-[2px] opacity-50", look.rail)}
             />
           </div>
         );
