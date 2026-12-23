@@ -1,5 +1,6 @@
 import {
   Activity,
+  Clock3,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -124,6 +125,38 @@ const LIVE_COPY = {
   closed: { tone: "neutral", label: "Offline" },
 } as const;
 
+/**
+ * The desk clock, isolated so its once-per-second tick re-renders one small
+ * element instead of the whole shell. It shows the browser's local venue time;
+ * the server remains the authority for every stored timestamp.
+ */
+function VenueClock() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const time = now.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  return (
+    <time
+      dateTime={now.toISOString()}
+      aria-label={`Venue time ${time}`}
+      className="numeric hidden items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[11px] font-medium text-text xl:inline-flex"
+    >
+      <Clock3 className="size-3.5 text-accent" aria-hidden="true" />
+      {time}
+    </time>
+  );
+}
+
 /** The application frame: sidebar, top bar and the routed screen. */
 export function AppShell({ children }: { children: ReactNode }) {
   const { session, can, logout } = useAuth();
@@ -199,15 +232,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const serverHealthy = health.data?.status === "ok";
 
   const sidebar = (
-    <div className="flex h-full flex-col px-4 py-5">
-      <div className="flex items-center gap-2.5 px-2 pb-7">
-        <BrandMark className="size-9 rounded-[10px]" />
-        <div className="min-w-0">
-          <span className="block text-[16px] font-bold leading-none tracking-[-0.02em] text-text">
-            KRIDA
-          </span>
+    <div className="flex h-full flex-col px-3.5 py-5">
+      <div className="flex items-center gap-3 px-2.5 pb-6">
+        <BrandMark className="size-10" />
+        <div className="min-w-0 flex-1">
+          <span className="type-title block text-[19px] leading-none text-text">KRIDA</span>
           <span className="mt-1.5 block text-[11px] font-medium leading-none text-muted">
-            Venue console
+            Venue operations
           </span>
         </div>
       </div>
@@ -215,7 +246,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav aria-label="Main" className="flex flex-1 flex-col gap-5 overflow-y-auto">
         {groups.map((group) => (
           <div key={group.label}>
-            <p className="mb-1.5 px-3 text-[11px] font-medium text-muted">{group.label}</p>
+            <p className="mb-1.5 px-3 text-[10.5px] font-semibold text-muted">{group.label}</p>
             <div className="flex flex-col gap-0.5">
               {group.entries.map((entry) => {
                 const Icon = entry.icon;
@@ -227,11 +258,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     onClick={closeOnNavigate}
                     className={({ isActive }) =>
                       cn(
-                        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150",
+                        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-[background-color,color,box-shadow] duration-150",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                         isActive
-                          ? "bg-accent-soft font-semibold text-accent"
-                          : "font-medium text-muted hover:translate-x-0.5 hover:bg-surface-2/70 hover:text-text",
+                          ? "bg-accent-soft font-semibold text-accent ring-1 ring-inset ring-accent/20"
+                          : "font-medium text-muted hover:bg-surface-2/70 hover:text-text",
                       )
                     }
                   >
@@ -256,34 +287,37 @@ export function AppShell({ children }: { children: ReactNode }) {
         ))}
       </nav>
 
-      <div className="mt-5 border-t border-border px-2 pt-4">
-        <p className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2 text-xs font-medium text-muted">
+      <div className="panel-inset mt-5 px-3 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2 text-xs font-semibold text-text">
             <span
               className={cn(
-                "size-1.5 rounded-full",
-                serverHealthy ? "bg-success" : "bg-muted/50",
+                "size-2 rounded-full",
+                serverHealthy ? "status-dot-online bg-success" : "bg-muted/50",
               )}
               aria-hidden="true"
             />
             Venue server
           </span>
-          <span className="numeric text-xs font-medium text-text">
+          <span className="numeric rounded-md border border-border bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-text">
             {health.data !== undefined ? `v${health.data.version}` : "Offline"}
           </span>
-        </p>
-        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-muted">
-          <span>
-            Protocol{" "}
-            <span className="numeric font-medium text-text">
-              {health.data !== undefined ? health.data.protocol_version : "-"}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-success">
-            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-            LAN only
-          </span>
         </div>
+        <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/70 pt-2.5 text-[11px]">
+          <div>
+            <dt className="text-muted">Protocol</dt>
+            <dd className="numeric mt-0.5 font-medium text-text">
+              {health.data !== undefined ? health.data.protocol_version : "-"}
+            </dd>
+          </div>
+          <div className="text-right">
+            <dt className="text-muted">Scope</dt>
+            <dd className="mt-0.5 inline-flex items-center gap-1.5 font-semibold text-success">
+              <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+              LAN only
+            </dd>
+          </div>
+        </dl>
       </div>
     </div>
   );
@@ -295,12 +329,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
       <a
         href="#main"
-        className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
+        className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
       >
         Skip to content
       </a>
 
-      {/* Desktop sidebar: a solid rail with a hairline edge. */}
+      {/* Desktop sidebar: a solid control rail with a hairline edge. */}
       <aside className="shell-sidebar fixed inset-y-0 left-0 z-30 hidden w-[236px] border-r border-border bg-surface md:block">
         {sidebar}
       </aside>
@@ -311,7 +345,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             tabIndex={-1}
-            className="drawer-overlay absolute inset-0 bg-black/55"
+            className="drawer-overlay absolute inset-0 bg-black/65 backdrop-blur-[2px]"
             aria-label="Close navigation"
             onClick={dismissDrawer}
           />
@@ -321,7 +355,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="drawer-panel absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-xl"
+            className="drawer-panel absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-2xl"
           >
             <div className="absolute right-2 top-3 z-10">
               <Button
@@ -340,7 +374,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       <div className="relative md:pl-[236px]">
-        <header className="shell-topbar sticky top-0 z-20 border-b border-border bg-bg">
+        <header className="shell-topbar sticky top-0 z-20 border-b border-border bg-bg/90 backdrop-blur-md">
           <div className="flex h-14 items-center gap-3 px-4 lg:px-10">
             <Button
               ref={menuButton}
@@ -356,7 +390,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
 
             <nav aria-label="Breadcrumb" className="min-w-0">
-              <ol className="flex items-center gap-2 text-[13px] text-muted">
+              <ol className="flex items-center gap-2 text-[12.5px] text-muted">
                 {crumbs.map((crumb, index) => (
                   <li key={`${crumb}-${index}`} className="flex items-center gap-2">
                     {index > 0 && (
@@ -367,7 +401,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <span
                       className={cn(
                         "truncate",
-                        index === crumbs.length - 1 && "font-medium text-text",
+                        index === crumbs.length - 1 && "font-semibold text-text",
                       )}
                       aria-current={index === crumbs.length - 1 ? "page" : undefined}
                     >
@@ -379,6 +413,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
 
             <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+              <VenueClock />
+
               <Tooltip
                 label={
                   lastMessageAt === null
@@ -388,7 +424,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       }`
                 }
               >
-                <span tabIndex={0} className="inline-flex rounded-md">
+                <span tabIndex={0} className="inline-flex rounded-full">
                   <Badge tone={live.tone} dot>
                     {live.label}
                   </Badge>
@@ -415,7 +451,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Menu
                   trigger={
                     <Button variant="secondary" size="sm" className="gap-2 pl-1 pr-2.5">
-                      <span className="brand-tile grid size-6 place-items-center rounded-md text-[11px] font-semibold">
+                      <span className="brand-tile grid size-6 place-items-center rounded-md text-[11px] font-bold">
                         {session.user.display_name.slice(0, 1)}
                       </span>
                       <span className="hidden max-w-32 truncate font-medium sm:inline">

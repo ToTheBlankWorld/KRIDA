@@ -22,16 +22,23 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { queryKeys } from "../app/query";
 import { api } from "../lib/api/client";
 import { formatRelative, plural } from "../lib/format";
+import { sessionTiming } from "../lib/session";
 import { cn } from "../lib/cn";
 
 const PRIMARY_LINK =
-  "inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold text-accent-text transition-[background-color,transform] hover:bg-accent-strong active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
+  "inline-flex h-10 items-center gap-2 rounded-[10px] bg-accent px-4 text-[13px] font-semibold text-accent-text shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-[background-color,transform] hover:bg-accent-strong active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
 
 const SECONDARY_LINK =
-  "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-[13px] font-semibold text-text transition-[background-color,border-color,transform] hover:border-border-strong hover:bg-surface-2 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "inline-flex h-10 items-center gap-2 rounded-[10px] border border-border bg-surface px-4 text-[13px] font-semibold text-text transition-[background-color,border-color,transform] hover:border-border-strong hover:bg-surface-2/70 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
 const CARD_LINK =
   "inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+
+const FLOOR_LEGEND = [
+  { label: "Online", dot: "bg-success" },
+  { label: "Offline", dot: "bg-border-strong" },
+  { label: "Open alert", dot: "bg-warning" },
+];
 
 /** The venue at a glance: what is online, what is open, what just happened. */
 export function OverviewPage() {
@@ -43,6 +50,10 @@ export function OverviewPage() {
   const pcs = useQuery({
     queryKey: queryKeys.pcs({ limit: 200 }),
     queryFn: () => api.pcs({ limit: 200 }),
+  });
+  const activeSessions = useQuery({
+    queryKey: queryKeys.sessions({ state: "active", limit: 6 }),
+    queryFn: () => api.sessions({ state: "active", limit: 6 }),
   });
 
   if (overview.isPending) return <LoadingState label="Reading the venue" />;
@@ -88,6 +99,13 @@ export function OverviewPage() {
       : status.tone === "warning"
         ? "border-warning/30 bg-warning-soft text-warning"
         : "border-success/30 bg-success-soft text-success";
+  const statusRail =
+    status.tone === "critical"
+      ? "bg-critical"
+      : status.tone === "warning"
+        ? "bg-warning"
+        : "bg-success";
+  const sessions = activeSessions.data?.sessions ?? [];
 
   return (
     <>
@@ -96,70 +114,86 @@ export function OverviewPage() {
         description="Live state of this venue: how many PCs are reporting, what needs an operator, and what the agents have seen in the last day."
       />
 
-      <Card className="reveal reveal-delay-1 mb-5">
-        <div className="flex flex-col gap-6 px-5 py-5 sm:px-6 sm:py-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 max-w-2xl">
+      <Card className="reveal reveal-delay-1 relative mb-5 overflow-hidden">
+        <span className={cn("absolute inset-y-0 left-0 w-1", statusRail)} aria-hidden="true" />
+        <div className="grid gap-6 px-5 py-5 pl-6 sm:px-7 sm:py-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-center lg:gap-8">
+          <div className="flex min-w-0 items-start gap-4">
             <span
               className={cn(
-                "inline-flex items-center gap-2 rounded-md border px-2 py-1 text-xs font-medium leading-none",
+                "mt-0.5 hidden size-12 shrink-0 place-items-center rounded-xl border sm:grid",
                 statusTone,
               )}
+              aria-hidden="true"
             >
-              <StatusIcon className="size-3.5" aria-hidden="true" />
-              {status.tone === "critical"
-                ? "Critical"
-                : status.tone === "warning"
-                  ? "Needs review"
-                  : "All clear"}
+              <StatusIcon className="size-5" />
             </span>
-            <h2 className="mt-3.5 text-[24px] font-semibold leading-tight tracking-[-0.03em] text-text sm:text-[28px]">
-              {status.title}
-            </h2>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-muted">{status.copy}</p>
+            <div className="min-w-0">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none",
+                  statusTone,
+                )}
+              >
+                <StatusIcon className="size-3.5 sm:hidden" aria-hidden="true" />
+                {status.tone === "critical"
+                  ? "Critical"
+                  : status.tone === "warning"
+                    ? "Needs review"
+                    : "All clear"}
+              </span>
+              <h2 className="type-display mt-3 text-[28px] text-text sm:text-[34px]">
+                {status.title}
+              </h2>
+              <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-muted">
+                {status.copy}
+              </p>
 
-            <div className="mt-5 flex flex-wrap items-center gap-2.5">
-              <Link to="/alerts" className={PRIMARY_LINK}>
-                <ShieldAlert className="size-3.5" aria-hidden="true" />
-                Open alert queue
-                <ArrowRight className="size-3.5" aria-hidden="true" />
-              </Link>
-              <Link to="/sessions" className={SECONDARY_LINK}>
-                <Timer className="size-3.5" aria-hidden="true" />
-                Sessions board
-              </Link>
+              <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                <Link to="/alerts" className={PRIMARY_LINK}>
+                  <ShieldAlert className="size-3.5" aria-hidden="true" />
+                  Open alert queue
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </Link>
+                <Link to="/sessions" className={SECONDARY_LINK}>
+                  <Timer className="size-3.5" aria-hidden="true" />
+                  Sessions board
+                </Link>
+              </div>
             </div>
           </div>
 
-          <div className="w-full shrink-0 rounded-lg border border-border bg-bg/60 px-5 py-4 lg:w-72">
+          <div className="panel-inset w-full px-5 py-4">
             <div className="flex items-baseline justify-between gap-3">
-              <p className="text-xs font-medium text-muted">Fleet availability</p>
-              <p className="numeric text-[26px] font-semibold leading-none tracking-[-0.03em] text-text">
+              <p className="text-xs font-semibold text-muted">Fleet availability</p>
+              <p className="type-stat text-[38px] text-text">
                 <CountUp value={onlinePct} />
-                <span className="text-base text-muted">%</span>
+                <span className="ml-0.5 text-base font-medium text-muted">%</span>
               </p>
             </div>
             <div
-              className="mt-3.5 h-1.5 overflow-hidden rounded-full bg-surface-2"
+              className="level-meter mt-3 text-success"
               role="img"
               aria-label={`${onlinePct}% of enrolled PCs online`}
             >
-              <span
-                className="bar-fill block h-full rounded-full bg-success"
-                style={{ width: `${onlinePct}%` }}
-              />
+              <span className="level-meter-fill" style={{ width: `${onlinePct}%` }} />
             </div>
-            <p className="mt-3 text-xs text-muted">
-              <span className="font-semibold text-text">
-                {summary.online} of {totalPcs}
-              </span>{" "}
-              online · {plural(summary.offline, "PC")} offline ·{" "}
-              {plural(summary.devices_present, "peripheral")} present
+            <div className="mt-3 flex items-baseline justify-between gap-2 text-xs">
+              <span className="text-muted">
+                <span className="numeric font-semibold text-text">{summary.online}</span> of{" "}
+                {totalPcs} online
+              </span>
+              <span className={cn(summary.offline > 0 ? "font-medium text-warning" : "text-muted")}>
+                {plural(summary.offline, "PC")} offline
+              </span>
+            </div>
+            <p className="mt-3 border-t border-border/70 pt-2.5 text-[11.5px] leading-relaxed text-muted">
+              {plural(summary.devices_present, "peripheral")} present across the floor
             </p>
           </div>
         </div>
       </Card>
 
-      <div className="stagger panel mb-5 grid grid-cols-2 divide-x divide-y divide-border sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
+      <div className="stagger panel mb-5 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
         <Stat
           label="Online"
           value={summary.online}
@@ -219,6 +253,106 @@ export function OverviewPage() {
           icon={<Radio className="size-4 text-muted" aria-hidden="true" />}
         />
       </div>
+
+      <Card className="reveal reveal-delay-2 mb-5 overflow-hidden">
+        <CardHeader
+          title="Venue floor"
+          description="Every enrolled PC and what its agent is reporting right now."
+          actions={
+            <div className="flex items-center gap-2.5">
+              <Badge tone="success" dot>
+                {summary.online} online
+              </Badge>
+              {summary.open_alerts > 0 && (
+                <Badge tone="warning">{summary.open_alerts} open alerts</Badge>
+              )}
+              <Link to="/pcs" className={CARD_LINK}>
+                Fleet
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </Link>
+            </div>
+          }
+        />
+        <div className="p-3 sm:p-4">
+          {pcs.isPending ? (
+            <LoadingState label="Loading the floor" />
+          ) : pcs.error !== null && pcs.error !== undefined ? (
+            <ErrorState error={pcs.error} />
+          ) : fleet.length === 0 ? (
+            <EmptyState
+              icon={<MonitorX className="size-5" />}
+              title="No PCs enrolled"
+              description="Install the agent on a gaming PC and enrol it with a token from Settings."
+            />
+          ) : (
+            <>
+              <ul className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+                {fleet.map((pc) => (
+                  <li key={pc.id}>
+                    <Link
+                      to={`/pcs/${pc.id}`}
+                      className={cn(
+                        "group relative flex h-full flex-col justify-between gap-2 overflow-hidden rounded-[10px] border px-3 py-2.5 transition-[border-color,background-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                        pc.open_alerts > 0
+                          ? "border-border bg-surface hover:border-warning/60 hover:bg-warning-soft/15"
+                          : pc.status === "online"
+                            ? "border-border bg-surface hover:border-accent/50 hover:bg-surface-2/40"
+                            : "border-border/70 bg-bg/45 hover:border-border-strong hover:bg-surface-2/30",
+                      )}
+                    >
+                      {pc.open_alerts > 0 && (
+                        <span
+                          className="absolute inset-y-0 left-0 w-[3px] bg-warning"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            "size-2 shrink-0 rounded-full",
+                            pc.status === "online"
+                              ? "status-dot-online bg-success"
+                              : "bg-muted/40 ring-1 ring-border-strong/60",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-text transition-colors group-hover:text-accent">
+                          {pc.name}
+                        </span>
+                        {pc.open_alerts > 0 && (
+                          <span className="numeric shrink-0 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-warning ring-1 ring-inset ring-warning/25">
+                            {pc.open_alerts} open
+                          </span>
+                        )}
+                      </span>
+                      <span className="flex items-center justify-between gap-2 pl-4 text-[11px] text-muted">
+                        <span className="truncate">
+                          {pc.status === "online"
+                            ? plural(pc.devices_present, "device")
+                            : "Offline"}
+                        </span>
+                        {pc.location !== null && pc.location !== undefined && (
+                          <span className="max-w-[48%] truncate text-[10.5px] text-muted">
+                            {pc.location}
+                          </span>
+                        )}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/70 px-1 pt-3 text-[11px] text-muted">
+                {FLOOR_LEGEND.map((entry) => (
+                  <span key={entry.label} className="inline-flex items-center gap-1.5">
+                    <span className={cn("size-1.5 rounded-full", entry.dot)} aria-hidden="true" />
+                    {entry.label}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </Card>
 
       <div className="stagger grid gap-4 lg:grid-cols-5">
         <Card className="overflow-hidden lg:col-span-3">
@@ -285,80 +419,56 @@ export function OverviewPage() {
 
         <Card className="overflow-hidden lg:col-span-2">
           <CardHeader
-            title="Fleet"
-            description="PCs this server has enrolled."
+            title="On the floor now"
+            description="Active customer sessions at the desk."
             actions={
-              <Link to="/pcs" className={CARD_LINK}>
-                Full fleet
-                <ArrowRight className="size-3" aria-hidden="true" />
-              </Link>
+              <div className="flex items-center gap-3">
+                {activeSessions.data !== undefined && activeSessions.data.active > 0 && (
+                  <Badge tone="info">{activeSessions.data.active} active</Badge>
+                )}
+                <Link to="/sessions" className={CARD_LINK}>
+                  Sessions
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </Link>
+              </div>
             }
           />
-          {!pcs.isPending && !(pcs.error !== null && pcs.error !== undefined) && fleet.length > 0 && (
-            <div className="px-5 pt-4">
-              <div className="flex h-1.5 overflow-hidden rounded-full bg-surface-2">
-                <span
-                  className="bar-fill h-full rounded-full bg-success"
-                  style={{ width: `${onlinePct}%` }}
-                />
-              </div>
-              <div className="mt-2 flex items-center justify-between text-xs text-muted">
-                <span>
-                  <span className="font-semibold text-success">{summary.online}</span> online
-                </span>
-                <span>
-                  <span className="font-semibold text-text">{summary.offline}</span> offline
-                </span>
-              </div>
-            </div>
-          )}
           <div className="p-2">
-            {pcs.isPending ? (
-              <LoadingState label="Loading the fleet" />
-            ) : pcs.error !== null && pcs.error !== undefined ? (
-              <ErrorState error={pcs.error} />
-            ) : fleet.length === 0 ? (
+            {activeSessions.isPending ? (
+              <LoadingState label="Loading active sessions" />
+            ) : activeSessions.error !== null && activeSessions.error !== undefined ? (
+              <ErrorState error={activeSessions.error} />
+            ) : sessions.length === 0 ? (
               <EmptyState
-                icon={<MonitorX className="size-5" />}
-                title="No PCs enrolled"
-                description="Install the agent on a gaming PC and enrol it with a token from Settings."
+                icon={<Timer className="size-5" />}
+                title="No one is on the floor"
+                description="Start a session at the front desk and it will appear here."
               />
             ) : (
               <ul className="list-stagger divide-y divide-border/70">
-                {fleet.slice(0, 6).map((pc) => (
-                  <li key={pc.id}>
-                    <Link
-                      to={`/pcs/${pc.id}`}
-                      className="group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                    >
-                      <span
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          pc.status === "online"
-                            ? "status-dot-online bg-success"
-                            : "bg-muted/35 ring-1 ring-border-strong/70",
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-semibold text-text transition-colors group-hover:text-accent">
-                          {pc.name}
+                {sessions.map((session) => {
+                  const timing = sessionTiming(session);
+                  return (
+                    <li key={session.id}>
+                      <Link
+                        to="/sessions"
+                        className="group flex items-center gap-3 rounded-lg px-3 py-3 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-semibold text-text transition-colors group-hover:text-accent">
+                            {session.customer}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[11.5px] text-muted">
+                            {session.pc_name} · started {formatRelative(session.started_at)}
+                          </span>
                         </span>
-                        <span className="mt-0.5 block truncate text-[11px] text-muted">
-                          {pc.location ?? pc.os_version ?? "Agent enrolled"} ·{" "}
-                          {plural(pc.devices_present, "device")}
-                        </span>
-                      </span>
-                      {pc.open_alerts > 0 ? (
-                        <Badge tone="warning">{pc.open_alerts} open</Badge>
-                      ) : (
-                        <Badge tone={pc.status === "online" ? "success" : "neutral"}>
-                          {pc.status}
+                        <Badge tone={timing.overdue ? "warning" : "neutral"}>
+                          {timing.remaining ?? timing.elapsed}
                         </Badge>
-                      )}
-                    </Link>
-                  </li>
-                ))}
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

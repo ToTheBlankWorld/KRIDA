@@ -54,7 +54,7 @@ export function Dialog({
         <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
       )}
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/55" />
+        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]" />
         <DialogPrimitive.Content
           onCloseAutoFocus={(event) => {
             if (!restoresFocus) return;
@@ -66,14 +66,14 @@ export function Dialog({
           }}
           className={cn(
             "dialog-content fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2",
-            "overflow-y-auto rounded-[14px] border border-border bg-surface p-6 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.45)]",
+            "overflow-y-auto rounded-2xl border border-border bg-surface p-6 shadow-[0_28px_70px_-20px_rgba(0,0,0,0.6)]",
             "focus:outline-none",
             size === "lg" ? "max-w-2xl" : "max-w-md",
           )}
         >
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>
-              <DialogPrimitive.Title className="text-base font-semibold tracking-[-0.015em] text-text">
+              <DialogPrimitive.Title className="type-title text-[19px] text-text">
                 {title}
               </DialogPrimitive.Title>
               {description !== undefined && (

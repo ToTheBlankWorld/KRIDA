@@ -33,8 +33,8 @@ agent heartbeats and events, inventory, sessions, alerts and policy) - never thr
 SQL inserts.
 
 > **Gallery note:** the images below were captured before the December 2026
-> dashboard refreshes (D-086, D-087 and D-088). Routes, controls and flows are unchanged;
-> the palette, K-tile logo, shell and overview/login layout now follow the "ledger desk"
+> dashboard refreshes (D-086 through D-090). Routes, controls and flows are unchanged;
+> the palette, K-tile logo, shell and overview/login layout now follow the "floor control"
 > identity described under [Dashboard experience](#dashboard-experience).
 
 ### Dashboard tour — dark theme
@@ -130,30 +130,49 @@ noise.
 
 ## Dashboard experience
 
-The post-1.0.0 dashboard refresh gives the venue console a calm **"ledger desk"**
-identity: deep green-ink surfaces in dark and cool porcelain in light, one muted
-petrol accent for primary actions and focus, and rust, amber, denim and sage reserved
-for status meaning. Surfaces are flat, bordered and typographically led — the geometric
-**K** monogram tile mark is the only brand ornament — while preserving the business
-rules of every screen.
+The dashboard carries a **"floor control"** identity built for a gaming venue's front desk:
+deep ink-navy surfaces in dark and cool paper surfaces in light, one electric sky-blue accent
+for primary actions and focus, and amber, coral and emerald reserved for live floor status.
+Archivo Variable's width axis gives headings and scoreboard numerals a condensed broadcast
+voice while body text stays normal width, with Geist Mono kept for identifiers and numeric
+data. The geometric **K** tile is the only brand ornament, and the layout itself carries the
+product story: a venue floor grid, an availability meter and a sign-in LAN schematic.
 
 - **New brand mark** - the flat K tile is a shared React component
-  (`web/src/components/Brand.tsx`) and the same motif is exported as `web/public/favicon.svg`.
-- **Two complete themes** - green-ink dark default and a porcelain light palette, with no
-  flash before first paint (`public/theme-init.js`) and `theme-color` synced for browser chrome.
-- **Bundled typography** — Schibsted Grotesk Variable for interface text and Geist Mono
-  Variable only for identifiers and numerics, served from the same origin through
+  (`web/src/components/Brand.tsx`) and the same blue tile with a green signal dot is exported
+  as `web/public/favicon.svg`.
+- **Two complete themes** - ink-navy dark default (`#070b13`) and cool paper light
+  (`#eef2f7`), with no flash before first paint (`public/theme-init.js`) and `theme-color`
+  synced for browser chrome.
+- **Bundled typography** — Archivo Variable (`@fontsource-variable/archivo/wdth.css`,
+  weight 100–900 and width 62–125%) for interface, display and scoreboard text, and Geist
+  Mono Variable for identifiers and numerics, served from the same origin through
   `@fontsource-variable/*` (no external font request, compatible with the strict CSP).
+  Display headings use 84% width, section titles 90% and metric numerals 78%.
+- **Sign-in floor schematic** - the sign-in page opens with a condensed headline and a
+  token-drawn SVG **venue signal path**: 24 gaming stations in three rows, one alert station
+  and one active session, a server rack, an operator desk and an animated LAN backbone, with
+  a legend and the three-step pipeline (gaming PCs → venue server → operator desk). The panel
+  is hidden below `sm` so the form stays immediately reachable on a phone.
+- **Operations shell and overview** — the sidebar is a solid control rail with the brand
+  header, sentence-case navigation groups, an active accent rail and a hardware-style server
+  card (version, protocol, LAN scope); the sticky top bar adds a local **venue clock**. The
+  overview is a status board with an alert-colour rail, condensed headline, three actions and
+  a **segmented fleet-availability meter**, followed by a six-cell metric strip and the
+  **Venue floor** station grid (identity LED, device count or offline state, location, open
+  alert rail/badge and legend). A live **On the floor now** panel lists active customer
+  sessions beside the open **Needs attention** queue.
 - **Deliberate motion** — every screen opens with a short rise/slide sequence, the sign-in
-  page choreographs its columns, data tables and list rows stagger in, dialogs/menus/tooltips
-  open and close, the mobile drawer slides in, buttons press, progress bars fill and values
-  count up. Loading uses a breathing brand tile inside rotating rings with a sweeping bar and
-  bouncing dots, `LoadingState` uses a mini orbit with staggered skeletons, toasts carry a
-  draining lifetime rail, and a thin top progress bar appears while queries are in flight.
-  Every animation collapses to its final state under `prefers-reduced-motion`; there are no
-  ambient orbs, grids, signal bars, glow shadows or gradient text.
+  page choreographs its columns and boots the floor-map stations, data tables and list rows
+  stagger in, dialogs/menus/tooltips open and close, the mobile drawer slides in, buttons
+  press, the availability meter fills and values count up. Loading uses a breathing brand
+  tile inside rotating rings with a sweeping bar and bouncing dots, `LoadingState` uses a
+  mini orbit with staggered skeletons, toasts carry a draining lifetime rail, and a thin top
+  progress bar appears while queries are in flight. Under `prefers-reduced-motion`, durations,
+  delays and iterations all collapse so nothing waits invisible; there are no ambient orbs,
+  grids, glow shadows or gradient text.
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
-  colours; consistent cards, tables, filters, badges, dialogs, menus, pagination,
+  colours; consistent cards, tables, filters, badges, inputs, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
 - **Responsive by construction** — persistent sidebar on desktop and a modal navigation
   drawer on small screens (focus moves inside, Tab stays inside, Escape or the close
@@ -167,7 +186,7 @@ rules of every screen.
 
 | Check | Result | Method |
 | --- | --- | --- |
-| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope) | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090 refresh re-checked login, overview, alerts and settings in both themes with 0 violations | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
 | Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation; post-1.0.0: administration, new operator / new token / token reveal / change password dialogs, administration mobile | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
 | Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected, as are the deliberate duplicate-operator 409 and wrong-current-password 400 refusals in the administration harness |
 | Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
@@ -176,8 +195,8 @@ rules of every screen.
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
 Static UI test suite: **17 files, 163 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check`: JavaScript **209.5 KiB** (budget 214 KiB, D-087),
-CSS **10.6 KiB** (budget 20 KiB), entry chunk **166.4 KiB** (budget 180 KiB).
+budgets measured by `pnpm bundle:check` after D-090: JavaScript **211.6 KiB** (budget 214 KiB,
+D-087), CSS **11.9 KiB** (budget 20 KiB), entry chunk **167.7 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
 
@@ -193,6 +212,15 @@ CSS **10.6 KiB** (budget 20 KiB), entry chunk **166.4 KiB** (budget 180 KiB).
   decoration (D-088). Autofill colours are brought back inside the palette; no animation or
   UI library was added, and the documented JS ceiling stays at 214 KiB from D-087 (measured
   209.1 KiB, entry 166.2 KiB / 180, CSS 9.3 KiB / 20).
+- Adopted the **"floor control"** identity (D-090): ink-navy dark and cool paper light
+  themes with an electric sky-blue accent and amber/coral/emerald status colours; Archivo
+  Variable width-axis display/scoreboard typography replacing Schibsted Grotesk (Geist Mono
+  retained); the sign-in venue floor schematic; a control-rail shell with venue clock; the
+  overview status board with segmented availability meter, venue-floor station grid and live
+  active-session panel; restyled primitives, dialogs and menus; and reduced-motion collapse
+  of animation delays. Measured after D-090: JS **211.6 KiB** / 214, CSS **11.9 KiB** / 20,
+  entry **167.7 KiB** / 180; axe-core 0 violations on login, overview, alerts and settings in
+  both themes.
 - Added the opening/loading/interaction motion system (D-089): CSS-only page, header,
   panel, metric, list and table-row choreography; login reveal; shell/sidebar/top-bar and
   mobile-drawer entrances; active nav indicator; button press feedback; bar fills and live

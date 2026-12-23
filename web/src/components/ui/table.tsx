@@ -29,19 +29,19 @@ export function Table({ className, ...props }: ComponentProps<"table">) {
 
 export function Thead({ children }: { children: ReactNode }) {
   return (
-    <thead className="border-b border-border bg-surface-2/50 text-xs font-medium text-muted">
+    <thead className="border-b border-border bg-surface-2/45 text-[11.5px] font-semibold text-muted">
       {children}
     </thead>
   );
 }
 
 export function Tbody({ children }: { children: ReactNode }) {
-  return <tbody className="table-rows divide-y divide-border/80">{children}</tbody>;
+  return <tbody className="table-rows divide-y divide-border/75">{children}</tbody>;
 }
 
 export function Tr({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <tr className={cn("transition-colors hover:bg-surface-2/45", className)}>{children}</tr>
+    <tr className={cn("transition-colors hover:bg-surface-2/40", className)}>{children}</tr>
   );
 }
 

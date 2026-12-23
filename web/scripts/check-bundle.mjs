@@ -29,7 +29,9 @@ const KIB = 1024;
 // ceilings. The D-088 "ledger desk" restyle removed decorative CSS and the Geist
 // sans package, so both budgets sit further below their ceilings without a change.
 // The D-089 motion system is CSS-only (+1.3 KiB gzip CSS) and stays inside the same
-// ceilings.
+// ceilings. The D-090 "floor control" identity keeps the same ceilings: Archivo Variable's
+// width-axis CSS adds ~1.4 KiB gzip CSS and the sign-in floor map, venue clock and overview
+// station grid add ~2.1 KiB gzip JS (measured JS 211.6, CSS 11.9, entry 167.7).
 const BUDGET = {
   js: 214,
   css: 20,

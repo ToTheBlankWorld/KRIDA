@@ -1,19 +1,21 @@
 @import "tailwindcss";
 
 /*
- * Design tokens - KRIDA "ledger desk" system.
+ * Design tokens - KRIDA "floor control" system.
  *
- * The console is used at a venue front desk, often in a dim room next to
- * gaming PCs, so dark is the default and a complete light theme is a
- * first-class choice. The palette is deliberately restrained: cool porcelain
- * surfaces in light, deep green-ink in dark, and one muted petrol accent for
- * primary actions and focus. Status colours (rust, amber, denim, sage) are
- * reserved for meaning and never used as decoration.
+ * KRIDA runs at a gaming venue's front desk, beside rows of gaming PCs in a
+ * dim room. The console is styled like an arena operations desk: deep ink-navy
+ * surfaces, crisp off-white type, one electric sky-blue accent for primary
+ * actions and focus, and amber/coral/emerald reserved for live floor status.
+ * Light mode is the daylight production desk: cool paper surfaces with ink
+ * text and a deep blue accent.
  *
- * Tailwind utilities are bound to these variables with `@theme inline`, so
- * `bg-surface` follows `data-theme` without a `dark:` variant at every call
- * site. The contrast test in `contrast.test.ts` enforces WCAG AA for both
- * themes.
+ * Archivo Variable carries both roles through its width axis: normal width for
+ * body text, condensed 84-90% for headings and scoreboard numerals. Geist Mono
+ * is kept for IDs and tabular data. Tailwind utilities bind to these variables
+ * through `@theme inline`, so `bg-surface` follows `data-theme` without a
+ * `dark:` variant at every call site. `contrast.test.ts` enforces WCAG AA for
+ * both themes.
  */
 @theme inline {
   --color-bg: var(--krida-bg);
@@ -81,56 +83,56 @@
 :root {
   color-scheme: dark;
 
-  --krida-font-sans: "Schibsted Grotesk Variable", "Schibsted Grotesk", "Segoe UI Variable Text",
-    "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --krida-font-sans: "Archivo Variable", "Archivo", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --krida-font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Code", "Cascadia Mono",
     "SFMono-Regular", Consolas, monospace;
 
-  --krida-bg: #0e1513;
-  --krida-surface: #141d1a;
-  --krida-surface-2: #1b2723;
-  --krida-border: #283630;
-  --krida-border-strong: #3e5049;
-  --krida-text: #eef3f0;
-  --krida-muted: #9baaa4;
-  --krida-accent: #86c5b0;
-  --krida-accent-strong: #a3d7c5;
-  --krida-accent-text: #0b1a15;
-  --krida-accent-soft: #1a2e27;
-  --krida-critical: #f09188;
-  --krida-critical-soft: #331a19;
-  --krida-warning: #e5b765;
-  --krida-warning-soft: #2f2513;
-  --krida-info: #93badc;
-  --krida-info-soft: #162534;
-  --krida-success: #7fcba5;
-  --krida-success-soft: #12281f;
-  --krida-focus: #86c5b0;
+  --krida-bg: #070b13;
+  --krida-surface: #0e1522;
+  --krida-surface-2: #162131;
+  --krida-border: #223147;
+  --krida-border-strong: #3a4e6b;
+  --krida-text: #edf3fb;
+  --krida-muted: #94a6bf;
+  --krida-accent: #57c7ff;
+  --krida-accent-strong: #8ad9ff;
+  --krida-accent-text: #04141f;
+  --krida-accent-soft: #102a3d;
+  --krida-critical: #ff7a7a;
+  --krida-critical-soft: #35161b;
+  --krida-warning: #ffbe5c;
+  --krida-warning-soft: #33260f;
+  --krida-info: #8fb7ff;
+  --krida-info-soft: #132743;
+  --krida-success: #4fe0a3;
+  --krida-success-soft: #0f2b23;
+  --krida-focus: #57c7ff;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --krida-bg: #f3f5f4;
+  --krida-bg: #eef2f7;
   --krida-surface: #ffffff;
-  --krida-surface-2: #e9eeeb;
-  --krida-border: #d8e0dc;
-  --krida-border-strong: #a6b4ae;
-  --krida-text: #15201c;
-  --krida-muted: #58665f;
-  --krida-accent: #1d5b51;
-  --krida-accent-strong: #15463e;
+  --krida-surface-2: #e3eaf3;
+  --krida-border: #d0dae8;
+  --krida-border-strong: #8fa2bb;
+  --krida-text: #0c1626;
+  --krida-muted: #4f6078;
+  --krida-accent: #0b5fd0;
+  --krida-accent-strong: #084aa5;
   --krida-accent-text: #ffffff;
-  --krida-accent-soft: #dfeee9;
-  --krida-critical: #a5322a;
-  --krida-critical-soft: #f8e7e4;
-  --krida-warning: #805a10;
-  --krida-warning-soft: #f6ecd6;
-  --krida-info: #2b5a88;
-  --krida-info-soft: #e4edf5;
-  --krida-success: #1d6448;
-  --krida-success-soft: #ddefe6;
-  --krida-focus: #1d5b51;
+  --krida-accent-soft: #dbeafe;
+  --krida-critical: #b3261e;
+  --krida-critical-soft: #fbe4e2;
+  --krida-warning: #8a5600;
+  --krida-warning-soft: #fdf0d5;
+  --krida-info: #1c5aa8;
+  --krida-info-soft: #e0edfb;
+  --krida-success: #0f6b46;
+  --krida-success-soft: #d9f3e6;
+  --krida-focus: #0b5fd0;
 }
 
 html,
@@ -150,7 +152,7 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--krida-accent) 24%, transparent);
+  background: color-mix(in srgb, var(--krida-accent) 28%, transparent);
   color: var(--krida-text);
 }
 
@@ -166,7 +168,7 @@ body {
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.995);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -177,7 +179,7 @@ body {
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
@@ -188,7 +190,7 @@ body {
 @keyframes fade-down {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-8px);
   }
   to {
     opacity: 1;
@@ -199,7 +201,7 @@ body {
 @keyframes slide-in-left {
   from {
     opacity: 0;
-    transform: translateX(-18px);
+    transform: translateX(-14px);
   }
   to {
     opacity: 1;
@@ -210,7 +212,7 @@ body {
 @keyframes slide-in-right {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(22px);
   }
   to {
     opacity: 1;
@@ -221,7 +223,7 @@ body {
 @keyframes row-in {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -249,7 +251,7 @@ body {
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.94);
+    transform: translateY(10px) scale(0.95);
   }
   to {
     opacity: 1;
@@ -422,23 +424,90 @@ body {
   }
 }
 
+@keyframes signal-flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+@keyframes floor-boot {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes floor-ring {
+  0% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  75%,
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
 @layer components {
   .numeric {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
   }
 
-  /* The shared surface: a flat, crisp panel with a hairline border and a very
-     quiet shadow. No blur or gradient; hierarchy comes from spacing and type. */
+  /* Condensed display type uses Archivo's width axis. It is reserved for
+     page titles, status headlines, section titles and scoreboard numbers so
+     the console has a broadcast-scoreboard voice without a second family. */
+  .type-display {
+    font-family: var(--krida-font-sans);
+    font-stretch: 84%;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.02;
+  }
+
+  .type-title {
+    font-family: var(--krida-font-sans);
+    font-stretch: 90%;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+
+  .type-stat {
+    font-family: var(--krida-font-sans);
+    font-stretch: 78%;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  /* The shared surface: an ink panel with a crisp hairline border, a quiet
+     top highlight and a tight shadow. No blur or decorative gradient; hierarchy
+     comes from spacing, type and the status colour rail. */
   .panel {
     border: 1px solid var(--krida-border);
     border-radius: 0.75rem;
     background: var(--krida-surface);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+    box-shadow:
+      inset 0 1px 0 0 color-mix(in srgb, var(--krida-text) 4%, transparent),
+      0 1px 2px rgb(0 0 0 / 0.18);
   }
 
   [data-theme="light"] .panel {
-    box-shadow: 0 1px 2px rgb(21 32 28 / 0.05);
+    box-shadow:
+      inset 0 1px 0 0 #ffffff,
+      0 1px 2px rgb(12 22 38 / 0.06);
+  }
+
+  .panel-inset {
+    border: 1px solid var(--krida-border);
+    border-radius: 0.625rem;
+    background: color-mix(in srgb, var(--krida-bg) 62%, transparent);
   }
 
   /* Brand tile: a flat accent square with a machined inner edge. The glyph
@@ -446,7 +515,9 @@ body {
   .brand-tile {
     color: var(--krida-accent-text);
     background: var(--krida-accent);
-    box-shadow: inset 0 1px 0 0 color-mix(in srgb, white 28%, transparent);
+    box-shadow:
+      inset 0 1px 0 0 color-mix(in srgb, white 32%, transparent),
+      inset 0 -1px 0 0 color-mix(in srgb, black 18%, transparent);
   }
 
   .field-shell {
@@ -464,167 +535,310 @@ body {
 
   /* The autofill fill replaces the ring in box-shadow, so focus draws an outline. */
   .field-shell:-webkit-autofill:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--krida-accent) 45%, transparent);
+    outline: 2px solid color-mix(in srgb, var(--krida-accent) 50%, transparent);
     outline-offset: 0;
   }
 
+  /* Segmented LED-style availability meter used by the overview status board. */
+  .level-meter {
+    position: relative;
+    height: 10px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--krida-surface-2);
+  }
+
+  .level-meter-fill {
+    display: block;
+    height: 100%;
+    transform-origin: left;
+    background: repeating-linear-gradient(
+      90deg,
+      currentColor 0 6px,
+      transparent 6px 9px
+    );
+    animation: grow-x 900ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+  }
+
+  /* The sign-in floor schematic: a compact LAN map drawn from tokens so both
+     themes read correctly. Only the signal wires and the single alert station
+     move; the station tiles boot in once on load. */
+  .floor-station {
+    animation: floor-boot 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .floor-zone {
+    fill: color-mix(in srgb, var(--krida-bg) 42%, transparent);
+    stroke: var(--krida-border);
+    stroke-width: 1;
+  }
+
+  .floor-label {
+    fill: var(--krida-muted);
+    font-family: var(--krida-font-sans);
+    font-size: 9px;
+    font-stretch: 92%;
+    font-weight: 600;
+  }
+
+  .floor-id {
+    fill: var(--krida-muted);
+    font-family: var(--krida-font-mono);
+    font-size: 6.5px;
+  }
+
+  .floor-slot-bar {
+    fill: var(--krida-border-strong);
+    opacity: 0.65;
+  }
+
+  .floor-tile {
+    stroke-width: 1;
+  }
+
+  .floor-tile-online {
+    fill: color-mix(in srgb, var(--krida-success) 16%, var(--krida-surface));
+    stroke: color-mix(in srgb, var(--krida-success) 52%, var(--krida-border));
+  }
+
+  .floor-tile-session {
+    fill: color-mix(in srgb, var(--krida-accent) 22%, var(--krida-surface));
+    stroke: var(--krida-accent);
+  }
+
+  .floor-tile-alert {
+    fill: color-mix(in srgb, var(--krida-warning) 22%, var(--krida-surface));
+    stroke: var(--krida-warning);
+  }
+
+  .floor-tile-offline {
+    fill: color-mix(in srgb, var(--krida-bg) 55%, var(--krida-surface));
+    stroke: var(--krida-border);
+  }
+
+  .floor-led {
+    fill: var(--krida-border-strong);
+  }
+
+  .floor-led-online {
+    fill: var(--krida-success);
+  }
+
+  .floor-led-session {
+    fill: var(--krida-accent);
+  }
+
+  .floor-led-alert {
+    fill: var(--krida-warning);
+  }
+
+  .floor-housing {
+    fill: var(--krida-surface-2);
+    stroke: var(--krida-border-strong);
+    stroke-width: 1;
+  }
+
+  .floor-slot {
+    fill: var(--krida-bg);
+    stroke: var(--krida-border);
+    stroke-width: 0.75;
+  }
+
+  .floor-wire {
+    fill: none;
+    stroke: var(--krida-border-strong);
+    stroke-width: 1.2;
+  }
+
+  .floor-wire-live {
+    fill: none;
+    stroke: var(--krida-accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 7;
+    animation: signal-flow 1.8s linear infinite;
+  }
+
+  .floor-wire-alert {
+    fill: none;
+    stroke: var(--krida-warning);
+    stroke-width: 1.4;
+    stroke-dasharray: 2 6;
+    animation: signal-flow 2.4s linear infinite;
+  }
+
+  .floor-alert-ring {
+    fill: none;
+    stroke: var(--krida-warning);
+    stroke-width: 1;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: floor-ring 1.9s ease-out infinite;
+  }
+
+  .floor-caption {
+    fill: var(--krida-muted);
+    font-family: var(--krida-font-mono);
+    font-size: 7px;
+    letter-spacing: 0.08em;
+  }
+
   .page-enter {
-    animation: page-in 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: page-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   /* Opening choreography: headers, panels, cards and rows rise in together
      from a short distance. Delays stay under half a second so the screen is
      usable immediately. */
   .page-header {
-    animation: rise-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .reveal {
-    animation: rise-in 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .reveal-right {
-    animation: slide-in-right 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: slide-in-right 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .reveal-delay-1 {
-    animation-delay: 70ms;
-  }
-
-  .reveal-delay-2 {
-    animation-delay: 140ms;
-  }
-
-  .reveal-delay-3 {
-    animation-delay: 210ms;
-  }
-
-  .reveal-delay-4 {
-    animation-delay: 280ms;
-  }
-
-  .reveal-delay-5 {
-    animation-delay: 350ms;
-  }
-
-  .stagger > * {
-    animation: rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .stagger > :nth-child(1) {
-    animation-delay: 50ms;
-  }
-
-  .stagger > :nth-child(2) {
-    animation-delay: 110ms;
-  }
-
-  .stagger > :nth-child(3) {
-    animation-delay: 170ms;
-  }
-
-  .stagger > :nth-child(4) {
-    animation-delay: 230ms;
-  }
-
-  .stagger > :nth-child(5) {
-    animation-delay: 290ms;
-  }
-
-  .stagger > :nth-child(6) {
-    animation-delay: 350ms;
-  }
-
-  .stagger > :nth-child(7) {
-    animation-delay: 400ms;
-  }
-
-  .stagger > :nth-child(n + 8) {
-    animation-delay: 440ms;
-  }
-
-  .list-stagger > li {
-    animation: row-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .list-stagger > li:nth-child(1) {
     animation-delay: 60ms;
   }
 
-  .list-stagger > li:nth-child(2) {
-    animation-delay: 110ms;
-  }
-
-  .list-stagger > li:nth-child(3) {
-    animation-delay: 160ms;
-  }
-
-  .list-stagger > li:nth-child(4) {
-    animation-delay: 210ms;
-  }
-
-  .list-stagger > li:nth-child(5) {
-    animation-delay: 260ms;
-  }
-
-  .list-stagger > li:nth-child(6) {
-    animation-delay: 310ms;
-  }
-
-  .table-rows > tr {
-    animation: row-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .table-rows > tr:nth-child(1) {
-    animation-delay: 40ms;
-  }
-
-  .table-rows > tr:nth-child(2) {
-    animation-delay: 80ms;
-  }
-
-  .table-rows > tr:nth-child(3) {
+  .reveal-delay-2 {
     animation-delay: 120ms;
   }
 
-  .table-rows > tr:nth-child(4) {
-    animation-delay: 160ms;
+  .reveal-delay-3 {
+    animation-delay: 180ms;
   }
 
-  .table-rows > tr:nth-child(5) {
-    animation-delay: 200ms;
-  }
-
-  .table-rows > tr:nth-child(6) {
+  .reveal-delay-4 {
     animation-delay: 240ms;
   }
 
+  .reveal-delay-5 {
+    animation-delay: 300ms;
+  }
+
+  .stagger > * {
+    animation: rise-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .stagger > :nth-child(1) {
+    animation-delay: 45ms;
+  }
+
+  .stagger > :nth-child(2) {
+    animation-delay: 90ms;
+  }
+
+  .stagger > :nth-child(3) {
+    animation-delay: 135ms;
+  }
+
+  .stagger > :nth-child(4) {
+    animation-delay: 180ms;
+  }
+
+  .stagger > :nth-child(5) {
+    animation-delay: 225ms;
+  }
+
+  .stagger > :nth-child(6) {
+    animation-delay: 270ms;
+  }
+
+  .stagger > :nth-child(7) {
+    animation-delay: 310ms;
+  }
+
+  .stagger > :nth-child(n + 8) {
+    animation-delay: 340ms;
+  }
+
+  .list-stagger > li {
+    animation: row-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .list-stagger > li:nth-child(1) {
+    animation-delay: 50ms;
+  }
+
+  .list-stagger > li:nth-child(2) {
+    animation-delay: 95ms;
+  }
+
+  .list-stagger > li:nth-child(3) {
+    animation-delay: 140ms;
+  }
+
+  .list-stagger > li:nth-child(4) {
+    animation-delay: 185ms;
+  }
+
+  .list-stagger > li:nth-child(5) {
+    animation-delay: 230ms;
+  }
+
+  .list-stagger > li:nth-child(6) {
+    animation-delay: 275ms;
+  }
+
+  .table-rows > tr {
+    animation: row-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .table-rows > tr:nth-child(1) {
+    animation-delay: 35ms;
+  }
+
+  .table-rows > tr:nth-child(2) {
+    animation-delay: 70ms;
+  }
+
+  .table-rows > tr:nth-child(3) {
+    animation-delay: 105ms;
+  }
+
+  .table-rows > tr:nth-child(4) {
+    animation-delay: 140ms;
+  }
+
+  .table-rows > tr:nth-child(5) {
+    animation-delay: 175ms;
+  }
+
+  .table-rows > tr:nth-child(6) {
+    animation-delay: 210ms;
+  }
+
   .table-rows > tr:nth-child(7) {
-    animation-delay: 280ms;
+    animation-delay: 245ms;
   }
 
   .table-rows > tr:nth-child(n + 8) {
-    animation-delay: 320ms;
+    animation-delay: 280ms;
   }
 
   /* Shell entrance and navigation feedback. */
   .shell-sidebar {
-    animation: slide-in-left 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: slide-in-left 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .shell-topbar {
-    animation: fade-down 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: fade-down 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .nav-indicator {
     position: absolute;
     left: 0;
     top: 50%;
-    height: 16px;
+    height: 18px;
     width: 3px;
     border-radius: 9999px;
     background: var(--krida-accent);
-    animation: nav-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: nav-pop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .drawer-overlay {
@@ -632,7 +846,7 @@ body {
   }
 
   .drawer-panel {
-    animation: drawer-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: drawer-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   /* A thin indeterminate bar above the content while any query is in flight. */
@@ -675,7 +889,7 @@ body {
   }
 
   .state-enter {
-    animation: rise-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .opening-screen {
@@ -821,7 +1035,7 @@ body {
   }
 
   .dialog-content[data-state="open"] {
-    animation: dialog-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: dialog-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .dialog-content[data-state="closed"] {
@@ -857,8 +1071,10 @@ body {
   *,
   *::before,
   *::after {
+    animation-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-delay: 0s !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }

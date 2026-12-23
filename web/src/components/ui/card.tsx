@@ -27,9 +27,7 @@ export function CardHeader({
       )}
     >
       <div className="min-w-0">
-        <h2 className="text-[14px] font-semibold leading-5 tracking-[-0.01em] text-text">
-          {title}
-        </h2>
+        <h2 className="type-title text-[16px] leading-5 text-text">{title}</h2>
         {description !== undefined && (
           <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">{description}</p>
         )}

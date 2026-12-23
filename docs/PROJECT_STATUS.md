@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-23 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44 and the opening/loading motion system in §45 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44, the opening/loading motion system in §45 and the "floor control" dashboard identity in §46 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested), and a two-hour 30-agent mixed soak alongside a concurrent idle agent delivered 108 146 events exactly once with 0 failures/duplicates/dropped, p95 accepted-batch round trip 42.5 ms, server peak working set 28.70 MiB and idle-agent peak working set 23.76 MiB (a small slow post-warm-up server working-set drift is disclosed; month-long stability remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -4286,3 +4286,69 @@ every screen and overlay while keeping the D-088 palette, layout and the strict
 only 0.4 KiB (209.5 / 214). The preview server on `https://localhost:18446` (LAN
 `172.17.31.44`, Tailscale `100.64.21.3`) serves the rebuilt production `dist`, with
 `venue-ca.pem` restored after the build.
+
+---
+
+## 46. Post-1.0.0 visual restyle: "floor control" identity, Archivo and venue floor map (2026-12-23)
+
+*Not a new stage: presentation-only restyle of the existing dashboard requested by the
+owner, who asked for a more professional, cooler console that matched the gaming-centre
+subject. It also absorbs the uncommitted ledger-desk refinement already present in the
+working tree (venue-floor grid, active-sessions panel, sign-in signal-path block). No API
+contract, database migration, route permission, server-side authorization, alert rule or
+client-side authorization rule changed; the overview's active-session panel calls the
+existing read-only sessions endpoint under the server's normal permission checks. Rationale
+and trade-offs are recorded in D-090.*
+
+### What changed
+
+- Ink-navy/paper "floor control" palette in `web/src/styles/index.css`: dark default
+  `#070b13` background with sky-blue accent `#57c7ff`; light `#eef2f7` background with deep
+  blue accent `#0b5fd0`; status-only coral/amber/periwinkle/emerald hues; both themes remain
+  AA contrast-tested and sync `theme.tsx`, `public/theme-init.js`, `index.html`,
+  `theme.test.tsx` and the recoloured `favicon.svg` (blue K with green signal dot).
+- Replaced `@fontsource-variable/schibsted-grotesk` with `@fontsource-variable/archivo`
+  imported through `wdth.css` (weight 100-900, width 62-125%); added `.type-display` (84%
+  width), `.type-title` (90%) and `.type-stat` (78%) roles; kept Geist Mono Variable for
+  identifiers and numerics. Both stay same-origin under CSP.
+- New `web/src/components/LoginFloorMap.tsx`: token-drawn SVG venue signal path with 24
+  stations, one alert station, one active session, server rack, operator desk and animated
+  LAN backbone. `LoginPage.tsx` recomposed around a condensed headline and this schematic
+  panel with legend and pipeline strip; form labels, headings and cookie note unchanged.
+- `AppShell.tsx`: control-rail sidebar with hardware-style server card (Protocol and Scope
+  rows), sticky top bar with an isolated local `VenueClock`, live badge, theme toggle and
+  account menu; mobile drawer behaviour unchanged. `OverviewPage.tsx`: status board with
+  rail, condensed headline and actions; panel-inset availability card with segmented
+  `.level-meter`; six-cell metric strip with condensed numerals; "Venue floor" station grid
+  with status LEDs, open-alert rails/badges, locations and legend; retained "Needs
+  attention" queue and added "On the floor now" active-session panel.
+- Restyled `PageHeader`, cards, buttons, badges/`Stat`, inputs/selects, tables, toolbars,
+  dialog (rounded-2xl, blurred overlay), menu, tooltip, toast, pagination, loaders and
+  states; retuned motion and made the reduced-motion override zero animation/transition
+  delays as well as durations. No dependency beyond the font swap and no budget change:
+  D-087 ceilings remain JS 214 KiB, CSS 20 KiB, entry 180 KiB. `README.md`, D-090 and the
+  bundle-check comment updated; `docs/screenshots/` remains pre-refresh and is labelled.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Final tree: JS **211.6 KiB** / 214, CSS **11.9 KiB** / 20, entry **167.7 KiB** / 180 (2.4 / 8.1 / 12.3 KiB headroom) |
+| Contrast and theme-token unit tests | **Passed** | `web/src/styles/contrast.test.ts` AA checks both themes; `theme.test.tsx` light `theme-color` is `#eef2f7` and dark `#070b13` |
+| Shell / auth / dialog / inventory UI tests | **Passed** | 163 tests unchanged from baseline; mobile drawer focus trap, account menu, dialog focus return, login landmark and error strings all green |
+| Headless Chromium visual check | **Passed** | Playwright captures at 1440x1000 and 390x844 against `https://localhost:18446` (rebuilt production `dist`): login dark/light/mobile, overview dark/light/full-page/mobile, alerts, sessions, fleet, inventory, events, audit, settings, administration, alert detail, rule dialog dark/light, account menu dark/light, mobile navigation drawer; simulator data |
+| axe-core audit on refreshed surfaces | **Passed** - 0 violations | axe-core 4.14.1 WCAG 2.0/2.1/2.2 A/AA + best-practice on login, overview, alerts and settings in dark and light; fixed three sidebar group-label contrast findings before the clean run |
+| Reduced-motion and typography computed-style check | **Passed** | With `prefers-reduced-motion: reduce`, login h1 and floor-station animations are `1e-05s` duration, `0s` delay, opacity `1`, wires iterate once; computed `font-stretch` is `84%` for page titles and `78%` for metric numerals |
+| Rust workspace regression | **Passed** (re-run on final tree; no Rust source changed) | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (feature-gated database integration suites remain behind `krida-server/integration` and were not run in this presentation-only change) |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Not installed on the reference host |
+| Firefox / WebKit | **Not tested** | Visual and computed-style checks ran in Chromium only |
+| Screenshot gallery recapture | **Not tested** | `docs/screenshots/` still holds the 2026-12-16 pre-refresh WebP gallery; README labels it as pre-refresh |
+
+**Interpretation.** The "floor control" refresh is complete and verified against the web
+quality gate, both themes, mobile width, headless Chromium captures, an axe-core pass with
+zero violations and computed-style motion/typography checks. JavaScript headroom is now
+2.4 KiB under the unchanged 214 KiB ceiling (CSS 8.1 KiB, entry 12.3 KiB), so the next UI
+feature needs its own budget decision. The preview server at `https://localhost:18446`
+serves the rebuilt production `dist`. The README screenshot gallery remains stale until
+recaptured and is honestly labelled; it is carried as a documentation follow-up, not a
+functional defect.

@@ -66,8 +66,8 @@ export function Toaster() {
             onFocusCapture={() => pauseToast(item.id)}
             onBlurCapture={() => resumeToast(item.id)}
             className={cn(
-              "toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-lg border border-border bg-surface py-3 pl-4 pr-3 text-sm text-text",
-              "shadow-[0_12px_32px_-16px_rgba(0,0,0,0.45)]",
+              "toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-xl border border-border bg-surface py-3 pl-4 pr-3 text-sm text-text",
+              "shadow-[0_16px_40px_-18px_rgba(0,0,0,0.55)]",
               `toast-life-${item.kind} motion-safe:animate-toast-pop`,
             )}
           >

@@ -37,7 +37,7 @@ export function Pagination({
   return (
     <nav
       aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-3 border-t border-border/80 bg-surface-2/25 px-4 py-3"
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-border/80 bg-surface-2/30 px-4 py-3"
     >
       <p className="text-xs text-muted" role="status">
         Showing <span className="numeric text-text">{first}</span>-

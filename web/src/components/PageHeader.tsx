@@ -13,11 +13,9 @@ export function PageHeader({
   return (
     <div className="page-header mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.03em] text-text lg:text-[32px]">
-          {title}
-        </h1>
+        <h1 className="type-display text-[32px] text-text lg:text-[40px]">{title}</h1>
         {description !== undefined && (
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">{description}</p>
+          <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">{description}</p>
         )}
       </div>
       {actions !== undefined && (

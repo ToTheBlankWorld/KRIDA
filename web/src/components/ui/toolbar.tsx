@@ -157,9 +157,9 @@ export function Select<T extends string>({
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
         className={cn(
-          "rounded-lg border border-border bg-surface pl-2.5 text-text",
+          "rounded-lg border border-border bg-surface pl-2.5 text-text shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]",
           "outline-none transition-colors hover:border-border-strong",
-          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20",
+          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25",
           size === "sm" ? "h-8 pr-7 text-xs" : "h-10 pr-8 text-sm",
           className,
         )}

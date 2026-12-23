@@ -3192,3 +3192,94 @@ kit, adding a UI or animation dependency, or breaking `prefers-reduced-motion`.
   branded mini loader.
 - *Revisit if:* the owner wants stronger or calmer motion, or a future change reintroduces
   layout-heavy animation.
+
+---
+
+## D-090: The dashboard adopts the "floor control" identity
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-23)
+
+**Context.** After the D-088 "ledger desk" restyle and D-089 motion pass, the owner asked for
+a more professional, cooler frontend that matched KRIDA's gaming-centre subject instead of a
+generic admin panel. The tree also carried an uncommitted ledger-desk refinement (venue-floor
+station grid, active-sessions panel on the overview and a signal-path block on sign-in). The
+frontend remains presentation-only over the existing API and RBAC; no route, permission,
+server contract or security control changed. The active-sessions panel uses the existing
+read-only sessions endpoint already used by the Sessions screen.
+
+**Decision.**
+
+- Replace the palette in `web/src/styles/index.css` with the **"floor control"** system,
+  named for a venue operations desk next to the gaming floor:
+  - **Dark (default):** ink-navy background `#070b13`, surface `#0e1522`, raised surface
+    `#162131`, border `#223147`, strong border `#3a4e6b`, text `#edf3fb`, muted `#94a6bf`,
+    electric sky accent `#57c7ff` (`#8ad9ff` hover, dark text `#04141f`, soft `#102a3d`).
+  - **Light:** cool paper background `#eef2f7`, white surface, `#e3eaf3` raised surface,
+    `#d0dae8` border, `#0c1626` text, `#4f6078` muted, deep blue accent `#0b5fd0` (`#084aa5`
+    hover, white text, soft `#dbeafe`).
+  - **Status-only hues:** coral critical, amber warning, periwinkle info and emerald
+    success, each with a soft tint used only for badges, alerts and live states. Both themes
+    pass `contrast.test.ts` WCAG AA; `theme-color` is `#070b13` / `#eef2f7` across
+    `theme.tsx`, `public/theme-init.js`, `index.html` and `theme.test.tsx`. The favicon is
+    recoloured blue with a green status dot.
+- Typography: replace `@fontsource-variable/schibsted-grotesk` with
+  `@fontsource-variable/archivo` (`wdth.css`, weight 100-900 and width 62-125%, OFL-1.1),
+  imported in `web/src/main.tsx`. One family now carries body text at normal width plus
+  display roles through the width axis: `.type-display` (84% width, 700) for page titles,
+  hero headlines and status headlines, `.type-title` (90%, 650) for section titles and
+  `.type-stat` (78%, 700) for scoreboard numerals. Geist Mono Variable stays for identifiers
+  and tabular code. Both remain same-origin under CSP `font-src 'self'`.
+- Shell (`AppShell.tsx`): the sidebar becomes a solid control rail with the brand header,
+  sentence-case navigation groups, an active accent rail and a hardware-style server card
+  (version badge, Protocol and Scope rows). The sticky top bar adds an isolated local
+  **venue clock** (`VenueClock`, one-second tick that re-renders only itself), live-channel
+  badge, theme toggle and account menu. Mobile drawer roles, focus trap, dismissal and
+  strings asserted by tests are unchanged.
+- Sign-in (`LoginPage.tsx` + new `LoginFloorMap.tsx`): a two-column layout with a condensed
+  headline, supporting copy and a **venue signal path** panel: an inline SVG floor schematic
+  drawn from theme tokens with 24 gaming stations in three rows, one ringed alert station,
+  one active session, a venue server rack, an operator desk, an animated LAN backbone, a
+  legend and the three-step pipeline. Station tiles boot once on load and the wires flow;
+  the panel is hidden below `sm` so the form stays reachable. The form heading, labels,
+  show/hide password, button text, cookie note and single `main` landmark are unchanged.
+- Overview (`OverviewPage.tsx`): status board with a status rail, condensed headline,
+  actions and a panel-inset availability card using a **segmented LED-style meter**
+  (`.level-meter`); six-cell metric strip with condensed numerals; a **Venue floor** station
+  grid over all enrolled PCs (identity LED, device count or offline state, location, open
+  alert rail/badge, legend, responsive 2-6 columns); the existing **Needs attention** queue;
+  and a live **On the floor now** panel backed by `GET /api/v1/sessions?state=active&limit=6`
+  using `sessionTiming`. Loading, empty, error and link targets are preserved.
+- Shared primitives: condensed `PageHeader`; tighter card/`CardHeader` typography; primary
+  button inner highlight; pill badges; scoreboard `Stat`; inset input/select fields; table
+  header tint and row hover; toolbar, dialog (rounded-2xl with lightly blurred overlay),
+  menu, tooltip, toast, pagination, loader and state panels all read the new tokens. Motion
+  is retuned slightly, and the global `prefers-reduced-motion` override now also zeroes
+  `animation-delay` and `transition-delay` so staggered rows and floor-map stations never
+  wait invisible for reduced-motion users.
+- No budget change: D-087 ceilings remain JS 214 KiB, CSS 20 KiB and entry 180 KiB.
+  `README.md`, D-090, `docs/PROJECT_STATUS.md` §46 and the bundle-check comment record the
+  change; the pre-refresh `docs/screenshots/` gallery remains labelled as such.
+
+**Consequences.**
+
+- *Positive:* the console has a distinct identity derived from the venue floor - condensed
+  scoreboard type, blue/amber status lighting, a station-grid overview and a LAN floor
+  schematic - in both themes and at mobile width. Web gate passes: typecheck, lint, 17 files
+  / 163 tests, build and bundle check at **211.6 KiB JS** (214), **11.9 KiB CSS** (20) and
+  **167.7 KiB entry** (180). Headless Chrome captures covered login, overview, alerts,
+  sessions, fleet, inventory, events, audit, settings, administration, alert detail, rule
+  dialog, account menu, mobile login/drawer/overview; axe-core 4.14.1 reported 0 violations
+  on login, overview, alerts and settings in both themes; reduced-motion computed styles
+  confirmed zero delay and `1e-05s` duration. Rust workspace gate re-ran green with no Rust
+  source changed.
+- *Negative:* JS headroom shrank from 4.9 KiB to 2.4 KiB (floor schematic, venue clock,
+  station grid and active-session panel), so a future UI feature needs its own bundle
+  decision; Archivo's Latin woff2 subset is 90.1 KiB against Schibsted's 46.8 KiB (other
+  subsets are unicode-range-gated), a modest cost on a LAN console but still a larger cold
+  font download; `docs/screenshots/` remains pre-refresh and is honestly labelled;
+  Firefox/WebKit and NVDA/TalkBack remain **Not tested**.
+- *Neutral:* `@fontsource-variable/archivo` 5.3.1 replaces `@fontsource-variable/schibsted-grotesk`
+  (both OFL-1.1); Geist Mono stays. The previously uncommitted ledger-desk refinements are
+  folded into this commit rather than discarded.
+- *Revisit if:* the owner wants further visual changes, a future feature needs the remaining
+  JavaScript budget, or the screenshot gallery is recaptured.

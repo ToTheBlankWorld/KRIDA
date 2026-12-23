@@ -14,10 +14,10 @@ export type BadgeTone =
 const TONES: Record<BadgeTone, string> = {
   neutral: "bg-surface-2 text-muted border-border",
   accent: "bg-accent-soft text-accent border-accent/25",
-  critical: "bg-critical-soft text-critical border-critical/25",
-  warning: "bg-warning-soft text-warning border-warning/25",
-  info: "bg-info-soft text-info border-info/25",
-  success: "bg-success-soft text-success border-success/25",
+  critical: "bg-critical-soft text-critical border-critical/30",
+  warning: "bg-warning-soft text-warning border-warning/30",
+  info: "bg-info-soft text-info border-info/30",
+  success: "bg-success-soft text-success border-success/30",
 };
 
 interface BadgeProps extends ComponentProps<"span"> {
@@ -37,7 +37,7 @@ export function Badge({ tone = "neutral", dot = false, className, children, ...p
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium capitalize leading-none",
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize leading-none",
         TONES[tone],
         className,
       )}
@@ -72,7 +72,7 @@ export function Stat({
     accent: "text-accent",
     critical: "text-critical",
     warning: "text-warning",
-    info: "text-text",
+    info: "text-info",
     success: "text-text",
   };
   return (
@@ -83,12 +83,12 @@ export function Stat({
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted">{label}</span>
+        <span className="text-[11.5px] font-semibold text-muted">{label}</span>
         {icon !== undefined && <span className="shrink-0 text-muted">{icon}</span>}
       </div>
       <p
         className={cn(
-          "numeric mt-3 text-[26px] font-semibold leading-none tracking-[-0.025em] sm:text-[28px]",
+          "type-stat mt-3 text-[34px] sm:text-[38px]",
           valueTone[tone],
         )}
       >
