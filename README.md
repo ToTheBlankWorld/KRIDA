@@ -144,10 +144,14 @@ rules of every screen.
 - **Bundled typography** — Schibsted Grotesk Variable for interface text and Geist Mono
   Variable only for identifiers and numerics, served from the same origin through
   `@fontsource-variable/*` (no external font request, compatible with the strict CSP).
-- **Quiet motion** — values count up, notifications slide in with a draining lifetime
-  rail, dialogs and menus fade, and the branded full-screen loader uses a simple rotating
-  ring and bar. Every animation collapses to its final state under `prefers-reduced-motion`;
-  there are no ambient orbs, grids, signal bars, glow shadows or gradient text.
+- **Deliberate motion** — every screen opens with a short rise/slide sequence, the sign-in
+  page choreographs its columns, data tables and list rows stagger in, dialogs/menus/tooltips
+  open and close, the mobile drawer slides in, buttons press, progress bars fill and values
+  count up. Loading uses a breathing brand tile inside rotating rings with a sweeping bar and
+  bouncing dots, `LoadingState` uses a mini orbit with staggered skeletons, toasts carry a
+  draining lifetime rail, and a thin top progress bar appears while queries are in flight.
+  Every animation collapses to its final state under `prefers-reduced-motion`; there are no
+  ambient orbs, grids, signal bars, glow shadows or gradient text.
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
   colours; consistent cards, tables, filters, badges, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
@@ -172,8 +176,8 @@ rules of every screen.
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
 Static UI test suite: **17 files, 163 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check`: JavaScript **209.1 KiB** (budget 214 KiB, D-087),
-CSS **9.3 KiB** (budget 20 KiB), entry chunk **166.2 KiB** (budget 180 KiB).
+budgets measured by `pnpm bundle:check`: JavaScript **209.5 KiB** (budget 214 KiB, D-087),
+CSS **10.6 KiB** (budget 20 KiB), entry chunk **166.4 KiB** (budget 180 KiB).
 
 ### Post-1.0.0 changes
 
@@ -186,9 +190,16 @@ CSS **9.3 KiB** (budget 20 KiB), entry chunk **166.2 KiB** (budget 180 KiB).
   K tile mark in the shell, sign-in screen and favicon; a flat sidebar and top bar; a
   composed overview with status panel, availability bar and one divided metric strip; a
   two-column sign-in page; and no glow, gradient, orbit, signal-bar or tracked uppercase
-  decoration. Autofill colours are brought back inside the palette; no animation or UI
-  library was added, and the documented JS ceiling stays at 214 KiB from D-087 (measured
+  decoration (D-088). Autofill colours are brought back inside the palette; no animation or
+  UI library was added, and the documented JS ceiling stays at 214 KiB from D-087 (measured
   209.1 KiB, entry 166.2 KiB / 180, CSS 9.3 KiB / 20).
+- Added the opening/loading/interaction motion system (D-089): CSS-only page, header,
+  panel, metric, list and table-row choreography; login reveal; shell/sidebar/top-bar and
+  mobile-drawer entrances; active nav indicator; button press feedback; bar fills and live
+  dot pings; open/close animations for dialogs, menus and tooltips; branded full-screen and
+  inline loading states; query-driven top progress bar. Measured after D-089: JS 209.5 KiB,
+  CSS 10.6 KiB, entry 166.4 KiB, all within the unchanged D-087 ceilings. Reduced-motion
+  collapses all durations to 0.01ms.
 - Fixed accessibility findings surfaced by the browser audit: the login screen now
   exposes a single `main` landmark, the account menu's accessible name matches its
   visible text, controlled dialogs return focus to their opener, the mobile navigation

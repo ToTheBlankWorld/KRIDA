@@ -25,10 +25,10 @@ import { formatRelative, plural } from "../lib/format";
 import { cn } from "../lib/cn";
 
 const PRIMARY_LINK =
-  "inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold text-accent-text transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
+  "inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold text-accent-text transition-[background-color,transform] hover:bg-accent-strong active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
 
 const SECONDARY_LINK =
-  "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-[13px] font-semibold text-text transition-colors hover:border-border-strong hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-[13px] font-semibold text-text transition-[background-color,border-color,transform] hover:border-border-strong hover:bg-surface-2 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
 const CARD_LINK =
   "inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
@@ -96,7 +96,7 @@ export function OverviewPage() {
         description="Live state of this venue: how many PCs are reporting, what needs an operator, and what the agents have seen in the last day."
       />
 
-      <Card className="mb-5">
+      <Card className="reveal reveal-delay-1 mb-5">
         <div className="flex flex-col gap-6 px-5 py-5 sm:px-6 sm:py-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 max-w-2xl">
             <span
@@ -144,7 +144,7 @@ export function OverviewPage() {
               aria-label={`${onlinePct}% of enrolled PCs online`}
             >
               <span
-                className="block h-full rounded-full bg-success transition-[width] duration-500"
+                className="bar-fill block h-full rounded-full bg-success"
                 style={{ width: `${onlinePct}%` }}
               />
             </div>
@@ -159,7 +159,7 @@ export function OverviewPage() {
         </div>
       </Card>
 
-      <div className="panel mb-5 grid grid-cols-2 divide-x divide-y divide-border sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
+      <div className="stagger panel mb-5 grid grid-cols-2 divide-x divide-y divide-border sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
         <Stat
           label="Online"
           value={summary.online}
@@ -220,7 +220,7 @@ export function OverviewPage() {
         />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-5">
+      <div className="stagger grid gap-4 lg:grid-cols-5">
         <Card className="overflow-hidden lg:col-span-3">
           <CardHeader
             title="Needs attention"
@@ -251,7 +251,7 @@ export function OverviewPage() {
                 description="No peripheral has gone missing and every PC is reporting."
               />
             ) : (
-              <ul className="divide-y divide-border/70">
+              <ul className="list-stagger divide-y divide-border/70">
                 {alerts.slice(0, 6).map((alert) => (
                   <li key={alert.id}>
                     <Link
@@ -298,7 +298,7 @@ export function OverviewPage() {
             <div className="px-5 pt-4">
               <div className="flex h-1.5 overflow-hidden rounded-full bg-surface-2">
                 <span
-                  className="h-full rounded-full bg-success transition-[width] duration-500"
+                  className="bar-fill h-full rounded-full bg-success"
                   style={{ width: `${onlinePct}%` }}
                 />
               </div>
@@ -324,7 +324,7 @@ export function OverviewPage() {
                 description="Install the agent on a gaming PC and enrol it with a token from Settings."
               />
             ) : (
-              <ul className="divide-y divide-border/70">
+              <ul className="list-stagger divide-y divide-border/70">
                 {fleet.slice(0, 6).map((pc) => (
                   <li key={pc.id}>
                     <Link
@@ -334,7 +334,9 @@ export function OverviewPage() {
                       <span
                         className={cn(
                           "size-2 shrink-0 rounded-full",
-                          pc.status === "online" ? "bg-success" : "bg-muted/35 ring-1 ring-border-strong/70",
+                          pc.status === "online"
+                            ? "status-dot-online bg-success"
+                            : "bg-muted/35 ring-1 ring-border-strong/70",
                         )}
                         aria-hidden="true"
                       />

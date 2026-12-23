@@ -81,7 +81,7 @@ export function LoginPage() {
     <main className="relative min-h-screen bg-bg text-text">
       <div className="mx-auto grid min-h-screen w-full max-w-[1320px] border-border lg:grid-cols-[minmax(0,1fr)_460px] lg:border-x">
         <section className="flex flex-col justify-between gap-12 px-6 py-8 lg:px-16 lg:py-12">
-          <div className="flex items-center gap-3">
+          <div className="reveal flex items-center gap-3">
             <BrandMark className="size-10" />
             <div>
               <p className="text-[16px] font-bold leading-none tracking-[-0.01em] text-text">KRIDA</p>
@@ -90,17 +90,17 @@ export function LoginPage() {
           </div>
 
           <div className="max-w-[720px]">
-            <h1 className="text-[2.4rem] font-semibold leading-[1.04] tracking-[-0.04em] sm:text-[2.9rem] lg:text-[3.15rem]">
+            <h1 className="reveal reveal-delay-1 text-[2.4rem] font-semibold leading-[1.04] tracking-[-0.04em] sm:text-[2.9rem] lg:text-[3.15rem]">
               Know what left the room{" "}
               <span className="block text-accent">before the customer does.</span>
             </h1>
-            <p className="mt-6 max-w-lg text-[15px] leading-relaxed text-muted">
+            <p className="reveal reveal-delay-2 mt-6 max-w-lg text-[15px] leading-relaxed text-muted">
               KRIDA turns peripheral removals across your gaming floor into attributed,
-              auditable alerts. Alerts, inventory and the audit trail stay on your LAN —
+              auditable alerts. Alerts, inventory and the audit trail stay on your LAN -
               no cloud account, no subscription, no data leaving the building.
             </p>
 
-            <ul className="mt-10 hidden divide-y divide-border border-y border-border sm:block">
+            <ul className="stagger mt-10 hidden divide-y divide-border border-y border-border sm:block">
               {FACTS.map((fact) => {
                 const Icon = fact.icon;
                 return (
@@ -121,14 +121,14 @@ export function LoginPage() {
             </ul>
           </div>
 
-          <p className="hidden text-xs text-muted lg:block">
+          <p className="reveal reveal-delay-4 hidden text-xs text-muted lg:block">
             Authorised operators only. Sessions expire, and every action is logged.
           </p>
         </section>
 
-        <section className="flex items-center border-t border-border bg-surface px-6 py-10 lg:border-l lg:border-t-0 lg:px-10 lg:py-12">
+        <section className="reveal-right flex items-center border-t border-border bg-surface px-6 py-10 lg:border-l lg:border-t-0 lg:px-10 lg:py-12">
           <div className="mx-auto w-full max-w-[360px]">
-            <div className="mb-7">
+            <div className="reveal reveal-delay-2 mb-7">
               <span
                 className="mb-5 grid size-10 place-items-center rounded-lg border border-accent/25 bg-accent-soft text-accent"
                 aria-hidden="true"
@@ -149,7 +149,7 @@ export function LoginPage() {
               }}
               noValidate
             >
-              <div className="space-y-4">
+              <div className="stagger space-y-4">
                 <Field label="Email">
                   {({ id, describedBy }) => (
                     <Input
@@ -202,7 +202,11 @@ export function LoginPage() {
                 </Field>
               </div>
 
-              <Button type="submit" className="mt-6 h-11 w-full" disabled={submitting}>
+              <Button
+                type="submit"
+                className="reveal reveal-delay-3 mt-6 h-11 w-full"
+                disabled={submitting}
+              >
                 {submitting ? (
                   <>
                     <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
@@ -214,7 +218,7 @@ export function LoginPage() {
               </Button>
             </form>
 
-            <div className="mt-7 flex items-start gap-2.5 border-t border-border pt-5">
+            <div className="reveal reveal-delay-4 mt-7 flex items-start gap-2.5 border-t border-border pt-5">
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
               <p className="text-xs leading-relaxed text-muted">
                 The session is kept in a secure, HTTP-only cookie. This browser never stores your

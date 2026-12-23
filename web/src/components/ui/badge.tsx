@@ -43,7 +43,9 @@ export function Badge({ tone = "neutral", dot = false, className, children, ...p
       )}
       {...props}
     >
-      {dot && <span className="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />}
+      {dot && (
+        <span className="badge-dot size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+      )}
       {children}
     </span>
   );
@@ -74,7 +76,12 @@ export function Stat({
     success: "text-text",
   };
   return (
-    <div className={cn("bg-surface px-4 py-4 sm:px-5 sm:py-[18px]", className)}>
+    <div
+      className={cn(
+        "bg-surface px-4 py-4 transition-colors duration-200 hover:bg-surface-2/35 sm:px-5 sm:py-[18px]",
+        className,
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted">{label}</span>
         {icon !== undefined && <span className="shrink-0 text-muted">{icon}</span>}

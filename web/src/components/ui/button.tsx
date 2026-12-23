@@ -49,7 +49,8 @@ export function Button({
       type={asChild ? undefined : (type ?? "button")}
       className={cn(
         "inline-flex select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.005em]",
-        "transition-[background-color,border-color,color,box-shadow] duration-150",
+        "transition-[background-color,border-color,color,box-shadow,transform] duration-150",
+        "active:scale-[0.97]",
         "outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
         "disabled:pointer-events-none disabled:opacity-45",
         VARIANTS[variant],

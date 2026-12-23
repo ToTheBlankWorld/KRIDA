@@ -18,7 +18,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useIsFetching, useQuery } from "@tanstack/react-query";
 
 import { api } from "../../lib/api/client";
 import type { Permission } from "../../lib/api/schemas";
@@ -129,6 +129,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { session, can, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { state: liveState, lastMessageAt, reconnects } = useLive();
+  const fetching = useIsFetching();
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -226,16 +227,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                     onClick={closeOnNavigate}
                     className={({ isActive }) =>
                       cn(
-                        "group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-colors duration-150",
+                        "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                         isActive
                           ? "bg-accent-soft font-semibold text-accent"
-                          : "font-medium text-muted hover:bg-surface-2/70 hover:text-text",
+                          : "font-medium text-muted hover:translate-x-0.5 hover:bg-surface-2/70 hover:text-text",
                       )
                     }
                   >
                     {({ isActive }) => (
                       <>
+                        {isActive && <span className="nav-indicator" aria-hidden="true" />}
                         <Icon
                           className={cn(
                             "size-4 shrink-0 transition-colors",
@@ -288,6 +290,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-bg text-text">
+      <div className="top-progress" data-active={fetching > 0} aria-hidden="true">
+        {fetching > 0 && <span />}
+      </div>
       <a
         href="#main"
         className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
@@ -296,7 +301,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
 
       {/* Desktop sidebar: a solid rail with a hairline edge. */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[236px] border-r border-border bg-surface md:block">
+      <aside className="shell-sidebar fixed inset-y-0 left-0 z-30 hidden w-[236px] border-r border-border bg-surface md:block">
         {sidebar}
       </aside>
 
@@ -306,7 +311,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             tabIndex={-1}
-            className="absolute inset-0 bg-black/55"
+            className="drawer-overlay absolute inset-0 bg-black/55"
             aria-label="Close navigation"
             onClick={dismissDrawer}
           />
@@ -316,7 +321,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-xl"
+            className="drawer-panel absolute inset-y-0 left-0 w-72 overflow-hidden border-r border-border bg-surface shadow-xl"
           >
             <div className="absolute right-2 top-3 z-10">
               <Button
@@ -335,7 +340,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       <div className="relative md:pl-[236px]">
-        <header className="sticky top-0 z-20 border-b border-border bg-bg">
+        <header className="shell-topbar sticky top-0 z-20 border-b border-border bg-bg">
           <div className="flex h-14 items-center gap-3 px-4 lg:px-10">
             <Button
               ref={menuButton}

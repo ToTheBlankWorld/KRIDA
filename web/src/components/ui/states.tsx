@@ -5,7 +5,6 @@ import { ApiRequestError } from "../../lib/api/client";
 import { cn } from "../../lib/cn";
 import { BrandMark } from "../Brand";
 import { Button } from "./button";
-import { Spinner } from "./spinner";
 
 /** A centred panel used by the loading, empty and error states. */
 function Panel({
@@ -18,7 +17,7 @@ function Panel({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-lg border border-border bg-surface px-6 py-12 text-center",
+        "state-enter flex flex-col items-center justify-center gap-3 rounded-lg border border-border bg-surface px-6 py-12 text-center",
         className,
       )}
     >
@@ -30,12 +29,23 @@ function Panel({
 /** Shown while a query is in flight for the first time. */
 export function LoadingState({ label = "Loading" }: { label?: string }) {
   return (
-    <Panel>
-      <Spinner label={label} />
-      <div aria-hidden="true" className="mt-1 flex w-full max-w-[200px] flex-col items-center gap-2">
-        <span className="skeleton h-1.5 w-full rounded-full" />
-        <span className="skeleton h-1.5 w-3/5 rounded-full" />
+    <Panel className="py-10">
+      <span className="loader-orbit loader-sm" aria-hidden="true">
+        <BrandMark className="loader-brand size-8 rounded-lg" />
+      </span>
+      <p role="status" className="mt-2 text-xs font-medium text-muted">
+        {label}
+      </p>
+      <div aria-hidden="true" className="mt-1 flex w-full max-w-[220px] flex-col items-center gap-2">
+        <span className="skeleton h-2 w-full rounded-full" />
+        <span className="skeleton h-2 w-4/5 rounded-full" style={{ animationDelay: "120ms" }} />
+        <span className="skeleton h-2 w-3/5 rounded-full" style={{ animationDelay: "240ms" }} />
       </div>
+      <span className="loading-dots text-accent" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
     </Panel>
   );
 }
@@ -43,22 +53,29 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
 /**
  * Branded full-screen loader for the session check and lazy route chunks.
  *
- * The tile sits inside a simple ring while an indeterminate bar sweeps beneath
- * it; the label is the accessible status text.
+ * The brand tile breathes inside a rotating ring while an indeterminate bar
+ * sweeps beneath it; the label is the accessible status text.
  */
 export function FullScreenLoader({ label = "Opening the console" }: { label?: string }) {
   return (
     <div
       role="status"
-      className="flex min-h-screen flex-col items-center justify-center gap-6 bg-bg px-6 text-center text-text"
+      className="opening-screen flex min-h-screen flex-col items-center justify-center gap-7 bg-bg px-6 text-center text-text"
     >
       <span className="loader-orbit">
-        <BrandMark className="size-11 rounded-[10px]" />
+        <BrandMark className="loader-brand size-14 rounded-xl" />
       </span>
-      <div aria-hidden="true" className="h-1 w-40 overflow-hidden rounded-full bg-surface-2">
-        <span className="loader-bar block h-full w-1/2 rounded-full bg-accent" />
+      <div aria-hidden="true" className="h-1 w-48 overflow-hidden rounded-full bg-surface-2">
+        <span className="loader-bar block h-full w-1/3 rounded-full bg-accent" />
       </div>
-      <p className="text-xs font-medium text-muted">{label}</p>
+      <p className="flex items-center gap-2 text-xs font-medium text-muted">
+        {label}
+        <span className="loading-dots" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+      </p>
     </div>
   );
 }

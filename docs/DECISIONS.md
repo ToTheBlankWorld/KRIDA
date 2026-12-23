@@ -3137,3 +3137,58 @@ the existing API and RBAC; no route, permission, server contract or security con
   `@fontsource-variable/geist-mono` stays for identifiers/numerics; both remain OFL-1.1.
 - *Revisit if:* the owner requests further visual changes, a future feature needs more
   JavaScript budget, or the screenshot gallery is recaptured.
+
+---
+
+## D-089: The dashboard gains an opening, loading and interaction motion system
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-23)
+
+**Context.** After the D-088 "ledger desk" restyle removed the decorative motion vocabulary,
+the owner reported the dashboard felt static: only a 200ms whole-page opacity fade and the
+dialog/skeleton primitives remained visible. The console needed clear, polished opening,
+loading and interaction feedback without reintroducing the rejected glow/orbit/signal-bar
+kit, adding a UI or animation dependency, or breaking `prefers-reduced-motion`.
+
+**Decision.**
+
+- Add a CSS-only motion system in `web/src/styles/index.css` built on one smooth
+  deceleration curve (`cubic-bezier(0.22, 1, 0.36, 1)` / spring for overlays):
+  - **Opening:** `page-in` translates and scales the routed screen; `page-header` rises in;
+    reusable `.reveal`, `.reveal-delay-1..5`, `.stagger`, `.list-stagger` and `.table-rows`
+    animate page headers, overview panels, metric cells, alert/fleet rows and all data-table
+    rows in a short sequence; the login screen choreographs brand, headline, copy, fact rows
+    and the sign-in panel from the right; sidebar and top bar slide/fade in on shell mount.
+  - **Loading:** `FullScreenLoader` gains a breathing brand tile, dual rotating/pulsing
+    rings, sweeping progress bar and bouncing-dots label; `LoadingState` uses the same
+    mini orbit plus staggered skeleton lines and dots; the toast lifetime rail and shimmer
+    remain. `AppShell` shows a thin indeterminate top progress bar while any React Query
+    request is in flight (`useIsFetching`), so route and live refreshes give visible feedback.
+  - **Interaction/dismissal:** dialogs open with a centred scale/rise and close with a
+    shorter reverse animation (using Tailwind's separate `translate` property so centring is
+    preserved); menus, listboxes and tooltips pop open/closed; the mobile drawer slides in;
+    toasts use a stronger 420ms spring; the active sidebar entry shows a sliding indicator
+    and links nudge on hover; buttons press with a subtle scale; status dots ping and progress
+    bars fill from the left; `CountUp` remains for numeric metrics.
+  - **Accessibility:** the existing global `prefers-reduced-motion: reduce` override collapses
+    all animation and transition durations to 0.01ms and iteration count to 1; focus rings,
+    roles, labels and all test-asserted behaviour are unchanged.
+- No dependency added and no budget change: D-087's ceilings remain JS 214 KiB, CSS 20 KiB
+  and entry 180 KiB. `README.md`, D-089 and `docs/PROJECT_STATUS.md` §45 record the change.
+
+**Consequences.**
+
+- *Positive:* every screen and overlay now has visible opening/loading feedback while the
+  palette and flat ledger-desk layout are untouched. Web gate passes: typecheck, lint, 17
+  files / 163 tests, build and bundle check at **209.5 KiB JS** (214), **10.6 KiB CSS** (20)
+  and **166.4 KiB entry** (180). Headless Chrome computed-style checks confirmed the
+  animation names/durations on login, overview, alerts, dialogs, mobile drawer and
+  reduced-motion collapse; mid-animation captures verified the visible motion and the dialog
+  centring fix.
+- *Negative:* the CSS payload grew by 1.3 KiB gzip (still 9.4 KiB under budget); more
+  elements animate, so very low-end hardware may notice brief work during first paint, and
+  Firefox/WebKit plus assistive-technology motion checks remain **Not tested**.
+- *Neutral:* `Spinner` remains as a shared primitive even though `LoadingState` now uses the
+  branded mini loader.
+- *Revisit if:* the owner wants stronger or calmer motion, or a future change reintroduces
+  layout-heavy animation.

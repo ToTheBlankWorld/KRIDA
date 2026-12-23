@@ -36,7 +36,7 @@ export function Thead({ children }: { children: ReactNode }) {
 }
 
 export function Tbody({ children }: { children: ReactNode }) {
-  return <tbody className="divide-y divide-border/80">{children}</tbody>;
+  return <tbody className="table-rows divide-y divide-border/80">{children}</tbody>;
 }
 
 export function Tr({ children, className }: { children: ReactNode; className?: string }) {

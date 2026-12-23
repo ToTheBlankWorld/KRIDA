@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| As of | 2026-12-22 |
+| As of | 2026-12-23 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44 and the opening/loading motion system in §45 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested), and a two-hour 30-agent mixed soak alongside a concurrent idle agent delivered 108 146 events exactly once with 0 failures/duplicates/dropped, p95 accepted-batch round trip 42.5 ms, server peak working set 28.70 MiB and idle-agent peak working set 23.76 MiB (a small slow post-warm-up server working-set drift is disclosed; month-long stability remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -4236,3 +4236,53 @@ about 4.9 KiB of JS headroom under the unchanged 214 KiB ceiling. The preview se
 production `dist`, with `venue-ca.pem` restored after the build. The README screenshot gallery
 remains stale until recaptured and is honestly labelled; it is a documentation follow-up, not a
 functional defect.
+
+---
+
+## 45. Post-1.0.0 UI motion system: opening, loading and interaction animations (2026-12-23)
+
+*Not a new stage: CSS-only motion additions over the existing D-088 dashboard, requested by
+the owner because the console felt static. No API contract, database migration, route
+permission, server-side authorization, layout identity or dependency changed. Rationale and
+trade-offs are recorded in D-089.*
+
+### What changed
+
+- `web/src/styles/index.css`: new keyframes and component classes for page/header/panel/row
+  entrances, `.reveal`/`.stagger`/`.list-stagger`/`.table-rows` choreography, sidebar/top-bar
+  entrance, nav indicator, button press feedback, status-dot ping, progress-bar fill, top
+  query progress bar, drawer slide, stronger toast spring, and open/close animations for
+  dialogs, menus and tooltips (dialog centring preserved via Tailwind's independent
+  `translate` property).
+- `web/src/components/ui/states.tsx`: `FullScreenLoader` (breathing brand tile, dual orbit
+  rings, sweeping bar, bouncing dots, status label) and `LoadingState` (mini orbit, status
+  label, staggered skeleton lines, dots).
+- `web/src/components/layout/AppShell.tsx`: thin indeterminate top progress bar driven by
+  React Query `useIsFetching`, shell/sidebar/top-bar entrance classes, animated active nav
+  indicator and drawer panel/overlay classes.
+- `web/src/routes/LoginPage.tsx`: choreographed left-column reveal, staggered fact rows,
+  right-side panel slide and form stagger.
+- `web/src/routes/OverviewPage.tsx`: status panel reveal, metric-strip and bottom-panel
+  stagger, list-row stagger, bar-fill progress bars, pulsing online dots.
+- Shared primitives: `PageHeader` entrance, `Badge` pulsing dot and stat hover, `Tbody` row
+  stagger, `Button` press scale, `Menu`/`Tooltip` animation hooks.
+- No dependency added; D-087 budget unchanged. `README.md`, D-089 and this section updated.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Final tree: JS **209.5 KiB** / 214, CSS **10.6 KiB** / 20, entry **166.4 KiB** / 180 |
+| Animation presence (headless Chrome computed styles) | **Passed** | Login h1 `rise-in` 0.56s / delay 0.07s, panel `slide-in-right` 0.62s, fact `rise-in` 0.52s / delay 0.05s; overview `page-in` 0.44s, `rise-in` header/card/stat, `row-in` list items; alerts mid-capture showed fading rows; settings dialog `dialog-in` at centred rect `[496,106,448,787]` in `1440x1000`; mobile drawer `drawer-in` + overlay `overlay-in` |
+| Reduced-motion behaviour | **Passed** | With `prefers-reduced-motion: reduce`, login h1 animation duration is `1e-05s` (0.01ms) and iteration count 1 |
+| Visual regression on restyled screens | **Passed** | Mid-animation and settled Chromium captures of login, overview, alerts, dialog and mobile drawer show the ledger-desk layout intact |
+| Rust workspace regression | **Not tested in this change** | No Rust source or configuration changed in §44/§45; prior `cargo fmt` / `clippy` / `test` run stands |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Not installed on the reference host |
+| Firefox / WebKit | **Not tested** | Verification ran in Chromium only |
+
+**Interpretation.** The dashboard now has visible opening, loading and interaction motion in
+every screen and overlay while keeping the D-088 palette, layout and the strict
+`prefers-reduced-motion` contract. CSS remains 9.4 KiB under its 20 KiB ceiling and JS moves
+only 0.4 KiB (209.5 / 214). The preview server on `https://localhost:18446` (LAN
+`172.17.31.44`, Tailscale `100.64.21.3`) serves the rebuilt production `dist`, with
+`venue-ca.pem` restored after the build.
