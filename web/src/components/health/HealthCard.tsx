@@ -72,7 +72,7 @@ export function HealthCard({ pcId }: { pcId: string }) {
       />
 
       {series.isPending ? (
-        <LoadingState label="Loading health history" />
+        <LoadingState label="Loading health history" className="px-5 py-5" />
       ) : series.error !== null && series.error !== undefined ? (
         <ErrorState error={series.error} onRetry={() => void series.refetch()} />
       ) : sampled === 0 ? (

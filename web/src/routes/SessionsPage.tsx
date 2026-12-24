@@ -14,7 +14,8 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { TableSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { api } from "../lib/api/client";
@@ -123,7 +124,7 @@ export function SessionsPage() {
       </FilterBar>
 
       {sessions.isPending ? (
-        <LoadingState label="Loading the session board" />
+        <TableSkeleton label="Loading the session board" rows={6} />
       ) : sessions.error !== null && sessions.error !== undefined ? (
         <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
       ) : sessions.data.sessions.length === 0 ? (

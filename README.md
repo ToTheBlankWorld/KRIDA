@@ -165,12 +165,17 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 - **Deliberate motion** — every screen opens with a short rise/slide sequence, the sign-in
   page choreographs its columns and boots the floor-map stations, data tables and list rows
   stagger in, dialogs/menus/tooltips open and close, the mobile drawer slides in, buttons
-  press, the availability meter fills and values count up. Loading uses a breathing brand
-  tile inside rotating rings with a sweeping bar and bouncing dots, `LoadingState` uses a
-  mini orbit with staggered skeletons, toasts carry a draining lifetime rail, and a thin top
-  progress bar appears while queries are in flight. Under `prefers-reduced-motion`, durations,
-  delays and iterations all collapse so nothing waits invisible; there are no ambient orbs,
-  grids, glow shadows or gradient text.
+  press, the availability meter fills and values count up. **Data loading uses
+  layout-matched skeletons built from shadcn Skeleton**: the overview renders a
+  status-board/stat-strip/station-grid skeleton, list screens render table skeletons with
+  row placeholders and footer controls, detail screens render a detail skeleton, and
+  embedded cards/panels render compact skeleton rows. The boot/session check keeps the
+  branded full-screen loader, while `LoadingState` is now a skeleton block with a status
+  label. Skeletons announce `role="status"` / `aria-busy` and keep the existing visible
+  loading labels (`Loading alerts`, `Loading the alert`, `Loading the PC`, etc.). Toasts
+  carry a draining lifetime rail and a thin top progress bar appears while queries are in
+  flight. Under `prefers-reduced-motion`, durations, delays and iterations all collapse so
+  nothing waits invisible; there are no ambient orbs, grids, glow shadows or gradient text.
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
   colours; consistent cards, tables, filters, badges, inputs, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
@@ -196,7 +201,7 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 
 | Check | Result | Method |
 | --- | --- | --- |
-| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090 and D-091 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090, D-091 and D-092 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
 | Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation; post-1.0.0: administration, new operator / new token / token reveal / change password dialogs, administration mobile | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
 | Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected, as are the deliberate duplicate-operator 409 and wrong-current-password 400 refusals in the administration harness |
 | Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
@@ -205,8 +210,8 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
 Static UI test suite: **17 files, 163 tests passed** (`pnpm test`, Jest 30). Production
-build budgets measured by `pnpm bundle:check` after D-091: JavaScript **243.2 KiB** (budget
-256 KiB), CSS **13.9 KiB** (budget 20 KiB), entry chunk **186.2 KiB** (budget 196 KiB).
+build budgets measured by `pnpm bundle:check` after D-091: JavaScript **244.8 KiB** (budget
+256 KiB), CSS **14.1 KiB** (budget 20 KiB), entry chunk **186.2 KiB** (budget 196 KiB).
 
 ### Post-1.0.0 changes
 
@@ -222,6 +227,14 @@ build budgets measured by `pnpm bundle:check` after D-091: JavaScript **243.2 Ki
   decoration (D-088). Autofill colours are brought back inside the palette; no animation or
   UI library was added, and the documented JS ceiling stays at 214 KiB from D-087 (measured
   209.1 KiB, entry 166.2 KiB / 180, CSS 9.3 KiB / 20).
+- Added layout-matched **skeleton loading states** (D-092): a full overview skeleton
+  (status board, six metric cells, venue-floor tiles and bottom panels), table skeletons
+  for alerts, fleet, inventory, events, sessions and audit, a detail skeleton for alert and
+  PC detail, skeleton blocks for `LoadingState` in settings/administration/health/session
+  panels, and skeleton rows in the PC session card. Accessible `role="status"` and
+  `aria-busy` announcements keep the existing loading labels; the shimmer collapses under
+  `prefers-reduced-motion`. Verified with delayed-API Chromium captures in both themes and
+  axe-core 0 violations.
 - Migrated the frontend toolchain to **React + Node.js without Vite** (D-091): removed
   `vite`, `@vitejs/plugin-react`, `@tailwindcss/vite` and `vitest`; added Webpack 5 + SWC +
   PostCSS (Tailwind 4) and Jest 30 + Testing Library; added the Node.js Webpack dev server
@@ -233,8 +246,8 @@ build budgets measured by `pnpm bundle:check` after D-091: JavaScript **243.2 Ki
   React Router moved from 8.5.4 to 7.18.8 for the Jest CJS path with no app API changes.
   Added touch/focus/overflow guidelines polish (switch-based policy toggles, scroll padding,
   overscroll containment, text-balance headings). Measured ceilings raised to JS 256 KiB /
-  entry 196 KiB (CSS 20 KiB unchanged); trimmed build measures JS **243.2 KiB**, CSS
-  **13.9 KiB**, entry **186.2 KiB**; 17 files / 163 tests pass; axe-core 0 violations.
+  entry 196 KiB (CSS 20 KiB unchanged); trimmed build measures JS **244.8 KiB**, CSS
+  **14.1 KiB**, entry **186.2 KiB**; 17 files / 163 tests pass; axe-core 0 violations.
 - Adopted the **"floor control"** identity (D-090): ink-navy dark and cool paper light
   themes with an electric sky-blue accent and amber/coral/emerald status colours; Archivo
   Variable width-axis display/scoreboard typography replacing Schibsted Grotesk (Geist Mono

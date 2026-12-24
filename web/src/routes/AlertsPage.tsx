@@ -6,7 +6,8 @@ import { PageHeader } from "../components/PageHeader";
 import { SeverityBadge, AlertStateBadge } from "../components/alerts/badges";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/pagination";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { TableSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, Select } from "../components/ui/toolbar";
 import { queryKeys } from "../app/query";
@@ -146,7 +147,7 @@ export function AlertsPage() {
       </FilterBar>
 
       {alerts.isPending ? (
-        <LoadingState label="Loading alerts" />
+        <TableSkeleton label="Loading alerts" rows={8} />
       ) : alerts.error !== null && alerts.error !== undefined ? (
         <ErrorState error={alerts.error} onRetry={() => void alerts.refetch()} />
       ) : alerts.data.alerts.length === 0 ? (

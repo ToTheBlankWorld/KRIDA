@@ -4,7 +4,7 @@
 | --- | --- |
 | As of | 2026-12-23 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44, the opening/loading motion system in §45, the "floor control" dashboard identity in §46 and the React + Node.js Webpack/Jest + shadcn/ui frontend toolchain migration in §47 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44, the opening/loading motion system in §45, and the "floor control" dashboard identity in §46, the React + Node.js Webpack/Jest + shadcn/ui frontend toolchain migration in §47 and the skeleton loading states in §48 |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested), and a two-hour 30-agent mixed soak alongside a concurrent idle agent delivered 108 146 events exactly once with 0 failures/duplicates/dropped, p95 accepted-batch round trip 42.5 ms, server peak working set 28.70 MiB and idle-agent peak working set 23.76 MiB (a small slow post-warm-up server working-set drift is disclosed; month-long stability remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -4394,7 +4394,7 @@ authorization changed. Rationale and trade-offs are recorded in D-091.*
 
 | Check | Result | Evidence / method |
 | --- | --- | --- |
-| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Jest 30.5.2 + Testing Library; final tree JS **243.2 KiB** / 256, CSS **13.9 KiB** / 20, entry **186.2 KiB** / 196 |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Jest 30.5.2 + Testing Library; final tree JS **244.8 KiB** / 256, CSS **14.1 KiB** / 20, entry **186.2 KiB** / 196 |
 | Vite/Vitest removal | **Passed** | `pnpm why vite` and `pnpm why vitest` return nothing; no Vite/Vitest packages in `web/package.json` or `web/pnpm-lock.yaml`; `web/vite.config.ts` deleted |
 | Node.js dev server | **Passed** | `pnpm dev` (webpack-dev-server 6.4.1) listened on `http://127.0.0.1:3000`; login and `/alerts` deep-link verified through the proxy to the local KRIDA server at `http://127.0.0.1:18446`; expected only the unauthenticated `/api/v1/auth/me` 401 console line |
 | Production static serving | **Passed** | Rust `krida-server` served the Webpack `web/dist` output at `http://127.0.0.1:18446`; login and every route rendered; existing CSP and same-origin session cookie unchanged |
@@ -4411,5 +4411,46 @@ authorization changed. Rationale and trade-offs are recorded in D-091.*
 as its component layer and no Vite/Vitest dependency anywhere in the manifest, lockfile or
 configuration. The production deployment shape is deliberately unchanged: the Rust server
 still serves `web/dist` same-origin. All 163 tests, typecheck, lint, build, bundle gate and
-axe-core pass; JavaScript headroom is 12.8 KiB under the raised 256 KiB ceiling (CSS 6.1 KiB,
+axe-core pass; JavaScript headroom is 11.2 KiB under the raised 256 KiB ceiling (CSS 5.9 KiB,
 entry 9.8 KiB). The README screenshot gallery remains pre-refresh and honestly labelled.
+
+---
+
+## 48. Post-1.0.0 loading states: layout-matched skeleton screens (2026-12-24)
+
+*Not a new stage: presentation-only loading states requested by the owner ("skeleton
+loading"). No API contract, database migration, route permission, alert rule or server-side
+authorization changed. Rationale and trade-offs are recorded in D-092.*
+
+### What changed
+
+- Added `web/src/components/ui/loading-skeletons.tsx` using shadcn `Skeleton`:
+  `TableSkeleton` (list screens), `OverviewSkeleton` (full overview shape),
+  `StationGridSkeleton`, `RowsSkeleton` (overview card loads) and `DetailSkeleton`
+  (alert/PC detail). All carry `role="status"` / `aria-busy="true"` and visible labels
+  (`Loading alerts`, `Reading the venue`, `Loading the alert`, `Loading the PC`, etc.).
+- Replaced pending branches in `OverviewPage` (page header stays visible while loading),
+  `AlertsPage`, `FleetPage`, `InventoryPage`, `EventsPage`, `SessionsPage`, `AuditPage`,
+  `AlertDetailPage` and `PcDetailPage`; rewrote `LoadingState` in `states.tsx` as a compact
+  skeleton block and converted `PcSessionCard`'s pending text to skeleton lines. The boot
+  `FullScreenLoader` is retained for session/route loading.
+- Updated `README.md`, D-092 and this section; no dependency or ceiling change. Final
+  build measures JS **244.8 KiB** / 256, CSS **14.1 KiB** / 20, entry **186.2 KiB** / 196.
+
+### Verification results
+
+| Check | Result | Evidence / method |
+| --- | --- | --- |
+| Web `typecheck` / `lint` / `test` / `build` / `bundle:check` | **Passed** - 17 files, 163 tests | Final tree: JS **244.8 KiB** / 256, CSS **14.1 KiB** / 20, entry **186.2 KiB** / 196 |
+| Delayed-API skeleton captures | **Passed** | Playwright against the Node Webpack dev server (`http://127.0.0.1:3000`) with non-auth `/api/v1/**` responses delayed 2.6 s: overview skeleton dark/light, alerts table skeleton, alert detail skeleton, and settled alerts table afterwards; no layout breakage or unexpected console errors (initial `/auth/me` 401 expected) |
+| axe-core audit on refreshed surfaces | **Passed** - 0 violations | axe-core 4.14.1 on login, overview, alerts and settings in dark and light against the dev server |
+| Status/accessibility contract | **Passed** | Skeleton compositions use `role="status"` / `aria-busy="true"` and keep existing loading labels; skeleton shimmer is covered by the global `prefers-reduced-motion` override; all 163 tests pass |
+| Rust workspace regression | **Not tested in this change** | No Rust source changed; the Rust gate from §47 stands |
+| Assistive technology (NVDA/TalkBack) | **Not tested** | Not installed on the reference host |
+| Firefox / WebKit | **Not tested** | Skeleton and settled captures ran in Chromium only |
+| Screenshot gallery recapture | **Not tested** | `docs/screenshots/` remains the pre-refresh gallery, labelled in README |
+
+**Interpretation.** Every data-loading screen now uses a layout-matched skeleton without
+changing data fetching, permissions or the floor-control identity. The web gate and
+axe-core pass; the build remains under all three reviewed ceilings (JS 11.2 KiB, CSS 5.9
+KiB, entry 9.8 KiB headroom).

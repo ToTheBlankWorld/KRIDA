@@ -22,7 +22,8 @@ import { Button } from "../components/ui/button";
 import { Dialog } from "../components/ui/app-dialog";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { TableSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { cn } from "../lib/cn";
@@ -223,7 +224,7 @@ export function InventoryPage() {
         )}
 
       {assets.isPending ? (
-        <LoadingState label="Loading the inventory" />
+        <TableSkeleton label="Loading the inventory" rows={8} />
       ) : assets.error !== null && assets.error !== undefined ? (
         <ErrorState error={assets.error} onRetry={() => void assets.refetch()} />
       ) : assets.data.assets.length === 0 ? (

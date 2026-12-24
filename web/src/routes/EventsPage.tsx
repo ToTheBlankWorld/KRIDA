@@ -8,7 +8,8 @@ import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import { Button } from "../components/ui/button";
 import { Dialog } from "../components/ui/app-dialog";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { TableSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { api, eventsExportPath } from "../lib/api/client";
@@ -120,7 +121,7 @@ export function EventsPage() {
       </FilterBar>
 
       {events.isPending ? (
-        <LoadingState label="Loading events" />
+        <TableSkeleton label="Loading events" rows={8} />
       ) : events.error !== null && events.error !== undefined ? (
         <ErrorState error={events.error} onRetry={() => void events.refetch()} />
       ) : events.data.events.length === 0 ? (

@@ -28,26 +28,37 @@ function Panel({
 }
 
 /** Shown while a query is in flight for the first time. */
-export function LoadingState({ label = "Loading" }: { label?: string }) {
+export function LoadingState({
+  label = "Loading",
+  className,
+}: {
+  label?: string;
+  className?: string;
+}) {
   return (
-    <Panel className="py-10">
-      <span className="loader-orbit loader-sm" aria-hidden="true">
-        <BrandMark className="loader-brand size-8 rounded-lg" />
-      </span>
-      <p role="status" className="mt-2 text-xs font-medium text-muted">
-        {label}
-      </p>
-      <div aria-hidden="true" className="mt-1 flex w-full max-w-[220px] flex-col items-center gap-2">
-        <Skeleton className="h-2 w-full rounded-full" />
-        <Skeleton className="h-2 w-4/5 rounded-full" style={{ animationDelay: "120ms" }} />
-        <Skeleton className="h-2 w-3/5 rounded-full" style={{ animationDelay: "240ms" }} />
+    <div
+      role="status"
+      aria-busy="true"
+      className={cn("state-enter flex flex-col gap-3", className)}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <Skeleton className="h-3 w-28" />
+        <span className="flex items-center gap-2 text-xs font-medium text-muted">
+          {label}
+          <span className="loading-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        </span>
       </div>
-      <span className="loading-dots text-accent" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </span>
-    </Panel>
+      <div aria-hidden="true" className="space-y-2.5">
+        <Skeleton className="h-2.5 w-full" />
+        <Skeleton className="h-2.5 w-11/12" />
+        <Skeleton className="h-2.5 w-4/5" />
+        <Skeleton className="h-2.5 w-3/5" />
+      </div>
+    </div>
   );
 }
 

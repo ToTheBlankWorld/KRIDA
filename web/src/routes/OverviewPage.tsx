@@ -18,7 +18,12 @@ import { SeverityBadge } from "../components/alerts/badges";
 import { Badge, Stat } from "../components/ui/badge";
 import { Card, CardHeader } from "../components/ui/panel";
 import { CountUp } from "../components/ui/count-up";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import {
+  OverviewSkeleton,
+  RowsSkeleton,
+  StationGridSkeleton,
+} from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { queryKeys } from "../app/query";
 import { api } from "../lib/api/client";
 import { formatRelative, plural } from "../lib/format";
@@ -40,6 +45,9 @@ const FLOOR_LEGEND = [
   { label: "Open alert", dot: "bg-warning" },
 ];
 
+const OVERVIEW_DESCRIPTION =
+  "Live state of this venue: how many PCs are reporting, what needs an operator, and what the agents have seen in the last day.";
+
 /** The venue at a glance: what is online, what is open, what just happened. */
 export function OverviewPage() {
   const overview = useQuery({ queryKey: queryKeys.overview, queryFn: api.overview });
@@ -56,7 +64,14 @@ export function OverviewPage() {
     queryFn: () => api.sessions({ state: "active", limit: 6 }),
   });
 
-  if (overview.isPending) return <LoadingState label="Reading the venue" />;
+  if (overview.isPending) {
+    return (
+      <>
+        <PageHeader title="Overview" description={OVERVIEW_DESCRIPTION} />
+        <OverviewSkeleton label="Reading the venue" />
+      </>
+    );
+  }
   if (overview.error !== null && overview.error !== undefined) {
     return <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />;
   }
@@ -109,10 +124,7 @@ export function OverviewPage() {
 
   return (
     <>
-      <PageHeader
-        title="Overview"
-        description="Live state of this venue: how many PCs are reporting, what needs an operator, and what the agents have seen in the last day."
-      />
+      <PageHeader title="Overview" description={OVERVIEW_DESCRIPTION} />
 
       <Card className="reveal reveal-delay-1 relative mb-5 overflow-hidden">
         <span className={cn("absolute inset-y-0 left-0 w-1", statusRail)} aria-hidden="true" />
@@ -275,7 +287,7 @@ export function OverviewPage() {
         />
         <div className="p-3 sm:p-4">
           {pcs.isPending ? (
-            <LoadingState label="Loading the floor" />
+            <StationGridSkeleton label="Loading the floor" />
           ) : pcs.error !== null && pcs.error !== undefined ? (
             <ErrorState error={pcs.error} />
           ) : fleet.length === 0 ? (
@@ -375,7 +387,7 @@ export function OverviewPage() {
           />
           <div className="p-2">
             {openAlerts.isPending ? (
-              <LoadingState label="Loading alerts" />
+              <RowsSkeleton label="Loading alerts" rows={4} />
             ) : openAlerts.error !== null && openAlerts.error !== undefined ? (
               <ErrorState error={openAlerts.error} />
             ) : alerts.length === 0 ? (
@@ -435,7 +447,7 @@ export function OverviewPage() {
           />
           <div className="p-2">
             {activeSessions.isPending ? (
-              <LoadingState label="Loading active sessions" />
+              <RowsSkeleton label="Loading active sessions" rows={3} />
             ) : activeSessions.error !== null && activeSessions.error !== undefined ? (
               <ErrorState error={activeSessions.error} />
             ) : sessions.length === 0 ? (

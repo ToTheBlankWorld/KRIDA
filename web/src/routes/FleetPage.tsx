@@ -6,7 +6,8 @@ import { PageHeader } from "../components/PageHeader";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/pagination";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { TableSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { queryKeys } from "../app/query";
@@ -120,7 +121,7 @@ export function FleetPage() {
       </FilterBar>
 
       {pcs.isPending ? (
-        <LoadingState label="Loading the fleet" />
+        <TableSkeleton label="Loading the fleet" rows={8} />
       ) : pcs.error !== null && pcs.error !== undefined ? (
         <ErrorState error={pcs.error} onRetry={() => void pcs.refetch()} />
       ) : pcs.data.pcs.length === 0 ? (

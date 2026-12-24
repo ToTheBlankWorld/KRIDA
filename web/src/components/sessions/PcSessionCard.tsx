@@ -10,6 +10,7 @@ import { formatDateTime } from "../../lib/format";
 import { sessionTiming } from "../../lib/session";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Skeleton } from "../ui/skeleton";
 import { Card, CardHeader } from "../ui/panel";
 import { EndSessionDialog } from "./EndSessionDialog";
 import { ExtendSessionDialog } from "./ExtendSessionDialog";
@@ -57,7 +58,14 @@ export function PcSessionCard({ pcId, pcName }: { pcId: string; pcName: string }
       />
       <div className="px-5 py-4">
         {sessions.isPending ? (
-          <p className="text-xs text-muted">Loading the session state…</p>
+          <div role="status" aria-busy="true" className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className="h-3 w-40" />
+              <Skeleton className="h-2.5 w-64 max-w-full" />
+            </div>
+            <Skeleton className="h-8 w-24 rounded-lg" />
+            <span className="sr-only">Loading the session state…</span>
+          </div>
         ) : sessions.error !== null && sessions.error !== undefined ? (
           <p className="text-xs text-muted">The session state could not be read.</p>
         ) : session === undefined ? (

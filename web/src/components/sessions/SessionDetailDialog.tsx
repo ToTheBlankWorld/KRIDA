@@ -122,7 +122,7 @@ export function SessionDetailDialog({
         <section>
           <h3 className="mb-2 text-sm font-semibold text-text">Equipment</h3>
           {detail.isPending ? (
-            <LoadingState label="Loading the desk check" />
+            <LoadingState label="Loading the desk check" className="px-1 py-2" />
           ) : detail.error !== null && detail.error !== undefined ? (
             <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
           ) : detail.data.equipment.length === 0 ? (

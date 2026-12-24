@@ -8,10 +8,10 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/pagination";
 import { FilterBar, DateInput, SearchInput } from "../components/ui/toolbar";
+import { TableSkeleton } from "../components/ui/loading-skeletons";
 import {
   EmptyState,
   ErrorState,
-  LoadingState,
   PermissionDenied,
 } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
@@ -119,7 +119,7 @@ export function AuditPage() {
           </FilterBar>
 
           {audit.isPending ? (
-            <LoadingState label="Loading the audit trail" />
+            <TableSkeleton label="Loading the audit trail" rows={10} />
           ) : audit.error !== null && audit.error !== undefined ? (
             <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />
           ) : audit.data.entries.length === 0 ? (

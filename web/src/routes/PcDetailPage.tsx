@@ -13,7 +13,8 @@ import { useAuth } from "../app/auth";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardHeader } from "../components/ui/panel";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { DetailSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { queryKeys } from "../app/query";
 import { api } from "../lib/api/client";
@@ -36,7 +37,7 @@ export function PcDetailPage() {
     enabled: id !== "",
   });
 
-  if (detail.isPending) return <LoadingState label="Loading the PC" />;
+  if (detail.isPending) return <DetailSkeleton label="Loading the PC" />;
   if (detail.error !== null && detail.error !== undefined) {
     return <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />;
   }

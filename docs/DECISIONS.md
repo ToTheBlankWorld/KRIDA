@@ -3348,7 +3348,7 @@ changed.
   `autoComplete="off"` on non-auth numeric fields. No visual regression to test-asserted
   strings, roles or focus behaviour.
 - **Budget decision.** The Webpack CommonJS runtime plus shadcn/Radix dependencies move the
-  measured tree to **243.2 KiB JS**, **13.9 KiB CSS** and **186.2 KiB entry** gzip. D-087's
+  measured tree to **244.8 KiB JS**, **14.1 KiB CSS** and **186.2 KiB entry** gzip. D-087's
   ceilings are therefore raised in `web/scripts/check-bundle.mjs` from 214 to 256 KiB JS and
   from 180 to 196 KiB entry; CSS stays at 20 KiB. `README.md`, D-091, `docs/PROJECT_STATUS.md`
   §47, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/TESTING_STRATEGY.md` and the
@@ -3364,7 +3364,7 @@ changed.
   `pnpm build` and `pnpm bundle:check` pass; axe-core 4.14.1 reports 0 violations on login,
   overview, alerts and settings in both themes; headless Chromium captures cover the migrated
   dark/light/mobile screens, settings switches, dialogs and account menu.
-- *Negative:* the documented JS ceiling moved by 42 KiB (measured 243.2 / 256, 12.8 KiB
+- *Negative:* the documented JS ceiling moved by 42 KiB (measured 244.8 / 256, 11.2 KiB
   headroom) and entry by 16 KiB (186.2 / 196, 9.8 KiB headroom) because Webpack and shadcn/Radix
   are larger than the Vite tree; Jest in-band runs take longer than Vitest did; React Router
   is one major behind latest for Jest compatibility; `docs/screenshots/` is still the
@@ -3376,3 +3376,63 @@ changed.
 - *Revisit if:* the owner wants a real Node.js production server instead of static serving,
   a future feature needs more JavaScript budget, or React Router can return to 8.x once the
   Jest/Node ESM path is settled.
+
+---
+
+## D-092: Data loading uses layout-matched skeleton screens
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-24)
+
+**Context.** The owner asked for skeleton loading. The dashboard already had a generic
+orbiting-brand `LoadingState` and a branded full-screen loader, but first-paint data loads
+showed a spinner-like block with three short lines that did not resemble the screen about
+to appear, so the layout jumped when data arrived. shadcn `Skeleton` was already present
+from D-091. No API contract, route permission, query, migration or server-side
+authorization changed.
+
+**Decision.**
+
+- Add `web/src/components/ui/loading-skeletons.tsx` with layout-matched, accessible
+  compositions built on shadcn `Skeleton`:
+  - `TableSkeleton` for the paged list screens (alerts, fleet, inventory, events, sessions
+    and audit): a header strip, readable row placeholders with varied line widths and a
+    footer carrying the visible status label and pagination placeholders.
+  - `OverviewSkeleton` shaped like the real overview (status board, six-cell metric strip,
+    venue-floor station grid and the two lower panels), with the visible
+    "Reading the venue" status label.
+  - `StationGridSkeleton` and `RowsSkeleton` for the overview's card-level floor, alert
+    and active-session loads.
+  - `DetailSkeleton` for alert detail and PC detail: back link, title block, main/side
+    panels and lower evidence panel.
+  - Every composition uses `role="status"` with `aria-busy="true"` and keeps the existing
+    visible loading labels (`Loading alerts`, `Loading the alert`, `Loading the PC`,
+    `Loading the inventory`, etc.) so assistive technology and the existing e2e harness
+    see the same status strings.
+- Rewrite `LoadingState` in `states.tsx` as a compact skeleton block (header skeleton,
+  visible label with bouncing dots, four skeleton lines) with an optional `className` for
+  direct-in-card placements such as `HealthCard` and `SessionDetailDialog`; it stays the
+  loading state for settings, administration and other embedded panels. Convert the PC
+  page session card's pending text to skeleton lines too.
+- Keep the branded `FullScreenLoader` for the initial session check and lazy route chunks
+  (boot-time chrome, not data loading). The existing `.skeleton` shimmer animation is
+  suppressed by the global `prefers-reduced-motion` rule; no new animation or dependency
+  was added.
+
+**Consequences.**
+
+- *Positive:* every data-loading screen now has a skeleton that approximates its final
+  layout in both dark and light themes, the overview first load keeps its page header
+  visible and shows a structured skeleton instead of a spinner, and status labels remain
+  announced. Web gate passes: typecheck, lint, 17 files / 163 tests, build and bundle check
+  at **244.8 KiB JS** / 256, **14.1 KiB CSS** / 20, **186.2 KiB entry** / 196. Delayed-API
+  headless Chromium captures verified the overview, alerts table and alert detail
+  skeleton states in dark and light, then confirmed the settled screens unchanged;
+  axe-core 4.14.1 reported 0 violations on login, overview, alerts and settings in both
+  themes. No Rust source changed.
+- *Negative:* the skeleton library adds ~1.6 KiB JS and ~0.2 KiB gzip CSS (still 11.2 KiB
+  and 5.9 KiB below the reviewed ceilings); `docs/screenshots/` remains the pre-refresh
+  gallery; Firefox/WebKit and NVDA/TalkBack remain **Not tested**.
+- *Neutral:* `FullScreenLoader` is intentionally retained for session/route boot; loading
+  labels stay English strings matching the rest of the console.
+- *Revisit if:* the owner wants skeletons for a future screen or the loading copy/locale
+  changes.

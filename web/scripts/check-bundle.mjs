@@ -34,7 +34,7 @@ const KIB = 1024;
 // station grid add ~2.1 KiB gzip JS (measured JS 211.6, CSS 11.9, entry 167.7).
 // D-091 replaces Vite/Vitest with a Node.js Webpack + Jest toolchain and adopts
 // shadcn/ui primitives. Webpack's CommonJS runtime and the shadcn/Radix dependencies
-// move the measured tree to JS 243.2 KiB / entry 186.2 KiB / CSS 13.9 KiB, so the
+// move the measured tree to JS 244.8 KiB / entry 186.2 KiB / CSS 14.1 KiB, so the
 // reviewed ceilings move 214 -> 256 KiB JS and 180 -> 196 KiB entry; CSS stays 20 KiB.
 const BUDGET = {
   js: 256,

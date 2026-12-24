@@ -13,7 +13,8 @@ import { formatDateTime, formatRelative } from "../lib/format";
 import { Button } from "../components/ui/button";
 import { Card, CardHeader } from "../components/ui/panel";
 import { Dialog } from "../components/ui/app-dialog";
-import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
+import { DetailSkeleton } from "../components/ui/loading-skeletons";
+import { EmptyState, ErrorState } from "../components/ui/states";
 
 type Action = "acknowledge" | "resolve";
 
@@ -51,7 +52,7 @@ export function AlertDetailPage() {
     },
   });
 
-  if (detail.isPending) return <LoadingState label="Loading the alert" />;
+  if (detail.isPending) return <DetailSkeleton label="Loading the alert" />;
   if (detail.error !== null && detail.error !== undefined) {
     return <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />;
   }
