@@ -1,15 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { queryKeys } from "../../app/query";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type { AlertRule, Severity } from "../../lib/api/schemas";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 import { Select } from "../ui/toolbar";
+import { Switch } from "../ui/switch";
 
 const SEVERITIES: ReadonlyArray<{ value: Severity; label: string }> = [
   { value: "info", label: "Info" },
@@ -42,6 +43,7 @@ export function RuleDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  const switchId = useId();
   const [severity, setSeverity] = useState<Severity>(rule.severity);
   const [sessionSeverity, setSessionSeverity] = useState<Severity>(rule.session_severity);
   const [verification, setVerification] = useState(String(rule.verification_secs));
@@ -162,6 +164,7 @@ export function RuleDialog({
               value={verification}
               onChange={(event) => setVerification(event.target.value)}
               inputMode="numeric"
+              autoComplete="off"
               invalid={verificationSecs === null}
             />
           )}
@@ -179,27 +182,31 @@ export function RuleDialog({
               value={cooldown}
               onChange={(event) => setCooldown(event.target.value)}
               inputMode="numeric"
+              autoComplete="off"
               invalid={cooldownSecs === null}
             />
           )}
         </Field>
 
-        <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-bg/40 px-3.5 py-3">
           <div>
-            <p className="text-sm text-text">Enabled</p>
-            <p className="text-xs text-muted">
+            <label htmlFor={switchId} className="text-sm font-medium text-text">
+              Enabled
+            </label>
+            <p className="mt-0.5 text-xs text-muted">
               A disabled rule raises nothing; existing alerts are unaffected.
             </p>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant={enabled ? "secondary" : "ghost"}
-            aria-pressed={enabled}
-            onClick={() => setEnabled((current) => !current)}
-          >
-            {enabled ? "Enabled" : "Disabled"}
-          </Button>
+          <div className="flex items-center gap-2.5">
+            <span
+              className={
+                enabled ? "text-xs font-semibold text-accent" : "text-xs font-semibold text-muted"
+              }
+            >
+              {enabled ? "Enabled" : "Off"}
+            </span>
+            <Switch id={switchId} checked={enabled} onCheckedChange={setEnabled} />
+          </div>
         </div>
 
         {error !== null && (

@@ -5,9 +5,12 @@
     "useDefineForClassFields": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
-    "skipLibCheck": true,
-
     "moduleResolution": "bundler",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "skipLibCheck": true,
     "allowImportingTsExtensions": false,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
@@ -23,7 +26,7 @@
     "noImplicitOverride": true,
     "forceConsistentCasingInFileNames": true,
 
-    "types": ["vite/client"]
+    "types": ["node", "jest"]
   },
   "include": ["src"]
 }

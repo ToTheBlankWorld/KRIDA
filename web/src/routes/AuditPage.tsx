@@ -14,7 +14,7 @@ import {
   LoadingState,
   PermissionDenied,
 } from "../components/ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { api, auditExportPath } from "../lib/api/client";
 import type { AuditFilters } from "../lib/api/client";
 import { dayBounds } from "../lib/dateRange";

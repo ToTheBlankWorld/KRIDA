@@ -16,7 +16,7 @@ import { Link } from "react-router";
 import { PageHeader } from "../components/PageHeader";
 import { SeverityBadge } from "../components/alerts/badges";
 import { Badge, Stat } from "../components/ui/badge";
-import { Card, CardHeader } from "../components/ui/card";
+import { Card, CardHeader } from "../components/ui/panel";
 import { CountUp } from "../components/ui/count-up";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { queryKeys } from "../app/query";
@@ -141,7 +141,7 @@ export function OverviewPage() {
                     ? "Needs review"
                     : "All clear"}
               </span>
-              <h2 className="type-display mt-3 text-[28px] text-text sm:text-[34px]">
+              <h2 className="type-display mt-3 text-balance text-[28px] text-text sm:text-[34px]">
                 {status.title}
               </h2>
               <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-muted">

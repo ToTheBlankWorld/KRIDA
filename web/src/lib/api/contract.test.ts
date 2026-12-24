@@ -1,4 +1,3 @@
-import { describe, expect, it, vi } from "vitest";
 
 import {
   api,
@@ -7,6 +6,7 @@ import {
   inventoryExportPath,
   inventoryTemplatePath,
 } from "./client";
+import { stubGlobal, unstubAllGlobals } from "../../test/globals";
 
 /**
  * Wire-contract check.
@@ -175,7 +175,7 @@ const CALLS: Call[] = [
 describe("api wire contract", () => {
   for (const call of CALLS) {
     it(`${call.name} calls ${call.method} ${call.path}`, async () => {
-      const fetchMock = vi.fn(() =>
+      const fetchMock = jest.fn(() =>
         Promise.resolve(
           new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
             status: 401,
@@ -183,7 +183,7 @@ describe("api wire contract", () => {
           }),
         ),
       );
-      vi.stubGlobal("fetch", fetchMock);
+      stubGlobal("fetch", fetchMock);
 
       // The 401 is expected; this test is about the address, not the answer.
       await call.run().catch(() => undefined);
@@ -193,12 +193,12 @@ describe("api wire contract", () => {
       expect(url.pathname).toBe(call.path);
       expect(init.method ?? "GET").toBe(call.method);
 
-      vi.unstubAllGlobals();
+      unstubAllGlobals();
     });
   }
 
   it("sends the audit limit as a query parameter", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = jest.fn(() =>
       Promise.resolve(
         new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
           status: 401,
@@ -206,17 +206,17 @@ describe("api wire contract", () => {
         }),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubGlobal("fetch", fetchMock);
 
     await api.audit({ limit: 25 }).catch(() => undefined);
     const [input] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(new URL(input, "http://venue.local").search).toBe("?limit=25");
 
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   });
 
   it("filters event history by free text and by range code", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = jest.fn(() =>
       Promise.resolve(
         new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
           status: 401,
@@ -224,7 +224,7 @@ describe("api wire contract", () => {
         }),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubGlobal("fetch", fetchMock);
 
     await api.events({ q: "keyboard", pcId: ID }).catch(() => undefined);
     await api.hostHealth(ID, "7d").catch(() => undefined);
@@ -237,7 +237,7 @@ describe("api wire contract", () => {
     expect(urls[0]?.searchParams.get("pc_id")).toBe(ID);
     expect(urls[1]?.searchParams.get("range")).toBe("7d");
 
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   });
 
   /**
@@ -302,7 +302,7 @@ describe("api wire contract", () => {
    * sending `status=all` would turn "no filter" into an error page.
    */
   it("drops the all sentinel and keeps the real filters", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = jest.fn(() =>
       Promise.resolve(
         new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
           status: 401,
@@ -310,7 +310,7 @@ describe("api wire contract", () => {
         }),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubGlobal("fetch", fetchMock);
 
     await api
       .pcs({ q: " alpha ", status: "all", sort: "last_seen", dir: "desc", limit: 25, offset: 50 })
@@ -324,11 +324,11 @@ describe("api wire contract", () => {
     expect(url.searchParams.get("limit")).toBe("25");
     expect(url.searchParams.get("offset")).toBe("50");
 
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   });
 
   it("sends the attention filter only when it is on", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = jest.fn(() =>
       Promise.resolve(
         new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), {
           status: 401,
@@ -336,7 +336,7 @@ describe("api wire contract", () => {
         }),
       ),
     );
-    vi.stubGlobal("fetch", fetchMock);
+    stubGlobal("fetch", fetchMock);
 
     await api.inventory({ attention: true }).catch(() => undefined);
     await api.inventory({ attention: false }).catch(() => undefined);
@@ -348,6 +348,6 @@ describe("api wire contract", () => {
     expect(urls[0]?.searchParams.get("attention")).toBe("true");
     expect(urls[1]?.searchParams.has("attention")).toBe(false);
 
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   });
 });

@@ -135,10 +135,25 @@
   --krida-focus: #0b5fd0;
 }
 
+html {
+  scroll-padding-top: 4.5rem;
+  -webkit-tap-highlight-color: transparent;
+}
+
 html,
 body,
 #root {
   height: 100%;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[role="button"],
+[role="switch"] {
+  touch-action: manipulation;
 }
 
 body {
@@ -847,6 +862,12 @@ body {
 
   .drawer-panel {
     animation: drawer-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    overscroll-behavior: contain;
+  }
+
+  .dialog-content,
+  .menu-content {
+    overscroll-behavior: contain;
   }
 
   /* A thin indeterminate bar above the content while any query is in flight. */

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { stubGlobal, unstubAllGlobals } from "../../test/globals";
 import { api, ApiRequestError, onUnauthorized } from "./client";
 
 function respond(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -9,9 +9,9 @@ function respond(status: number, body: unknown, headers: Record<string, string> 
   });
 }
 
-function stubFetch(handler: () => Response | Promise<Response>): ReturnType<typeof vi.fn> {
-  const fetchMock = vi.fn(handler);
-  vi.stubGlobal("fetch", fetchMock);
+function stubFetch(handler: () => Response | Promise<Response>): ReturnType<typeof jest.fn> {
+  const fetchMock = jest.fn(handler);
+  stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
@@ -26,7 +26,7 @@ const SESSION = {
 };
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 describe("api client", () => {
@@ -48,7 +48,7 @@ describe("api client", () => {
 
   it("reports a lost session once and keeps the server's message", async () => {
     stubFetch(() => respond(401, { code: "unauthorized", message: "Sign in." }));
-    const listener = vi.fn();
+    const listener = jest.fn();
     const unsubscribe = onUnauthorized(listener);
 
     const error = await api.overview().catch((caught: unknown) => caught);
@@ -64,7 +64,7 @@ describe("api client", () => {
 
   it("does not signal a lost session for the login request itself", async () => {
     stubFetch(() => respond(401, { code: "invalid_credentials", message: "Invalid." }));
-    const listener = vi.fn();
+    const listener = jest.fn();
     const unsubscribe = onUnauthorized(listener);
 
     await expect(api.login("a@b.c", "wrong")).rejects.toBeInstanceOf(ApiRequestError);

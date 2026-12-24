@@ -1,4 +1,3 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BACKOFF_BASE_MS, LiveClient } from "./client";
 import type { LiveClientOptions, LiveState, WebSocketLike } from "./client";
@@ -53,7 +52,7 @@ function harness(overrides: Partial<LiveClientOptions> = {}) {
   const states: LiveState[] = [];
   const messages: unknown[] = [];
   let issued = 0;
-  const ticket = vi.fn(() => Promise.resolve({ ticket: `ticket-${issued++}` }));
+  const ticket = jest.fn(() => Promise.resolve({ ticket: `ticket-${issued++}` }));
   const client = new LiveClient({
     ticket,
     url: (value) => `ws://test/api/v1/ws?ticket=${value}`,
@@ -68,18 +67,18 @@ function harness(overrides: Partial<LiveClientOptions> = {}) {
 
 beforeEach(() => {
   FakeSocket.instances = [];
-  vi.useFakeTimers();
+  jest.useFakeTimers();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  jest.useRealTimers();
 });
 
 describe("live client", () => {
   it("opens with a ticket and delivers a typed message", async () => {
     const { client, states, messages } = harness();
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
 
     expect(FakeSocket.instances).toHaveLength(1);
     expect(FakeSocket.instances[0]?.url).toBe("ws://test/api/v1/ws?ticket=ticket-0");
@@ -97,7 +96,7 @@ describe("live client", () => {
   it("ignores a message it does not understand instead of closing", async () => {
     const { client, states, messages } = harness();
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     const socket = FakeSocket.instances[0];
     socket?.open();
 
@@ -117,13 +116,13 @@ describe("live client", () => {
   it("reconnects with a fresh single-use ticket after a drop", async () => {
     const { client, states, ticket } = harness();
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     FakeSocket.instances[0]?.open();
 
     FakeSocket.instances[0]?.drop();
     expect(states).toContain("reconnecting");
 
-    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
+    await jest.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
     expect(ticket).toHaveBeenCalledTimes(2);
     expect(FakeSocket.instances).toHaveLength(2);
     expect(FakeSocket.instances[1]?.url).toBe("ws://test/api/v1/ws?ticket=ticket-1");
@@ -134,11 +133,11 @@ describe("live client", () => {
   it("gets a fresh ticket when a handshake drops before the socket opens", async () => {
     const { client, ticket } = harness();
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
 
     // The server closes or refuses the handshake after redeeming the ticket.
     FakeSocket.instances[0]?.drop();
-    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
+    await jest.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
 
     expect(ticket).toHaveBeenCalledTimes(2);
     expect(FakeSocket.instances).toHaveLength(2);
@@ -154,7 +153,7 @@ describe("live client", () => {
       resolve: (value: { ticket: string }) => void;
       reject: (error: unknown) => void;
     }> = [];
-    const ticket = vi.fn(
+    const ticket = jest.fn(
       () =>
         new Promise<{ ticket: string }>((resolve, reject) => {
           pending.push({ resolve, reject });
@@ -170,11 +169,11 @@ describe("live client", () => {
     // The abandoned attempt resolves after the restart and must not open a
     // second socket beside the one the new start will create.
     pending[0]?.resolve({ ticket: "stale-ticket" });
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     expect(FakeSocket.instances).toHaveLength(0);
 
     pending[1]?.resolve({ ticket: "live-ticket" });
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     expect(FakeSocket.instances).toHaveLength(1);
     expect(FakeSocket.instances[0]?.url).toBe(
       "ws://test/api/v1/ws?ticket=live-ticket",
@@ -190,27 +189,27 @@ describe("live client", () => {
       resolve: (value: { ticket: string }) => void;
       reject: (error: unknown) => void;
     }> = [];
-    const ticket = vi.fn(
+    const ticket = jest.fn(
       () =>
         new Promise<{ ticket: string }>((resolve, reject) => {
           pending.push({ resolve, reject });
         }),
     );
-    const onTransportError = vi.fn();
+    const onTransportError = jest.fn();
     const { client } = harness({ ticket, onTransportError });
 
     client.start();
     client.stop();
     client.start();
     pending[0]?.reject(new Error("stale failure"));
-    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS * 4);
+    await jest.advanceTimersByTimeAsync(BACKOFF_BASE_MS * 4);
 
     expect(onTransportError).not.toHaveBeenCalled();
     expect(ticket).toHaveBeenCalledTimes(2);
     expect(FakeSocket.instances).toHaveLength(0);
 
     pending[1]?.resolve({ ticket: "live-ticket" });
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     expect(FakeSocket.instances).toHaveLength(1);
     expect(FakeSocket.instances[0]?.url).toBe(
       "ws://test/api/v1/ws?ticket=live-ticket",
@@ -219,7 +218,7 @@ describe("live client", () => {
   });
 
   it("backs off further on each successive failure", async () => {
-    const ticket = vi.fn(() => Promise.reject(new Error("no session")));
+    const ticket = jest.fn(() => Promise.reject(new Error("no session")));
     const client = new LiveClient({
       ticket,
       url: (value) => `ws://test/?ticket=${value}`,
@@ -230,17 +229,17 @@ describe("live client", () => {
     });
 
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     expect(ticket).toHaveBeenCalledTimes(1);
 
     // First retry is the base delay, the second is twice that, not a tight loop.
-    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS - 1);
+    await jest.advanceTimersByTimeAsync(BACKOFF_BASE_MS - 1);
     expect(ticket).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
+    await jest.advanceTimersByTimeAsync(1);
     expect(ticket).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS * 2 - 1);
+    await jest.advanceTimersByTimeAsync(BACKOFF_BASE_MS * 2 - 1);
     expect(ticket).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1);
+    await jest.advanceTimersByTimeAsync(1);
     expect(ticket).toHaveBeenCalledTimes(3);
 
     client.stop();
@@ -249,18 +248,18 @@ describe("live client", () => {
   it("does not reconnect after stop", async () => {
     const { client, ticket } = harness();
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     FakeSocket.instances[0]?.open();
     client.stop();
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    await jest.advanceTimersByTimeAsync(60_000);
     expect(ticket).toHaveBeenCalledTimes(1);
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
   it("keeps trying when the browser refuses to open the socket", async () => {
     const states: LiveState[] = [];
-    const ticket = vi.fn(() => Promise.resolve({ ticket: "t" }));
+    const ticket = jest.fn(() => Promise.resolve({ ticket: "t" }));
     const client = new LiveClient({
       ticket,
       url: () => "ws://test/",
@@ -273,10 +272,10 @@ describe("live client", () => {
     });
 
     client.start();
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
     expect(states).toContain("reconnecting");
 
-    await vi.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
+    await jest.advanceTimersByTimeAsync(BACKOFF_BASE_MS);
     expect(ticket).toHaveBeenCalledTimes(2);
 
     client.stop();

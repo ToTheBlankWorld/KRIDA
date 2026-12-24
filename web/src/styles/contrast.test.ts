@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
 
-import CSS from "../styles/index.css?raw";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const CSS = readFileSync(resolve(__dirname, "index.css"), "utf8");
 
 /**
  * Contrast check for both themes.
@@ -80,18 +82,14 @@ for (const [theme, palette] of [
     for (const [foreground, background] of TEXT_PAIRS) {
       it(`${foreground} on ${background} meets AA for text`, () => {
         const ratio = contrast(token(palette, foreground), token(palette, background));
-        expect(ratio, `${foreground} on ${background} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(
-          4.5,
-        );
+        expect(ratio).toBeGreaterThanOrEqual(4.5);
       });
     }
 
     for (const [foreground, background] of UI_PAIRS) {
       it(`${foreground} on ${background} meets AA for non-text`, () => {
         const ratio = contrast(token(palette, foreground), token(palette, background));
-        expect(ratio, `${foreground} on ${background} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(
-          3,
-        );
+        expect(ratio).toBeGreaterThanOrEqual(3);
       });
     }
   });

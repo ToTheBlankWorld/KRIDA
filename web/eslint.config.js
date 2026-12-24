@@ -12,7 +12,7 @@ export default tseslint.config(
       js.configs.recommended,
       ...tseslint.configs.recommendedTypeChecked,
       reactHooks.configs.flat.recommended,
-      reactRefresh.configs.vite,
+      reactRefresh.configs.recommended,
     ],
     languageOptions: {
       ecmaVersion: 2022,
@@ -42,13 +42,24 @@ export default tseslint.config(
         "error",
         {
           allowConstantExport: true,
-          allowExportNames: ["useAuth", "useLive", "useTheme", "socketUrl", "breadcrumbs"],
+          allowExportNames: [
+            "useAuth",
+            "useLive",
+            "useTheme",
+            "socketUrl",
+            "breadcrumbs",
+            "buttonVariants",
+            "badgeVariants",
+          ],
         },
       ],
     },
   },
   {
     files: ["**/*.test.{ts,tsx}", "src/test/**/*.{ts,tsx}"],
+    languageOptions: {
+      globals: globals.jest,
+    },
     rules: {
       // Tests may reach for a cast when proving a malformed payload is rejected.
       "@typescript-eslint/no-unsafe-assignment": "off",
@@ -57,7 +68,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.{js,mjs}"],
+    files: ["**/*.{js,mjs,cjs}"],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 2023,

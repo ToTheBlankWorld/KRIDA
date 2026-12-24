@@ -9,7 +9,7 @@ import type { HealthRange } from "../../lib/api/schemas";
 import { formatDateTime } from "../../lib/format";
 import { HEALTH_METRICS, segments, summary } from "../../lib/healthChart";
 import type { HealthMetric } from "../../lib/healthChart";
-import { Card, CardHeader } from "../ui/card";
+import { Card, CardHeader } from "../ui/panel";
 import { EmptyState, ErrorState, LoadingState } from "../ui/states";
 import { Select } from "../ui/toolbar";
 

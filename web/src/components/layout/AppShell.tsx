@@ -34,7 +34,7 @@ import { ChangePasswordDialog } from "../administration/ChangePasswordDialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../ui/menu";
-import { Tooltip } from "../ui/tooltip";
+import { Tooltip } from "../ui/app-tooltip";
 
 interface NavEntry {
   to: string;

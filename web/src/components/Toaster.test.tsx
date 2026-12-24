@@ -1,6 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
 
 import { dismissAllToasts, toast } from "../lib/toast";
 import { Toaster } from "./Toaster";

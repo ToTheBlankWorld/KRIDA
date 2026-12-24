@@ -1,25 +1,24 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "../../app/query";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type * as ApiClient from "../../lib/api/client";
 import { ImportDialog } from "./ImportDialog";
 
-vi.mock("../../lib/api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof ApiClient>();
+jest.mock("../../lib/api/client", () => {
+  const actual = jest.requireActual<typeof ApiClient>("../../lib/api/client");
   return {
     ...actual,
     api: {
       ...actual.api,
-      importInventory: vi.fn(),
+      importInventory: jest.fn(),
     },
   };
 });
 
-function renderDialog(onOpenChange = vi.fn()) {
+function renderDialog(onOpenChange = jest.fn()) {
   render(
     <QueryClientProvider client={createQueryClient()}>
       <ImportDialog onOpenChange={onOpenChange} />
@@ -29,8 +28,8 @@ function renderDialog(onOpenChange = vi.fn()) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  vi.mocked(api.importInventory).mockResolvedValue({
+  jest.clearAllMocks();
+  jest.mocked(api.importInventory).mockResolvedValue({
     imported: 2,
     assigned: 1,
     with_serial: 2,
@@ -62,7 +61,7 @@ describe("ImportDialog", () => {
   });
 
   it("keeps the dialog open and shows the server's row error", async () => {
-    vi.mocked(api.importInventory).mockRejectedValue(
+    jest.mocked(api.importInventory).mockRejectedValue(
       new ApiRequestError(
         400,
         "invalid_import",

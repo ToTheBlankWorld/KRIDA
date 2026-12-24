@@ -1,7 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "../../app/query";
 import { api } from "../../lib/api/client";
@@ -9,13 +8,13 @@ import type * as ApiClient from "../../lib/api/client";
 import type { AlertRule } from "../../lib/api/schemas";
 import { RuleDialog } from "./RuleDialog";
 
-vi.mock("../../lib/api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof ApiClient>();
+jest.mock("../../lib/api/client", () => {
+  const actual = jest.requireActual<typeof ApiClient>("../../lib/api/client");
   return {
     ...actual,
     api: {
       ...actual.api,
-      updateAlertRule: vi.fn(),
+      updateAlertRule: jest.fn(),
     },
   };
 });
@@ -34,8 +33,8 @@ const RULE: AlertRule = {
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  vi.mocked(api.updateAlertRule).mockResolvedValue({
+  jest.clearAllMocks();
+  jest.mocked(api.updateAlertRule).mockResolvedValue({
     ...RULE,
     severity: "info",
     session_severity: "warning",
@@ -45,7 +44,7 @@ beforeEach(() => {
 describe("RuleDialog", () => {
   it("shows both severity contexts and saves the operator's changes", async () => {
     const user = userEvent.setup();
-    const onOpenChange = vi.fn();
+    const onOpenChange = jest.fn();
     render(
       <QueryClientProvider client={createQueryClient()}>
         <RuleDialog rule={RULE} onOpenChange={onOpenChange} />

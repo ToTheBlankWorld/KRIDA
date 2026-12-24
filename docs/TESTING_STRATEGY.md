@@ -770,9 +770,9 @@ rather than averaging per-agent percentiles; failed calls remain counted in `fai
 | Packaging / deployment (Windows, manual) | `scripts/package/build-agent-msi.ps1`, `scripts/package/test-agent-msi.ps1`, `scripts/deploy/test-server-deployment.ps1`, `scripts/deploy/verify-ports.ps1`, backup/restore scripts | outside `cargo test`; require elevation and a clean host; run manually on the reference Windows host (Stage 13 evidence in `PROJECT_STATUS.md` §15) |
 | Frontend typecheck | `pnpm typecheck` | from S07 — **implemented** |
 | Frontend lint | `pnpm lint` | from S07 — **implemented** |
-| Frontend unit tests | `pnpm test` (Vitest + Testing Library) | from S07 — **implemented** |
-| Frontend build | `pnpm build` | from S07 — **implemented** |
-| Bundle budget | `pnpm bundle:check` | from S07 — **implemented**, fails above 210 KiB JS / 20 KiB CSS / 180 KiB entry, gzipped (the JS ceiling was raised from 200 KiB at Stage 10, `web/scripts/check-bundle.mjs`) |
+| Frontend unit tests | `pnpm test` (Jest 30 + SWC + Testing Library) | from S07 — **implemented**; toolchain migrated from Vitest by D-091 |
+| Frontend build | `pnpm build` (Webpack 5 production) | from S07 — **implemented**; toolchain migrated from Vite by D-091 |
+| Bundle budget | `pnpm bundle:check` | from S07 — **implemented**, fails above 256 KiB JS / 20 KiB CSS / 196 KiB entry, gzipped (ceilings raised for the Webpack + shadcn/ui toolchain in D-091, `web/scripts/check-bundle.mjs`) |
 | Integration DB | `KRIDA_TEST_DATABASE_URL` set, `integration` feature enabled, PostgreSQL service container | from S04 — **implemented**, and the suite silently skips without the variable |
 
 Windows and Linux runners both execute the portable crates. The full workspace runs on Windows, because that is the product target and a Linux-only signal is not evidence about Windows.

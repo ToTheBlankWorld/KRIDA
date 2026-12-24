@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, Timer, Wrench } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
@@ -9,11 +9,12 @@ import { RuleDialog } from "../components/settings/RuleDialog";
 import { SeverityBadge } from "../components/alerts/badges";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Card, CardHeader } from "../components/ui/card";
+import { Card, CardHeader } from "../components/ui/panel";
 import { Field } from "../components/ui/field";
 import { Input } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { Switch } from "../components/ui/switch";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { api, ApiRequestError } from "../lib/api/client";
 import type { AlertRule, VenuePolicy } from "../lib/api/schemas";
 import { formatDateTime, formatSeconds, humanise } from "../lib/format";
@@ -195,6 +196,7 @@ function PolicyForm({
   canEdit: boolean;
 }) {
   const queryClient = useQueryClient();
+  const switchId = useId();
   const [enabled, setEnabled] = useState(policy.enabled);
   const [warning, setWarning] = useState(String(policy.warning_after_minutes));
   const [grace, setGrace] = useState(String(policy.grace_minutes));
@@ -242,28 +244,42 @@ function PolicyForm({
         }
       }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-border px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-bg/40 px-4 py-3">
         <div className="flex gap-2.5">
-          <Timer className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
+          <span
+            className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-surface text-muted"
+            aria-hidden="true"
+          >
+            <Timer className="size-3.5" />
+          </span>
           <div>
-            <p className="text-sm text-text">Watch sessions whose PC stops reporting</p>
-            <p className="text-xs text-muted">
+            <label htmlFor={switchId} className="text-sm font-medium text-text">
+              Watch sessions whose PC stops reporting
+            </label>
+            <p className="mt-0.5 text-xs text-muted">
               {enabled
                 ? "A warning is raised first, and a critical alert if the silence continues."
                 : "Off. Silence from a rented machine raises nothing."}
             </p>
           </div>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant={enabled ? "secondary" : "ghost"}
-          aria-pressed={enabled}
-          disabled={!canEdit}
-          onClick={() => setEnabled((current) => !current)}
-        >
-          {enabled ? "Enabled" : "Disabled"}
-        </Button>
+        <div className="flex items-center gap-2.5">
+          <span
+            className={
+              enabled
+                ? "text-xs font-semibold text-accent"
+                : "text-xs font-semibold text-muted"
+            }
+          >
+            {enabled ? "Enabled" : "Off"}
+          </span>
+          <Switch
+            id={switchId}
+            checked={enabled}
+            disabled={!canEdit}
+            onCheckedChange={setEnabled}
+          />
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -279,6 +295,7 @@ function PolicyForm({
               value={warning}
               onChange={(event) => setWarning(event.target.value)}
               inputMode="numeric"
+              autoComplete="off"
               disabled={!canEdit}
               invalid={warningMinutes === null}
             />
@@ -297,6 +314,7 @@ function PolicyForm({
               value={grace}
               onChange={(event) => setGrace(event.target.value)}
               inputMode="numeric"
+              autoComplete="off"
               disabled={!canEdit}
               invalid={graceMinutes === null}
             />

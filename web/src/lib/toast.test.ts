@@ -1,4 +1,3 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   dismissAllToasts,
@@ -19,13 +18,13 @@ import {
  * drives the clock explicitly, so none of them sleeps.
  */
 beforeEach(() => {
-  vi.useFakeTimers();
+  jest.useFakeTimers();
   dismissAllToasts();
 });
 
 afterEach(() => {
   dismissAllToasts();
-  vi.useRealTimers();
+  jest.useRealTimers();
 });
 
 describe("the toast store", () => {
@@ -50,15 +49,15 @@ describe("the toast store", () => {
 
   it("dismisses a confirmation after five seconds and an error after nine", () => {
     toast.success("saved");
-    vi.advanceTimersByTime(4_999);
+    jest.advanceTimersByTime(4_999);
     expect(getToasts()).toHaveLength(1);
-    vi.advanceTimersByTime(1);
+    jest.advanceTimersByTime(1);
     expect(getToasts()).toHaveLength(0);
 
     toast.error("failed");
-    vi.advanceTimersByTime(5_000);
+    jest.advanceTimersByTime(5_000);
     expect(getToasts()).toHaveLength(1);
-    vi.advanceTimersByTime(4_000);
+    jest.advanceTimersByTime(4_000);
     expect(getToasts()).toHaveLength(0);
   });
 
@@ -67,11 +66,11 @@ describe("the toast store", () => {
     expect(id).not.toBeNull();
 
     pauseToast(id as number);
-    vi.advanceTimersByTime(60_000);
+    jest.advanceTimersByTime(60_000);
     expect(getToasts()).toHaveLength(1);
 
     resumeToast(id as number);
-    vi.advanceTimersByTime(5_000);
+    jest.advanceTimersByTime(5_000);
     expect(getToasts()).toHaveLength(0);
   });
 
@@ -87,7 +86,7 @@ describe("the toast store", () => {
   });
 
   it("tells subscribers about a change until they unsubscribe", () => {
-    const listener = vi.fn();
+    const listener = jest.fn();
     const unsubscribe = subscribe(listener);
 
     toast.info("one");
@@ -104,7 +103,7 @@ describe("the toast store", () => {
     dismissAllToasts();
 
     expect(getToasts()).toHaveLength(0);
-    vi.advanceTimersByTime(60_000);
+    jest.advanceTimersByTime(60_000);
     expect(getToasts()).toHaveLength(0);
   });
 });

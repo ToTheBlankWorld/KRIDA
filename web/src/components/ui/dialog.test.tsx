@@ -1,9 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
 
-import { Dialog } from "./dialog";
+import { Dialog } from "./app-dialog";
 
 /**
  * A dialog opened from controlled state, without a `Dialog.Trigger`.

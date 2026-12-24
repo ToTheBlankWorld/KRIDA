@@ -1,6 +1,8 @@
-import type { ComponentProps, ReactNode } from "react";
+import type * as React from "react";
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "cn";
+import { Slot } from "radix-ui";
 
-import { cn } from "../../lib/cn";
 import { CountUp } from "./count-up";
 
 export type BadgeTone =
@@ -11,43 +13,61 @@ export type BadgeTone =
   | "info"
   | "success";
 
-const TONES: Record<BadgeTone, string> = {
-  neutral: "bg-surface-2 text-muted border-border",
-  accent: "bg-accent-soft text-accent border-accent/25",
-  critical: "bg-critical-soft text-critical border-critical/30",
-  warning: "bg-warning-soft text-warning border-warning/30",
-  info: "bg-info-soft text-info border-info/30",
-  success: "bg-success-soft text-success border-success/30",
-};
-
-interface BadgeProps extends ComponentProps<"span"> {
-  tone?: BadgeTone;
-  /** Draws a small status dot before the content. */
-  dot?: boolean;
-}
-
 /**
- * A small status label.
+ * shadcn/ui Badge, with KRIDA's semantic status tones.
  *
  * Tone is never the only signal: the text itself carries the meaning, so the
  * badge survives a monochrome display, a screenshot pasted into a ticket, and
  * a form of colour blindness that collapses the palette.
  */
-export function Badge({ tone = "neutral", dot = false, className, children, ...props }: BadgeProps) {
+const badgeVariants = cva(
+  "group/badge inline-flex w-fit shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&>svg]:pointer-events-none [&>svg]:size-3",
+  {
+    variants: {
+      tone: {
+        neutral: "border-border bg-surface-2 text-muted",
+        accent: "border-accent/25 bg-accent-soft text-accent",
+        critical: "border-critical/30 bg-critical-soft text-critical",
+        warning: "border-warning/30 bg-warning-soft text-warning",
+        info: "border-info/30 bg-info-soft text-info",
+        success: "border-success/30 bg-success-soft text-success",
+      },
+    },
+    defaultVariants: {
+      tone: "neutral",
+    },
+  },
+);
+
+export interface BadgeProps
+  extends React.ComponentProps<"span">,
+    VariantProps<typeof badgeVariants> {
+  /** Draws a small status dot before the content. */
+  dot?: boolean;
+  asChild?: boolean;
+}
+
+function Badge({
+  className,
+  tone = "neutral",
+  dot = false,
+  asChild = false,
+  children,
+  ...props
+}: BadgeProps) {
+  const Comp = asChild ? Slot.Root : "span";
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize leading-none",
-        TONES[tone],
-        className,
-      )}
+    <Comp
+      data-slot="badge"
+      data-tone={tone}
+      className={cn(badgeVariants({ tone }), className)}
       {...props}
     >
       {dot && (
         <span className="badge-dot size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
       )}
       {children}
-    </span>
+    </Comp>
   );
 }
 
@@ -61,10 +81,10 @@ export function Stat({
   className,
 }: {
   label: string;
-  value: ReactNode;
+  value: React.ReactNode;
   hint?: string;
   tone?: BadgeTone;
-  icon?: ReactNode;
+  icon?: React.ReactNode;
   className?: string;
 }) {
   const valueTone: Record<BadgeTone, string> = {
@@ -86,15 +106,12 @@ export function Stat({
         <span className="text-[11.5px] font-semibold text-muted">{label}</span>
         {icon !== undefined && <span className="shrink-0 text-muted">{icon}</span>}
       </div>
-      <p
-        className={cn(
-          "type-stat mt-3 text-[34px] sm:text-[38px]",
-          valueTone[tone],
-        )}
-      >
+      <p className={cn("type-stat mt-3 text-[34px] sm:text-[38px]", valueTone[tone])}>
         {typeof value === "number" ? <CountUp value={value} /> : value}
       </p>
       {hint !== undefined && <p className="mt-2 text-[11.5px] leading-snug text-muted">{hint}</p>}
     </div>
   );
 }
+
+export { Badge, badgeVariants };

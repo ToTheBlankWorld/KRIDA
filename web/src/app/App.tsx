@@ -10,7 +10,7 @@ import { createQueryClient } from "./query";
 import { ThemeProvider } from "./theme";
 import { Toaster } from "../components/Toaster";
 import { FullScreenLoader } from "../components/ui/states";
-import { TooltipProvider } from "../components/ui/tooltip";
+import { TooltipProvider } from "../components/ui/app-tooltip";
 import { LoginPage } from "../routes/LoginPage";
 
 /**

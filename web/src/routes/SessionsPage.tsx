@@ -15,7 +15,7 @@ import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { api } from "../lib/api/client";
 import type { SessionFilters } from "../lib/api/client";

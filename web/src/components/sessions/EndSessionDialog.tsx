@@ -6,9 +6,9 @@ import type { CustomerSession } from "../../lib/api/schemas";
 import { formatSeconds } from "../../lib/format";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
-import { Textarea } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 import { Select } from "../ui/toolbar";
 
 const REASONS = [

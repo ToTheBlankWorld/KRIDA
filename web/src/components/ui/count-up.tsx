@@ -11,7 +11,7 @@ const DURATION_MS = 850;
 
 function calmMotion(): boolean {
   return (
-    import.meta.env.MODE === "test" ||
+    process.env.NODE_ENV === "test" ||
     typeof window === "undefined" ||
     typeof window.matchMedia !== "function" ||
     typeof requestAnimationFrame !== "function" ||

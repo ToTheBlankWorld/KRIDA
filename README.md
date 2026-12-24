@@ -33,7 +33,7 @@ agent heartbeats and events, inventory, sessions, alerts and policy) - never thr
 SQL inserts.
 
 > **Gallery note:** the images below were captured before the December 2026
-> dashboard refreshes (D-086 through D-090). Routes, controls and flows are unchanged;
+> dashboard refreshes (D-086 through D-091). Routes, controls and flows are unchanged;
 > the palette, K-tile logo, shell and overview/login layout now follow the "floor control"
 > identity described under [Dashboard experience](#dashboard-experience).
 
@@ -174,6 +174,16 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
   colours; consistent cards, tables, filters, badges, inputs, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
+- **Toolchain and shadcn/ui** — React 19 + TypeScript built with Webpack 5 and SWC on
+  Node.js, styled with Tailwind CSS 4, with shadcn/ui primitives (Radix UI based) in
+  `web/src/components/ui` and focused app wrappers in `web/src/components/ui/{panel,app-dialog,app-tooltip,data-table,menu,field,toolbar}.tsx`. The sign-in and settings forms use
+  shadcn Input, Label, Textarea, Button and Switch controls; filters use shadcn
+  NativeSelect; data tables use shadcn Table; dialogs, tooltips and account menus use
+  shadcn Dialog, Tooltip and DropdownMenu. `components.json` records the registry
+  configuration. Tests run on Jest 30 + Testing Library. `pnpm dev` starts a Node.js
+  Webpack dev server on `http://127.0.0.1:3000` and proxies `/api` and `/healthz` to the
+  KRIDA server; `pnpm build` emits the static `web/dist` bundle that the Rust server
+  serves same-origin in production. There is no Vite or Vitest dependency.
 - **Responsive by construction** — persistent sidebar on desktop and a modal navigation
   drawer on small screens (focus moves inside, Tab stays inside, Escape or the close
   button dismisses it and returns focus to the menu button), stacking KPI grids and
@@ -186,7 +196,7 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 
 | Check | Result | Method |
 | --- | --- | --- |
-| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090 refresh re-checked login, overview, alerts and settings in both themes with 0 violations | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090 and D-091 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
 | Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation; post-1.0.0: administration, new operator / new token / token reveal / change password dialogs, administration mobile | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
 | Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected, as are the deliberate duplicate-operator 409 and wrong-current-password 400 refusals in the administration harness |
 | Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
@@ -194,9 +204,9 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 | Assistive technology (NVDA/TalkBack) | **Not tested** | Screen-reader pass remains a documented open item |
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
-Static UI test suite: **17 files, 163 tests passed** (`pnpm test`). Production build
-budgets measured by `pnpm bundle:check` after D-090: JavaScript **211.6 KiB** (budget 214 KiB,
-D-087), CSS **11.9 KiB** (budget 20 KiB), entry chunk **167.7 KiB** (budget 180 KiB).
+Static UI test suite: **17 files, 163 tests passed** (`pnpm test`, Jest 30). Production
+build budgets measured by `pnpm bundle:check` after D-091: JavaScript **243.2 KiB** (budget
+256 KiB), CSS **13.9 KiB** (budget 20 KiB), entry chunk **186.2 KiB** (budget 196 KiB).
 
 ### Post-1.0.0 changes
 
@@ -212,6 +222,19 @@ D-087), CSS **11.9 KiB** (budget 20 KiB), entry chunk **167.7 KiB** (budget 180 
   decoration (D-088). Autofill colours are brought back inside the palette; no animation or
   UI library was added, and the documented JS ceiling stays at 214 KiB from D-087 (measured
   209.1 KiB, entry 166.2 KiB / 180, CSS 9.3 KiB / 20).
+- Migrated the frontend toolchain to **React + Node.js without Vite** (D-091): removed
+  `vite`, `@vitejs/plugin-react`, `@tailwindcss/vite` and `vitest`; added Webpack 5 + SWC +
+  PostCSS (Tailwind 4) and Jest 30 + Testing Library; added the Node.js Webpack dev server
+  on `http://127.0.0.1:3000` (API proxy to `KRIDA_DEV_SERVER`) while production remains the
+  static `web/dist` served same-origin by the Rust server. Adopted shadcn/ui (`radix-ui`,
+  `cn`, `class-variance-authority`, `components.json`) and moved shared primitives onto
+  shadcn Button, Badge, Card, Input, Label, Textarea, Dialog, DropdownMenu, Tooltip, Table,
+  NativeSelect, Switch, Skeleton, Separator and Alert with KRIDA token customisation;
+  React Router moved from 8.5.4 to 7.18.8 for the Jest CJS path with no app API changes.
+  Added touch/focus/overflow guidelines polish (switch-based policy toggles, scroll padding,
+  overscroll containment, text-balance headings). Measured ceilings raised to JS 256 KiB /
+  entry 196 KiB (CSS 20 KiB unchanged); trimmed build measures JS **243.2 KiB**, CSS
+  **13.9 KiB**, entry **186.2 KiB**; 17 files / 163 tests pass; axe-core 0 violations.
 - Adopted the **"floor control"** identity (D-090): ink-navy dark and cool paper light
   themes with an electric sky-blue accent and amber/coral/emerald status colours; Archivo
   Variable width-axis display/scoreboard typography replacing Schibsted Grotesk (Geist Mono
@@ -331,7 +354,7 @@ KRIDA/
 │   ├── krida-core/         Domain model, protocol contracts, shared errors (no I/O)
 │   ├── krida-agent/        Device detection engine, service host, authenticated transport
 │   └── krida-server/       Central Axum server, bootstrap binary and service host
-├── web/                    React dashboard (Vite, React 19, TypeScript, Tailwind CSS)
+├── web/                    React dashboard (React 19, TypeScript, shadcn/ui, Tailwind CSS 4, Webpack 5, Jest)
 ├── docs/                   Architecture, security, operations, testing and screenshots
 ├── deploy/                 Windows agent packaging assets and local Docker Compose
 └── scripts/                Developer, packaging, release, smoke and acceptance automation
@@ -365,7 +388,9 @@ performance and regression tests; the authoritative record is
 
 To run the dashboard locally: `cd web`, `cmd /c "pnpm install"`,
 `cmd /c "pnpm build"`, then start the server — it serves the build from the same origin
-as the API. [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) has the full sequence; the
+as the API. For UI work, `cmd /c "pnpm dev"` starts the Node.js Webpack dev server at
+`http://127.0.0.1:3000` (with hot reload and `/api` proxying to `KRIDA_DEV_SERVER`,
+default `https://127.0.0.1:8080`). [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) has the full sequence; the
 [`Installation`](docs/INSTALLATION.md) and [`Demo Environment`](docs/DEMO_ENVIRONMENT.md)
 guides cover release bundles, portable evaluation and API-only demo seeding.
 

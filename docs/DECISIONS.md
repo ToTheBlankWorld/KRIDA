@@ -3283,3 +3283,96 @@ read-only sessions endpoint already used by the Sessions screen.
   folded into this commit rather than discarded.
 - *Revisit if:* the owner wants further visual changes, a future feature needs the remaining
   JavaScript budget, or the screenshot gallery is recaptured.
+
+---
+
+## D-091: The frontend moves to a React + Node.js Webpack/Jest toolchain with shadcn/ui
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-24)
+
+**Context.** The owner asked for the dashboard frontend to be React + Node.js, explicitly
+without Vite, and to adopt shadcn/ui and current UI guidance. KRIDA's production architecture
+serves a static SPA from the Rust server on the same origin as the API (D-040), which keeps
+CORS out of deployments, allows a `SameSite=Strict` cookie and keeps one LAN service. The
+owner confirmed keeping that serving model: Node.js owns the build, development server and
+test runner, while production still ships `web/dist` to the Rust static handler. No API
+contract, route permission, database migration, alert rule or server-side authorization
+changed.
+
+**Decision.**
+
+- **Remove Vite and Vitest completely.** Remove `vite`, `@vitejs/plugin-react`,
+  `@tailwindcss/vite` and `vitest`, delete `web/vite.config.ts` and `web/tsconfig.node.json`,
+  and remove the Vite script tag from `web/index.html`. Remove the old individual
+  `@radix-ui/react-*` packages and `tw-animate-css` once shadcn/ui moved primitives onto the
+  unified `radix-ui` package. `@testing-library/jest-dom` is pinned to `6.9.1`: 8.0.0's
+  optional peer pulled Vitest/Vite back into the lockfile and 6.10.0 is a deprecated minor.
+- **Node.js build and dev server.** Add `webpack.config.cjs` using Webpack 5.114, SWC
+  (`swc-loader` + `@swc/core`) for TypeScript/TSX, `postcss-loader` with
+  `@tailwindcss/postcss` for Tailwind 4, `mini-css-extract-plugin` and
+  `css-minimizer-webpack-plugin` for CSS, asset modules for same-origin fonts, `html-webpack-plugin`
+  to inject the hashed entry, and `copy-webpack-plugin` for `public/`. Production output keeps
+  the `assets/index-<hash>.js` / `.css` layout the Rust handler accepts, with no Node.js runtime
+  in a deployed venue. `pnpm dev` runs `webpack serve --mode development` on
+  `http://127.0.0.1:3000` with hot reload, history fallback and an `/api` + `/healthz` proxy to
+  `KRIDA_DEV_SERVER` (default `https://127.0.0.1:8080`, `secure: false`, WebSocket forwarding);
+  `pnpm build` runs `tsc -b && webpack --mode production`.
+- **Jest 30 + Testing Library.** Replace Vitest with Jest 30.5 + `jest-environment-jsdom`,
+  a custom `src/test/swcTransformer.cjs` that always emits CommonJS (including for async
+  transforms, so ESM-only dependencies cannot leak into `require`), and `src/test/environment.cjs`
+  which installs `node:util` text codecs and `whatwg-fetch` into jsdom. `src/test/setup.ts`
+  polyfills `File.arrayBuffer` through `FileReader`; `src/test/globals.ts` provides the
+  `stubGlobal` / `unstubAllGlobals` helpers used by the migrated tests. The 17 test files were
+  migrated to Jest APIs (`jest.fn`, `jest.mock` with `jest.requireActual`, `toThrow`, no
+  `vi.hoisted`), `contrast.test.ts` reads `index.css` with `node:fs` instead of a bundler
+  `?raw` import, and `count-up.tsx` checks `process.env.NODE_ENV === "test"`. React Router is
+  pinned to `7.18.8` (from 8.5.4) because its Node CJS build is compatible with Jest on the
+  reference Node 26 runtime; the routing APIs in use are unchanged. The suite remains 17 files
+  / 163 tests, all passing.
+- **shadcn/ui.** Add `components.json` (`radix-nova` style, CSS `src/styles/index.css`,
+  `@/*` aliases, lucide icons) and dependencies `radix-ui`, `cn` and
+  `class-variance-authority`. Registry components live in `web/src/components/ui`:
+  `button`, `badge`, `card`, `input`, `label`, `textarea`, `dialog`, `dropdown-menu`,
+  `tooltip`, `table`, `skeleton`, `separator`, `alert`, `native-select` and `switch`,
+  customised to KRIDA tokens rather than the default neutral palette. App wrappers keep the
+  console's API and accessibility behaviour: `panel.tsx` wraps shadcn Card, `app-dialog.tsx`
+  wraps shadcn Dialog with controlled-dialog focus restoration, `app-tooltip.tsx` wraps
+  shadcn Tooltip, `data-table.tsx` wraps shadcn Table with sortable headers and keyboard
+  scroll container, `menu.tsx` wraps shadcn DropdownMenu, `field.tsx` uses shadcn Label, and
+  `toolbar.tsx` Select wraps shadcn NativeSelect. Settings and rule editing use shadcn Switch
+  for enable toggles; inputs, textareas and action buttons use shadcn primitives. The
+  existing floor-control palette, typography and layout identity are preserved.
+- **UI guidelines polish.** Add `touch-action: manipulation`, `-webkit-tap-highlight-color`,
+  scroll padding for the sticky top bar, `overscroll-behavior: contain` on dialogs/menus and
+  the mobile drawer, balanced headline wrapping, `…` in pending/loading copy and
+  `autoComplete="off"` on non-auth numeric fields. No visual regression to test-asserted
+  strings, roles or focus behaviour.
+- **Budget decision.** The Webpack CommonJS runtime plus shadcn/Radix dependencies move the
+  measured tree to **243.2 KiB JS**, **13.9 KiB CSS** and **186.2 KiB entry** gzip. D-087's
+  ceilings are therefore raised in `web/scripts/check-bundle.mjs` from 214 to 256 KiB JS and
+  from 180 to 196 KiB entry; CSS stays at 20 KiB. `README.md`, D-091, `docs/PROJECT_STATUS.md`
+  §47, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/TESTING_STRATEGY.md` and the
+  `web.rs` comment are updated.
+
+**Consequences.**
+
+- *Positive:* the frontend is a React + Node.js project with no Vite or Vitest package in the
+  manifest, lockfile, configs or scripts; shadcn/ui primitives are the real component layer;
+  production deployment is unchanged (static `web/dist` on the Rust server, same CSP and
+  same-origin cookie); Webpack dev server at `http://127.0.0.1:3000` serves login and deep
+  links through the proxy; `pnpm typecheck`, `pnpm lint`, `pnpm test` (17 files, 163 tests),
+  `pnpm build` and `pnpm bundle:check` pass; axe-core 4.14.1 reports 0 violations on login,
+  overview, alerts and settings in both themes; headless Chromium captures cover the migrated
+  dark/light/mobile screens, settings switches, dialogs and account menu.
+- *Negative:* the documented JS ceiling moved by 42 KiB (measured 243.2 / 256, 12.8 KiB
+  headroom) and entry by 16 KiB (186.2 / 196, 9.8 KiB headroom) because Webpack and shadcn/Radix
+  are larger than the Vite tree; Jest in-band runs take longer than Vitest did; React Router
+  is one major behind latest for Jest compatibility; `docs/screenshots/` is still the
+  pre-refresh gallery; Firefox/WebKit and NVDA/TalkBack remain **Not tested**.
+- *Neutral:* Node.js is a build/dev/test tool only, not a production service; `krida-server`
+  still serves `web/dist` and the Rust static handler is unchanged apart from a comment;
+  Swc-loader/SWC minify is the transformer/minifier choice; `cn` 0.5.2 replaces the local
+  class-join helper with shadcn's merge utility.
+- *Revisit if:* the owner wants a real Node.js production server instead of static serving,
+  a future feature needs more JavaScript budget, or React Router can return to 8.x once the
+  Jest/Node ESM path is settled.

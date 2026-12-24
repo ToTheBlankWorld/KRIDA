@@ -7,7 +7,7 @@ import { queryKeys } from "../../app/query";
 import { api, ApiRequestError, inventoryTemplatePath } from "../../lib/api/client";
 import { plural } from "../../lib/format";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 
 /** Matches the server's request-body cap for an import file. */

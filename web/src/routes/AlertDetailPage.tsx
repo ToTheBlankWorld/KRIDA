@@ -11,8 +11,8 @@ import { queryKeys } from "../app/query";
 import { api, ApiRequestError } from "../lib/api/client";
 import { formatDateTime, formatRelative } from "../lib/format";
 import { Button } from "../components/ui/button";
-import { Card, CardHeader } from "../components/ui/card";
-import { Dialog } from "../components/ui/dialog";
+import { Card, CardHeader } from "../components/ui/panel";
+import { Dialog } from "../components/ui/app-dialog";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 
 type Action = "acknowledge" | "resolve";
@@ -240,7 +240,7 @@ export function AlertDetailPage() {
                 transition.mutate({ action, reason: reason.trim() });
               }}
             >
-              {transition.isPending ? "Saving" : action === "resolve" ? "Resolve" : "Acknowledge"}
+              {transition.isPending ? "Saving…" : action === "resolve" ? "Resolve" : "Acknowledge"}
             </Button>
           </>
         }

@@ -5,7 +5,7 @@ import { queryKeys } from "../../app/query";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type { CreatedEnrollmentToken } from "../../lib/api/schemas";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 

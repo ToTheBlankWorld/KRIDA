@@ -3,15 +3,15 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import type { ReactElement, ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../lib/api/client";
+import { stubGlobal, unstubAllGlobals } from "../test/globals";
 import { AuthProvider, useAuth } from "./auth";
 import { ProtectedLayout } from "./ProtectedLayout";
 import { createQueryClient } from "./query";
 import { LoginPage } from "../routes/LoginPage";
 
-vi.mock("../components/layout/AppShell", () => ({
+jest.mock("../components/layout/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
@@ -44,9 +44,9 @@ interface FakeServer {
  */
 function fakeServer(handlers: Record<string, () => Response>): FakeServer {
   const calls: FakeServer["calls"] = [];
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
-    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const raw =
         typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const path = new URL(raw, "http://localhost").pathname;
@@ -114,7 +114,7 @@ function renderAt(path: string) {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 describe("session handling", () => {

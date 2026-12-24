@@ -109,7 +109,7 @@ export function LoginPage() {
           </div>
 
           <div className="max-w-[740px]">
-            <h1 className="reveal reveal-delay-1 type-display text-[clamp(2.65rem,5vw,4.15rem)] text-text">
+            <h1 className="reveal reveal-delay-1 type-display text-balance text-[clamp(2.65rem,5vw,4.15rem)] text-text">
               Know what left the room before the customer does.
             </h1>
             <p className="reveal reveal-delay-2 mt-6 max-w-[52ch] text-[15px] leading-relaxed text-muted">

@@ -1,6 +1,2 @@
-/** Joins class names, dropping anything falsy. */
-export function cn(
-  ...values: Array<string | false | null | undefined>
-): string {
-  return values.filter((value): value is string => Boolean(value)).join(" ");
-}
+/** Joins class names with the shadcn/ui class merge helper. */
+export { cn } from "cn";

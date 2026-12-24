@@ -8,9 +8,10 @@ import type { Asset, DeviceCategory } from "../../lib/api/schemas";
 import { DEVICE_CATEGORIES } from "../../lib/api/schemas";
 import { humanise } from "../../lib/format";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
-import { Input, Textarea } from "../ui/input";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 import { Select } from "../ui/toolbar";
 
 /** A peripheral the fleet already reports, used to prefill a registration. */

@@ -1,8 +1,8 @@
-import * as Label from "@radix-ui/react-label";
 import type { ReactNode } from "react";
 import { useId } from "react";
 
 import { cn } from "../../lib/cn";
+import { Label } from "./label";
 
 interface FieldProps {
   label: string;
@@ -18,7 +18,7 @@ interface FieldProps {
 }
 
 /**
- * A labelled form field.
+ * A labelled form field using the shadcn/ui Label primitive.
  *
  * The label is associated by id rather than by wrapping, and the error is wired
  * through `aria-describedby`, so a screen reader reads the message when the
@@ -44,9 +44,9 @@ export function Field({
 
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <Label.Root htmlFor={id} className="text-xs font-semibold leading-5 text-text">
+      <Label htmlFor={id} className="text-xs font-semibold leading-5 text-text">
         {label}
-      </Label.Root>
+      </Label>
       {description !== undefined && (
         <p id={descriptionId} className={cn("text-xs leading-relaxed text-muted", descriptionClassName)}>
           {description}

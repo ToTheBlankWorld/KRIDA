@@ -425,11 +425,19 @@ cargo run -p krida-server
 # then open http://127.0.0.1:8443/ — sign in with the owner created by krida-bootstrap
 ```
 
-For UI work where a rebuild per change is too slow, `cmd /c "pnpm dev"` starts Vite on its own port. That
-path talks to the API across origins, which the development profile's allow-list exists for; it is a
-convenience, not the deployment shape, and the same-origin path above is what the stage smoke run
-exercises. An absent build is a `503 dashboard_not_built` rather than a blank page, so a forgotten
-`pnpm build` fails loudly.
+For UI work where a rebuild per change is too slow, `cmd /c "pnpm dev"` starts the Node.js
+Webpack dev server at `http://127.0.0.1:3000` with hot reload and history fallback. It proxies
+`/api` and `/healthz` to `KRIDA_DEV_SERVER` (default `https://127.0.0.1:8080`) with certificate
+verification disabled for the venue CA, so the browser still sees a single origin. The proxy is
+a convenience, not the deployment shape, and the same-origin Rust path above is what the stage
+smoke run exercises. An absent build is a `503 dashboard_not_built` rather than a blank page,
+so a forgotten `pnpm build` fails loudly.
+
+The frontend toolchain is Node.js Webpack 5 + SWC with Tailwind 4 through PostCSS, shadcn/ui
+components in `web/src/components/ui`, and Jest 30 + Testing Library for the unit tests
+(D-091). There is no Vite or Vitest package. The build writes hashed assets under
+`web/dist/assets` and copies `public/` to the root; the Rust static handler serves that layout
+unchanged.
 
 The toolchain pins matter (D-041): TypeScript is `~5.9` and ESLint is 9 because `typescript-eslint` 8 does
 not support newer majors. Do not "fix" a peer warning by upgrading one of them alone; the type-aware lint

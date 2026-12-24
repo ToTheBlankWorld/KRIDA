@@ -9,9 +9,9 @@ import { sessionTiming } from "../../lib/session";
 import { AlertStateBadge, SeverityBadge } from "../alerts/badges";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { EmptyState, ErrorState, LoadingState } from "../ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../ui/table";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../ui/data-table";
 
 const EQUIPMENT_TONE = {
   verified: "success",

@@ -7,7 +7,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Pagination } from "../components/ui/pagination";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { queryKeys } from "../app/query";
 import { api } from "../lib/api/client";

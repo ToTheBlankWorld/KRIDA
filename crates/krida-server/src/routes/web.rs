@@ -159,10 +159,10 @@ async fn serve_index(state: &AppState, head: bool) -> Response {
 
 /// Converts a request path into a path below the web root, or `None`.
 ///
-/// Only characters that appear in Vite's output are accepted. Rejecting
-/// everything else is simpler to reason about than trying to enumerate the ways
-/// a path can escape a directory, and no legitimate asset needs a space or a
-/// percent-encoded separator in its name.
+/// Only characters that appear in the dashboard bundler's output are accepted.
+/// Rejecting everything else is simpler to reason about than trying to enumerate
+/// the ways a path can escape a directory, and no legitimate asset needs a space
+/// or a percent-encoded separator in its name.
 fn safe_relative(path: &str) -> Option<PathBuf> {
     // Exactly one leading slash is removed: a second one is an empty segment,
     // and accepting it would make `//etc/passwd` mean the same path as

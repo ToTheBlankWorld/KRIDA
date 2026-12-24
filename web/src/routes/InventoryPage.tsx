@@ -19,11 +19,11 @@ import { formatRelative, humanise } from "../lib/format";
 import { readNumberParam } from "../lib/urlFilters";
 import { useUrlFilters } from "../lib/useUrlFilters";
 import { Button } from "../components/ui/button";
-import { Dialog } from "../components/ui/dialog";
+import { Dialog } from "../components/ui/app-dialog";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
 import { cn } from "../lib/cn";
 

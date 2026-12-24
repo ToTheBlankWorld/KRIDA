@@ -1,4 +1,3 @@
-import { describe, expect, it } from "vitest";
 
 import { liveMessageSchema } from "./schemas";
 
@@ -71,7 +70,7 @@ describe("live message contract", () => {
   });
 
   it("refuses a fleet change with no scope", () => {
-    expect(() => liveMessageSchema.parse({ type: "fleet.changed" })).toThrowError();
+    expect(() => liveMessageSchema.parse({ type: "fleet.changed" })).toThrow();
   });
 
   it("refuses a notice that lost its identifier", () => {
@@ -79,7 +78,7 @@ describe("live message contract", () => {
     delete withoutId["id"];
     expect(() =>
       liveMessageSchema.parse({ type: "alert.created", alert: withoutId }),
-    ).toThrowError();
+    ).toThrow();
   });
 
   it("refuses a state the dashboard does not know how to render", () => {
@@ -89,6 +88,6 @@ describe("live message contract", () => {
         type: "alert.updated",
         alert: { ...ALERT_CREATED.alert, state: "escalated" },
       }),
-    ).toThrowError();
+    ).toThrow();
   });
 });

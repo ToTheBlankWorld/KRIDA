@@ -348,7 +348,7 @@ as the `system` actor with the fact that justified them.
 
 ### 3.4 `web` — the owner dashboard
 
-**Introduced: Stage 07.** React 19 + TypeScript SPA, built with Vite, styled with Tailwind 4, built on Radix UI primitives with a local component library. Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the others. Zod is configured `jitless: true` so parsing never probes `new Function` under the `script-src 'self'` CSP (D-068).
+**Introduced: Stage 07.** React 19 + TypeScript SPA, built with Webpack 5 and SWC on Node.js (D-091), styled with Tailwind 4 and composed from shadcn/ui primitives (Radix UI) in `web/src/components/ui`. Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the others. Zod is configured `jitless: true` so parsing never probes `new Function` under the `script-src 'self'` CSP (D-068).
 
 - Served by the Rust server from the same origin as the API. Same-origin avoids CORS entirely and lets the session cookie be `SameSite=Strict` with no cross-site exceptions. The server reads the build from `KRIDA_WEB_DIR` (default `web/dist`); an absent build is a `503`, never a blank page (D-040).
 - **Administration** (`/administration`, post-1.0.0) is lazy-loaded and split by permission: operator accounts (`manage_users`) and enrolment tokens (`manage_devices`). The account menu exposes self-service password change to every signed-in operator. The UI hides unusable controls but the server enforces every endpoint.
@@ -357,7 +357,7 @@ as the `system` actor with the fact that justified them.
 - Live updates via the WebSocket hub; HTTP is used for all mutations and for initial page loads. A socket message is a *hint to refetch*, never data to render (D-039).
 - No fabricated data. Empty states are explicit; a component that has no backend data shows an empty state, never a plausible-looking placeholder.
 - Theme is a stored choice, else `prefers-color-scheme`, else dark. Both palettes are checked for contrast by a unit test rather than by eye.
-- The bundle size is a gate, not an aspiration: `pnpm bundle:check` fails the build above 210 KiB gzip JavaScript, 20 KiB CSS, or 180 KiB for the entry chunk (D-042, D-051).
+- The bundle size is a gate, not an aspiration: `pnpm bundle:check` fails the build above 256 KiB gzip JavaScript, 20 KiB CSS, or 196 KiB for the entry chunk (D-042, D-051, raised for the Webpack + shadcn/ui toolchain by D-091).
 - Toolchain pins are deliberate and recorded in D-041: TypeScript `~5.9` and ESLint 9 because the type-aware lint stack does not yet support newer majors.
 
 ---
@@ -393,7 +393,7 @@ not readable by `LocalService` or local users. Backups and restore are shell run
 
 ### 4.2 Development deployment
 
-PostgreSQL runs in Docker, the server runs from `cargo run`, the agent runs as a console binary with a mock platform adapter, and the dashboard runs under the Vite dev server on `localhost` with an explicit CORS allow-list enabled only in `development` profile.
+PostgreSQL runs in Docker, the server runs from `cargo run`, the agent runs as a console binary with a mock platform adapter, and the dashboard runs in the Node.js Webpack dev server on `http://127.0.0.1:3000`, proxying `/api` and `/healthz` to `KRIDA_DEV_SERVER` (default `https://127.0.0.1:8080`) so the browser sees one origin. Production still serves the static `web/dist` build from the Rust server; Node.js is a build and development tool, not a runtime dependency of a deployed venue.
 
 ---
 
@@ -976,7 +976,7 @@ reference.
 | System metrics | `sysinfo` (evaluated against direct PDH/`GetSystemTimes`) | Adequate and maintained; re-validated in Stage 12 against accuracy requirements |
 | Agent local store | `redb` | Pure-Rust embedded key-value store: no C dependency, no advisory, no `links` clash with sqlx (D-023) |
 | Agent configuration | TOML via `toml`, validated before use | Human-editable by a venue technician, which JSON is not |
-| Frontend | React + TypeScript + Vite + Tailwind + Radix | Fast SPA build, accessible primitives, no runtime CDN dependency |
+| Frontend | React 19 + TypeScript + Tailwind 4 + shadcn/ui (Radix UI), Webpack 5 + SWC, Jest 30 | Accessible owned components, Node.js build/dev toolchain without Vite, no runtime CDN dependency, static output served by the Rust server (D-091) |
 
 Rejected and deferred options are recorded with rationale in [DECISIONS.md](DECISIONS.md).
 

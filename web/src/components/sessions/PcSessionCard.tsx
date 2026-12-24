@@ -10,7 +10,7 @@ import { formatDateTime } from "../../lib/format";
 import { sessionTiming } from "../../lib/session";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Card, CardHeader } from "../ui/card";
+import { Card, CardHeader } from "../ui/panel";
 import { EndSessionDialog } from "./EndSessionDialog";
 import { ExtendSessionDialog } from "./ExtendSessionDialog";
 import { StartSessionDialog } from "./StartSessionDialog";

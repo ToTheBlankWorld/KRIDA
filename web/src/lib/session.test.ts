@@ -1,4 +1,3 @@
-import { describe, expect, it } from "vitest";
 
 import type { CustomerSession } from "./api/schemas";
 import { sessionTiming } from "./session";

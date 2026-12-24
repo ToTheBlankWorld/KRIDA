@@ -7,7 +7,7 @@ import { formatDate, formatDateTime } from "../../lib/format";
 import { EXTENSION_MINUTES } from "../../lib/session";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 import { Select } from "../ui/toolbar";
 

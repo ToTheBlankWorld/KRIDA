@@ -5,7 +5,7 @@ import type { CreatedEnrollmentToken } from "../../lib/api/schemas";
 import { formatDateTime } from "../../lib/format";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 

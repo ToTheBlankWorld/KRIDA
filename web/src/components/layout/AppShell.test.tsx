@@ -2,17 +2,16 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, ApiRequestError } from "../../lib/api/client";
 import { createQueryClient } from "../../app/query";
 import { AppShell } from "./AppShell";
-import { TooltipProvider } from "../ui/tooltip";
+import { TooltipProvider } from "../ui/app-tooltip";
 
-vi.mock("../../lib/api/client", () => ({
+jest.mock("../../lib/api/client", () => ({
   api: {
-    health: vi.fn().mockResolvedValue({ status: "ok", version: "1.0.0", protocol_version: 1 }),
-    changePassword: vi.fn().mockResolvedValue({ status: "ok" }),
+    health: jest.fn().mockResolvedValue({ status: "ok", version: "1.0.0", protocol_version: 1 }),
+    changePassword: jest.fn().mockResolvedValue({ status: "ok" }),
   },
   ApiRequestError: class ApiRequestError extends Error {
     readonly status: number;
@@ -26,7 +25,7 @@ vi.mock("../../lib/api/client", () => ({
   },
 }));
 
-const authState = vi.hoisted(() => ({
+const mockAuthState = {
   permissions: [
     "view_fleet",
     "view_audit",
@@ -35,9 +34,9 @@ const authState = vi.hoisted(() => ({
     "manage_users",
     "manage_devices",
   ] as string[],
-}));
+};
 
-vi.mock("../../app/auth", () => ({
+jest.mock("../../app/auth", () => ({
   useAuth: () => ({
     session: {
       user: {
@@ -46,18 +45,18 @@ vi.mock("../../app/auth", () => ({
         display_name: "Venue Owner",
         role: "owner",
       },
-      permissions: authState.permissions,
+      permissions: mockAuthState.permissions,
     },
-    can: (permission: string) => authState.permissions.includes(permission),
-    logout: vi.fn().mockResolvedValue(undefined),
+    can: (permission: string) => mockAuthState.permissions.includes(permission),
+    logout: jest.fn().mockResolvedValue(undefined),
   }),
 }));
 
-vi.mock("../../app/theme", () => ({
-  useTheme: () => ({ theme: "dark", toggleTheme: vi.fn() }),
+jest.mock("../../app/theme", () => ({
+  useTheme: () => ({ theme: "dark", toggleTheme: jest.fn() }),
 }));
 
-vi.mock("../../app/live", () => ({
+jest.mock("../../app/live", () => ({
   useLive: () => ({ state: "open", lastMessageAt: null, reconnects: 0 }),
 }));
 
@@ -76,8 +75,8 @@ function renderShell() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  authState.permissions = [
+  jest.clearAllMocks();
+  mockAuthState.permissions = [
     "view_fleet",
     "view_audit",
     "manage_settings",
@@ -170,7 +169,7 @@ describe("AppShell account menu", () => {
   });
 
   it("hides administration when the operator holds neither administration permission", async () => {
-    authState.permissions = ["view_fleet", "view_audit"];
+    mockAuthState.permissions = ["view_fleet", "view_audit"];
     const user = userEvent.setup();
     renderShell();
 
@@ -180,7 +179,7 @@ describe("AppShell account menu", () => {
   });
 
   it("shows the server's refusal when the change-password request fails", async () => {
-    vi.mocked(api.changePassword).mockRejectedValueOnce(
+    jest.mocked(api.changePassword).mockRejectedValueOnce(
       new ApiRequestError(400, "invalid_current_password", "The current password is not correct."),
     );
     const user = userEvent.setup();

@@ -5,6 +5,7 @@ import { ApiRequestError } from "../../lib/api/client";
 import { cn } from "../../lib/cn";
 import { BrandMark } from "../Brand";
 import { Button } from "./button";
+import { Skeleton } from "./skeleton";
 
 /** A centred panel used by the loading, empty and error states. */
 function Panel({
@@ -37,9 +38,9 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
         {label}
       </p>
       <div aria-hidden="true" className="mt-1 flex w-full max-w-[220px] flex-col items-center gap-2">
-        <span className="skeleton h-2 w-full rounded-full" />
-        <span className="skeleton h-2 w-4/5 rounded-full" style={{ animationDelay: "120ms" }} />
-        <span className="skeleton h-2 w-3/5 rounded-full" style={{ animationDelay: "240ms" }} />
+        <Skeleton className="h-2 w-full rounded-full" />
+        <Skeleton className="h-2 w-4/5 rounded-full" style={{ animationDelay: "120ms" }} />
+        <Skeleton className="h-2 w-3/5 rounded-full" style={{ animationDelay: "240ms" }} />
       </div>
       <span className="loading-dots text-accent" aria-hidden="true">
         <span />

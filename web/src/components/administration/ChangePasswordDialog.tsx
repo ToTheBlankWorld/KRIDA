@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, ApiRequestError } from "../../lib/api/client";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 

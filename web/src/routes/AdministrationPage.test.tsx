@@ -2,7 +2,6 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "../app/query";
 import { api, ApiRequestError } from "../lib/api/client";
@@ -10,26 +9,26 @@ import type * as ApiClient from "../lib/api/client";
 import type { EnrollmentToken, UserSummary } from "../lib/api/schemas";
 import { AdministrationPage } from "./AdministrationPage";
 
-vi.mock("../lib/api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof ApiClient>();
+jest.mock("../lib/api/client", () => {
+  const actual = jest.requireActual<typeof ApiClient>("../lib/api/client");
   return {
     ...actual,
     api: {
       ...actual.api,
-      users: vi.fn(),
-      createUser: vi.fn(),
-      deactivateUser: vi.fn(),
-      enrollmentTokens: vi.fn(),
-      createEnrollmentToken: vi.fn(),
+      users: jest.fn(),
+      createUser: jest.fn(),
+      deactivateUser: jest.fn(),
+      enrollmentTokens: jest.fn(),
+      createEnrollmentToken: jest.fn(),
     },
   };
 });
 
-const authState = vi.hoisted(() => ({
+const mockAuthState = {
   permissions: ["manage_users", "manage_devices"] as string[],
-}));
+};
 
-vi.mock("../app/auth", () => ({
+jest.mock("../app/auth", () => ({
   useAuth: () => ({
     session: {
       user: {
@@ -38,9 +37,9 @@ vi.mock("../app/auth", () => ({
         display_name: "Venue Owner",
         role: "owner",
       },
-      permissions: authState.permissions,
+      permissions: mockAuthState.permissions,
     },
-    can: (permission: string) => authState.permissions.includes(permission),
+    can: (permission: string) => mockAuthState.permissions.includes(permission),
   }),
 }));
 
@@ -84,17 +83,17 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  authState.permissions = ["manage_users", "manage_devices"];
-  vi.mocked(api.users).mockResolvedValue({ users: [OWNER, TECHNICIAN] });
-  vi.mocked(api.enrollmentTokens).mockResolvedValue({ tokens: [TOKEN] });
-  vi.mocked(api.createUser).mockResolvedValue({
+  jest.clearAllMocks();
+  mockAuthState.permissions = ["manage_users", "manage_devices"];
+  jest.mocked(api.users).mockResolvedValue({ users: [OWNER, TECHNICIAN] });
+  jest.mocked(api.enrollmentTokens).mockResolvedValue({ tokens: [TOKEN] });
+  jest.mocked(api.createUser).mockResolvedValue({
     id: "018f0000-0000-7000-8000-000000000004",
     email: "new@venue.local",
     role: "manager",
   });
-  vi.mocked(api.deactivateUser).mockResolvedValue({ status: "ok" });
-  vi.mocked(api.createEnrollmentToken).mockResolvedValue({
+  jest.mocked(api.deactivateUser).mockResolvedValue({ status: "ok" });
+  jest.mocked(api.createEnrollmentToken).mockResolvedValue({
     id: "018f0000-0000-7000-8000-000000000005",
     label: "Floor 1 – PC-04",
     token: "one-time-enrolment-secret",
@@ -141,7 +140,7 @@ describe("administration page", () => {
   });
 
   it("shows the server's refusal when the email is already taken", async () => {
-    vi.mocked(api.createUser).mockRejectedValueOnce(
+    jest.mocked(api.createUser).mockRejectedValueOnce(
       new ApiRequestError(409, "email_taken", "An account with that email already exists."),
     );
     const user = userEvent.setup();
@@ -162,7 +161,7 @@ describe("administration page", () => {
   });
 
   it("deactivates an operator and refreshes the list", async () => {
-    vi.mocked(api.users)
+    jest.mocked(api.users)
       .mockResolvedValueOnce({ users: [OWNER, TECHNICIAN] })
       .mockResolvedValue({ users: [OWNER, { ...TECHNICIAN, is_active: false }] });
     const user = userEvent.setup();
@@ -215,7 +214,7 @@ describe("administration page", () => {
   });
 
   it("shows only the token card to an operator without manage_users", async () => {
-    authState.permissions = ["view_fleet", "manage_devices"];
+    mockAuthState.permissions = ["view_fleet", "manage_devices"];
     renderPage();
 
     expect(await screen.findByText("Floor 2 – PC-12")).toBeInTheDocument();
@@ -224,7 +223,7 @@ describe("administration page", () => {
   });
 
   it("explains the refusal to an operator with neither permission", async () => {
-    authState.permissions = ["view_fleet"];
+    mockAuthState.permissions = ["view_fleet"];
     renderPage();
 
     expect(await screen.findByText("You do not have access")).toBeInTheDocument();

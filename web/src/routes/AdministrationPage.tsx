@@ -12,14 +12,14 @@ import { TokenRevealDialog } from "../components/administration/TokenRevealDialo
 import { Badge } from "../components/ui/badge";
 import type { BadgeTone } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Card, CardHeader } from "../components/ui/card";
+import { Card, CardHeader } from "../components/ui/panel";
 import {
   EmptyState,
   ErrorState,
   LoadingState,
   PermissionDenied,
 } from "../components/ui/states";
-import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/table";
+import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { api } from "../lib/api/client";
 import type {
   CreatedEnrollmentToken,

@@ -6,7 +6,7 @@ import { api, ApiRequestError } from "../../lib/api/client";
 import type { UserSummary } from "../../lib/api/schemas";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog } from "../ui/app-dialog";
 
 /**
  * Confirms deactivating an operator.

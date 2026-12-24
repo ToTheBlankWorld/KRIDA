@@ -4,6 +4,7 @@ import { useId } from "react";
 
 import { cn } from "../../lib/cn";
 import { Input } from "./input";
+import { NativeSelect, NativeSelectOption } from "./native-select";
 
 /**
  * The row of controls above a list.
@@ -151,25 +152,20 @@ export function Select<T extends string>({
           {label}
         </label>
       )}
-      <select
+      <NativeSelect
         id={controlId}
         aria-describedby={describedBy}
         value={value}
+        size={size === "sm" ? "sm" : "default"}
         onChange={(event) => onChange(event.target.value as T)}
-        className={cn(
-          "rounded-lg border border-border bg-surface pl-2.5 text-text shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]",
-          "outline-none transition-colors hover:border-border-strong",
-          "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25",
-          size === "sm" ? "h-8 pr-7 text-xs" : "h-10 pr-8 text-sm",
-          className,
-        )}
+        className={className}
       >
         {options.map((option) => (
-          <option key={option.value} value={option.value}>
+          <NativeSelectOption key={option.value} value={option.value}>
             {option.label}
-          </option>
+          </NativeSelectOption>
         ))}
-      </select>
+      </NativeSelect>
     </>
   );
 }
