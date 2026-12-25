@@ -6,6 +6,7 @@ import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { GlassLinkButton } from "../components/ui/glass-link-button";
 import { Pagination } from "../components/ui/pagination";
 import { FilterBar, DateInput, SearchInput } from "../components/ui/toolbar";
 import { TableSkeleton } from "../components/ui/loading-skeletons";
@@ -74,12 +75,12 @@ export function AuditPage() {
         description="Who did what, and when. The server writes this; nothing in the dashboard can edit or delete an entry, and the trail is never purged."
         actions={
           allowed && canExport ? (
-            <Button asChild variant="secondary" size="sm">
+            <GlassLinkButton variant="secondary" size="sm">
               <a href={auditExportPath(filters)} download>
                 <Download className="size-3.5" aria-hidden="true" />
                 Export CSV
               </a>
-            </Button>
+            </GlassLinkButton>
           ) : undefined
         }
       />

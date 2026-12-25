@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 
 import { api, ApiRequestError } from "../../lib/api/client";
 import { createQueryClient } from "../../app/query";
@@ -60,13 +60,18 @@ jest.mock("../../app/live", () => ({
   useLive: () => ({ state: "open", lastMessageAt: null, reconnects: 0 }),
 }));
 
-function renderShell() {
+function PathProbe() {
+  return <output data-testid="pathname">{useLocation().pathname}</output>;
+}
+
+function renderShell(initialEntry = "/") {
   return render(
     <QueryClientProvider client={createQueryClient()}>
       <TooltipProvider>
-        <MemoryRouter initialEntries={["/"]}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <AppShell>
             <h1>Overview</h1>
+            <PathProbe />
           </AppShell>
         </MemoryRouter>
       </TooltipProvider>
@@ -137,6 +142,36 @@ describe("AppShell mobile navigation", () => {
     await waitFor(() => {
       expect(trigger).toHaveFocus();
     });
+  });
+});
+
+describe("AppShell primary tab bar", () => {
+  it("marks the active primary screen and navigates when another tab is chosen", async () => {
+    const user = userEvent.setup();
+    renderShell("/sessions");
+
+    const tablist = screen.getByRole("tablist", { name: "Primary" });
+    const sessionsTab = within(tablist).getByRole("tab", { name: /Sessions/ });
+    expect(sessionsTab).toHaveAttribute("aria-selected", "true");
+
+    await user.click(within(tablist).getByRole("tab", { name: /Fleet/ }));
+
+    expect(screen.getByTestId("pathname")).toHaveTextContent("/pcs");
+    expect(within(tablist).getByRole("tab", { name: /Fleet/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(sessionsTab).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("leaves no primary tab selected on a secondary screen", () => {
+    renderShell("/settings");
+
+    const tablist = screen.getByRole("tablist", { name: "Primary" });
+    const selected = within(tablist)
+      .getAllByRole("tab")
+      .filter((tab) => tab.getAttribute("aria-selected") === "true");
+    expect(selected).toHaveLength(0);
   });
 });
 

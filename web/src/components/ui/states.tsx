@@ -1,8 +1,10 @@
 import { AlertTriangle, Inbox, Lock, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { Glass, Progress } from "glisse";
 
 import { ApiRequestError } from "../../lib/api/client";
 import { cn } from "../../lib/cn";
+import { GlassBackdrop } from "../GlassBackdrop";
 import { BrandMark } from "../Brand";
 import { Button } from "./button";
 import { Skeleton } from "./skeleton";
@@ -16,14 +18,14 @@ function Panel({
   className?: string;
 }) {
   return (
-    <div
+    <Glass
       className={cn(
-        "state-enter flex flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface px-6 py-12 text-center",
+        "state-enter flex flex-col items-center justify-center gap-3 rounded-2xl px-6 py-12 text-center",
         className,
       )}
     >
       {children}
-    </div>
+    </Glass>
   );
 }
 
@@ -72,22 +74,25 @@ export function FullScreenLoader({ label = "Opening the console" }: { label?: st
   return (
     <div
       role="status"
-      className="opening-screen flex min-h-screen flex-col items-center justify-center gap-7 bg-bg px-6 text-center text-text"
+      className="opening-screen relative flex min-h-screen flex-col items-center justify-center gap-7 px-6 text-center text-text"
     >
-      <span className="loader-orbit">
-        <BrandMark className="loader-brand size-14 rounded-xl" />
-      </span>
-      <div aria-hidden="true" className="h-1 w-48 overflow-hidden rounded-full bg-surface-2">
-        <span className="loader-bar block h-full w-1/3 rounded-full bg-accent" />
-      </div>
-      <p className="flex items-center gap-2 text-xs font-medium text-muted">
-        {label}
-        <span className="loading-dots" aria-hidden="true">
-          <span />
-          <span />
-          <span />
+      <GlassBackdrop />
+      <Glass className="relative z-10 flex flex-col items-center gap-6 rounded-3xl px-10 py-9">
+        <span className="loader-orbit">
+          <BrandMark className="loader-brand size-14 rounded-xl" />
         </span>
-      </p>
+        <div className="w-48">
+          <Progress aria-label={label} />
+        </div>
+        <p className="flex items-center gap-2 text-xs font-medium text-muted">
+          {label}
+          <span className="loading-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        </p>
+      </Glass>
     </div>
   );
 }

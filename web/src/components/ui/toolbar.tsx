@@ -1,24 +1,24 @@
-import { Search } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId } from "react";
+import { SearchField, Select as GlisseSelect } from "glisse";
 
 import { cn } from "../../lib/cn";
 import { Input } from "./input";
-import { NativeSelect, NativeSelectOption } from "./native-select";
 
 /**
- * The row of controls above a list.
+ * The row of controls above a list, now a pane of glass over the ambient
+ * backdrop.
  *
  * `role="search"` gives the group a landmark, so a screen-reader user can jump
  * straight to the filters instead of tabbing through the navigation to reach
- * them. The controls keep their own visible focus rings.
+ * them.
  */
 export function FilterBar({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div
       role="search"
       aria-label={label}
-      className="panel mb-4 flex flex-wrap items-center gap-2 px-3 py-2.5"
+      className="glass-filter-bar mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-border/60 bg-surface/50 px-3 py-2.5 backdrop-blur-xl"
     >
       {children}
     </div>
@@ -26,11 +26,11 @@ export function FilterBar({ label, children }: { label: string; children: ReactN
 }
 
 /**
- * A search box for a list.
+ * A search box for a list, drawn by Glisse's SearchField.
  *
  * Typing filters as you go; there is no submit button because the result set is
- * the feedback. `type="search"` gives the browser's own clear affordance and
- * tells mobile keyboards this is a search field.
+ * the feedback. Glisse supplies the magnifier icon and the clear button once
+ * the field has text.
  */
 export function SearchInput({
   value,
@@ -45,23 +45,15 @@ export function SearchInput({
   placeholder?: string;
   className?: string;
 }) {
-  const id = useId();
   return (
-    <div className={cn("relative w-56", className)}>
-      <label htmlFor={id} className="sr-only">
-        {label}
-      </label>
-      <Search
-        className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
-        aria-hidden="true"
-      />
-      <Input
-        id={id}
-        type="search"
+    <div className={cn("w-56", className)}>
+      <SearchField
+        aria-label={label}
+        size="sm"
         value={value}
         placeholder={placeholder ?? label}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-full pl-8 text-xs"
+        onValueChange={onChange}
+        className="w-full"
       />
     </div>
   );
@@ -76,9 +68,6 @@ export function SearchInput({
  * string; turning it into the instants the server compares against is the
  * caller's job (`lib/dateRange`), because only the caller knows which end of the
  * day it means.
- *
- * The label is visible here rather than hidden: a bare date box gives no clue
- * which bound of the range it is.
  */
 export function DateInput({
   value,
@@ -97,13 +86,16 @@ export function DateInput({
       <label htmlFor={id} className="text-xs font-medium text-muted">
         {label}
       </label>
-      <Input
-        id={id}
-        type="date"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-36 text-xs"
-      />
+      <div className="w-36 shrink-0">
+        <Input
+          id={id}
+          type="date"
+          size="md"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="w-full"
+        />
+      </div>
     </div>
   );
 }
@@ -114,12 +106,12 @@ export interface SelectOption<T extends string> {
 }
 
 /**
- * A compact select for a filter.
+ * A compact select, drawn by Glisse's Liquid Glass Select.
  *
- * A native `select` rather than a custom popover: it is keyboard-operable,
- * announced correctly, and works with the operating system's own picker on a
- * touch screen without any of that being reimplemented here. The label is
- * visually hidden but present, so the control is never an unlabelled combo box.
+ * Glisse renders a native `<select>` inside a glass pop-up button, so it stays
+ * keyboard-operable, is announced correctly, and works with the operating
+ * system's own picker on a touch screen. The label is visually hidden unless a
+ * `Field` label already names the control.
  */
 export function Select<T extends string>({
   value,
@@ -130,6 +122,7 @@ export function Select<T extends string>({
   describedBy,
   size = "sm",
   className,
+  disabled,
 }: {
   value: T;
   onChange: (value: T) => void;
@@ -140,6 +133,7 @@ export function Select<T extends string>({
   describedBy?: string;
   size?: "sm" | "md";
   className?: string;
+  disabled?: boolean;
 }) {
   const generated = useId();
   const controlId = id ?? generated;
@@ -152,20 +146,16 @@ export function Select<T extends string>({
           {label}
         </label>
       )}
-      <NativeSelect
+      <GlisseSelect
         id={controlId}
         aria-describedby={describedBy}
         value={value}
-        size={size === "sm" ? "sm" : "default"}
-        onChange={(event) => onChange(event.target.value as T)}
-        className={className}
-      >
-        {options.map((option) => (
-          <NativeSelectOption key={option.value} value={option.value}>
-            {option.label}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        disabled={disabled}
+        size={size === "sm" ? "sm" : "lg"}
+        onValueChange={(next: string) => onChange(next as T)}
+        items={options.map((option) => ({ value: option.value, label: option.label }))}
+        className={cn("max-w-full", className, disabled && "opacity-55")}
+      />
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
+import { Slider } from "glisse";
 
 import { queryKeys } from "../../app/query";
 import { api, ApiRequestError } from "../../lib/api/client";
@@ -18,12 +19,21 @@ const SEVERITIES: ReadonlyArray<{ value: Severity; label: string }> = [
   { value: "critical", label: "Critical" },
 ];
 
-/** Reads a number the operator typed, or `null` when it is not one. */
-function parseSecs(value: string): number | null {
+/** The server's accepted ranges for an alert rule (`routes/alerts.rs`). */
+const VERIFICATION_MAX_SECS = 3600;
+const COOLDOWN_MAX_SECS = 86400;
+
+/** Reads a whole number the operator typed, or `null` when it is not one. */
+function parseSecs(value: string, max: number): number | null {
   const trimmed = value.trim();
   if (!/^\d+$/.test(trimmed)) return null;
   const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= max ? parsed : null;
+}
+
+/** Keeps a slider value useful while the number field holds invalid text. */
+function sliderValue(value: number | null, fallback: number, max: number): number {
+  return Math.min(max, Math.max(0, value ?? fallback));
 }
 
 /**
@@ -51,8 +61,8 @@ export function RuleDialog({
   const [enabled, setEnabled] = useState(rule.enabled);
   const [error, setError] = useState<string | null>(null);
 
-  const verificationSecs = parseSecs(verification);
-  const cooldownSecs = parseSecs(cooldown);
+  const verificationSecs = parseSecs(verification, VERIFICATION_MAX_SECS);
+  const cooldownSecs = parseSecs(cooldown, COOLDOWN_MAX_SECS);
 
   const save = useMutation({
     mutationFn: () =>
@@ -155,36 +165,76 @@ export function RuleDialog({
         <Field
           label="Verification (seconds)"
           description="How long the condition must hold before the alert fires. Zero fires immediately."
-          error={verificationSecs === null ? "Enter a whole number of seconds." : null}
+          error={
+            verificationSecs === null
+              ? `Enter a whole number from 0 to ${VERIFICATION_MAX_SECS}.`
+              : null
+          }
         >
           {({ id, describedBy }) => (
-            <Input
-              id={id}
-              aria-describedby={describedBy}
-              value={verification}
-              onChange={(event) => setVerification(event.target.value)}
-              inputMode="numeric"
-              autoComplete="off"
-              invalid={verificationSecs === null}
-            />
+            <div className="flex items-center gap-4">
+              <div className="w-24 shrink-0">
+                <Input
+                  id={id}
+                  aria-describedby={describedBy}
+                  size="md"
+                  value={verification}
+                  onChange={(event) => setVerification(event.target.value)}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  invalid={verificationSecs === null}
+                  className="w-full"
+                />
+              </div>
+              <Slider
+                aria-label="Verification seconds slider"
+                aria-describedby={describedBy}
+                min={0}
+                max={VERIFICATION_MAX_SECS}
+                step={5}
+                value={sliderValue(verificationSecs, rule.verification_secs, VERIFICATION_MAX_SECS)}
+                onValueChange={(next) => setVerification(String(next))}
+                className="min-w-0 flex-1"
+              />
+            </div>
           )}
         </Field>
 
         <Field
           label="Cooldown (seconds)"
           description="After an alert resolves, how long the engine waits before raising it again."
-          error={cooldownSecs === null ? "Enter a whole number of seconds." : null}
+          error={
+            cooldownSecs === null
+              ? `Enter a whole number from 0 to ${COOLDOWN_MAX_SECS}.`
+              : null
+          }
         >
           {({ id, describedBy }) => (
-            <Input
-              id={id}
-              aria-describedby={describedBy}
-              value={cooldown}
-              onChange={(event) => setCooldown(event.target.value)}
-              inputMode="numeric"
-              autoComplete="off"
-              invalid={cooldownSecs === null}
-            />
+            <div className="flex items-center gap-4">
+              <div className="w-24 shrink-0">
+                <Input
+                  id={id}
+                  aria-describedby={describedBy}
+                  size="md"
+                  value={cooldown}
+                  onChange={(event) => setCooldown(event.target.value)}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  invalid={cooldownSecs === null}
+                  className="w-full"
+                />
+              </div>
+              <Slider
+                aria-label="Cooldown seconds slider"
+                aria-describedby={describedBy}
+                min={0}
+                max={COOLDOWN_MAX_SECS}
+                step={30}
+                value={sliderValue(cooldownSecs, rule.cooldown_secs, COOLDOWN_MAX_SECS)}
+                onValueChange={(next) => setCooldown(String(next))}
+                className="min-w-0 flex-1"
+              />
+            </div>
           )}
         </Field>
 

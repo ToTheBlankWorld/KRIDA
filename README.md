@@ -33,9 +33,10 @@ agent heartbeats and events, inventory, sessions, alerts and policy) - never thr
 SQL inserts.
 
 > **Gallery note:** the images below were captured before the December 2026
-> dashboard refreshes (D-086 through D-091). Routes, controls and flows are unchanged;
+> dashboard refreshes (D-086 through D-093). Routes, controls and flows are unchanged;
 > the palette, K-tile logo, shell and overview/login layout now follow the "floor control"
-> identity described under [Dashboard experience](#dashboard-experience).
+> identity described under [Dashboard experience](#dashboard-experience), with Glisse
+> controls and Liquid Glass UI surfaces added by D-093.
 
 ### Dashboard tour — dark theme
 
@@ -137,6 +138,11 @@ Archivo Variable's width axis gives headings and scoreboard numerals a condensed
 voice while body text stays normal width, with Geist Mono kept for identifiers and numeric
 data. The geometric **K** tile is the only brand ornament, and the layout itself carries the
 product story: a venue floor grid, an availability meter and a sign-in LAN schematic.
+Since D-093 the controls use **Glisse** (Apple-style Liquid Glass for React) over a subtle
+ambient colour/grid backdrop, while **Liquid Glass UI** adds WebGL2 glass for the overview
+status board, Settings tabs and link buttons. Both libraries are themed from the KRIDA
+tokens; tables stay plain readable surfaces so dense operational data never sits on a
+refraction effect.
 
 - **New brand mark** - the flat K tile is a shared React component
   (`web/src/components/Brand.tsx`) and the same blue tile with a green signal dot is exported
@@ -154,14 +160,15 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
   and one active session, a server rack, an operator desk and an animated LAN backbone, with
   a legend and the three-step pipeline (gaming PCs → venue server → operator desk). The panel
   is hidden below `sm` so the form stays immediately reachable on a phone.
-- **Operations shell and overview** — the sidebar is a solid control rail with the brand
-  header, sentence-case navigation groups, an active accent rail and a hardware-style server
-  card (version, protocol, LAN scope); the sticky top bar adds a local **venue clock**. The
-  overview is a status board with an alert-colour rail, condensed headline, three actions and
-  a **segmented fleet-availability meter**, followed by a six-cell metric strip and the
+- **Operations shell and overview** — the sidebar is a floating glass rail with the brand
+  header, sentence-case navigation groups, an active glass selection and a server
+  card (version, protocol, LAN scope); the sticky glass top bar adds a local **venue
+  clock**, live channel badge, theme switch and glass account menu. The overview is a
+  WebGL `GlassCard` status board with an alert-colour rail, condensed headline and a
+  **segmented fleet-availability meter**, followed by a six-cell metric strip and the
   **Venue floor** station grid (identity LED, device count or offline state, location, open
-  alert rail/badge and legend). A live **On the floor now** panel lists active customer
-  sessions beside the open **Needs attention** queue.
+  alert rail/badge, right-click actions and legend). A live **On the floor now** panel lists
+  active customer sessions beside the open **Needs attention** queue.
 - **Deliberate motion** — every screen opens with a short rise/slide sequence, the sign-in
   page choreographs its columns and boots the floor-map stations, data tables and list rows
   stagger in, dialogs/menus/tooltips open and close, the mobile drawer slides in, buttons
@@ -175,24 +182,32 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
   loading labels (`Loading alerts`, `Loading the alert`, `Loading the PC`, etc.). Toasts
   carry a draining lifetime rail and a thin top progress bar appears while queries are in
   flight. Under `prefers-reduced-motion`, durations, delays and iterations all collapse so
-  nothing waits invisible; there are no ambient orbs, grids, glow shadows or gradient text.
+  nothing waits invisible; the ambient backdrop is static decoration and Glisse/Liquid Glass
+  also honour reduced transparency and reduced motion. Glass menus, dialogs, tabs and the
+  mobile tab bar remain real keyboard-operable controls, and table row menus stay on the
+  portal-based Radix DropdownMenu so they are never clipped by horizontal table scrolling.
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
   colours; consistent cards, tables, filters, badges, inputs, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
-- **Toolchain and shadcn/ui** — React 19 + TypeScript built with Webpack 5 and SWC on
-  Node.js, styled with Tailwind CSS 4, with shadcn/ui primitives (Radix UI based) in
-  `web/src/components/ui` and focused app wrappers in `web/src/components/ui/{panel,app-dialog,app-tooltip,data-table,menu,field,toolbar}.tsx`. The sign-in and settings forms use
-  shadcn Input, Label, Textarea, Button and Switch controls; filters use shadcn
-  NativeSelect; data tables use shadcn Table; dialogs, tooltips and account menus use
-  shadcn Dialog, Tooltip and DropdownMenu. `components.json` records the registry
-  configuration. Tests run on Jest 30 + Testing Library. `pnpm dev` starts a Node.js
-  Webpack dev server on `http://127.0.0.1:3000` and proxies `/api` and `/healthz` to the
-  KRIDA server; `pnpm build` emits the static `web/dist` bundle that the Rust server
-  serves same-origin in production. There is no Vite or Vitest dependency.
-- **Responsive by construction** — persistent sidebar on desktop and a modal navigation
-  drawer on small screens (focus moves inside, Tab stays inside, Escape or the close
-  button dismisses it and returns focus to the menu button), stacking KPI grids and
-  horizontally contained tables at a 390 px viewport.
+- **Toolchain, Glisse and Liquid Glass UI** — React 19 + TypeScript built with Webpack 5
+  and SWC on Node.js, styled with Tailwind CSS 4. **Glisse 1.0.2** supplies the glass
+  Button, Input/SearchField, Select, Switch, Slider, Stepper, Checkbox, Menu, ContextMenu,
+  Modal, Progress, Spinner, Sidebar, TabBar, Toolbar, ScrollArea and Glass surfaces; KRIDA
+  wrappers in `web/src/components/ui/` keep the console's call-site APIs and focus
+  behaviour. **Liquid Glass UI** (MIT, vendored verbatim in
+  `web/src/components/liquid-glass/` with `@ui-sdk/core` + `@ui-sdk/react` 0.1.0-beta.13)
+  provides the WebGL2 `GlassCard` + `GlassBadge` on the overview, `GlassTabs` in Settings
+  and `GlassButton` link buttons. `components.json` and the remaining `ui/*` primitives keep
+  the shadcn/Radix layer for tables, tooltips, the shadcn Textarea fallback and portal-based
+  row menus. Tests run on Jest 30 + Testing Library. `pnpm dev` starts a Node.js Webpack dev
+  server on `http://127.0.0.1:3000` and proxies `/api` and `/healthz` to the KRIDA server;
+  `pnpm build` emits the static `web/dist` bundle that the Rust server serves same-origin in
+  production. There is no Vite or Vitest dependency.
+- **Responsive by construction** — floating glass sidebar on desktop, a fixed floating
+  primary tab bar (Overview / Alerts / Sessions / Fleet) plus a modal navigation drawer on
+  small screens (focus moves inside, Tab stays inside, Escape or the close button dismisses
+  it and returns focus to the menu button), stacking KPI grids and horizontally contained
+  tables at a 390 px viewport.
 - **Accessible** — labelled controls, visible focus rings, skip-to-content link, proper
   landmarks, semantic headings, reduced-motion support and WCAG AA contrast tokens.
   Controlled dialogs return focus to the control that opened them.
@@ -201,7 +216,7 @@ product story: a venue floor grid, an availability meter and a sign-in LAN schem
 
 | Check | Result | Method |
 | --- | --- | --- |
-| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** — 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090, D-091 and D-092 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations | axe-core 4.14.1 in headless Chrome against the release server over loopback TLS |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** - 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090, D-091 and D-092 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations; D-093 audited 25 glass-layer states with 0 violations | axe-core 4.14.1 in headless Chrome; D-093 ran against the Node dev server with a local mock API fixture after entrance animations settled (desktop routes in dark/light, rule dialog dark/light, login dark/light, mobile overview dark/light and mobile drawer) |
 | Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation; post-1.0.0: administration, new operator / new token / token reveal / change password dialogs, administration mobile | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
 | Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected, as are the deliberate duplicate-operator 409 and wrong-current-password 400 refusals in the administration harness |
 | Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
@@ -217,6 +232,19 @@ build budgets measured by `pnpm bundle:check` after D-091: JavaScript **244.8 Ki
 
 - Refreshed every dashboard screen and shared primitive without changing API contracts or
   server-side authorisation.
+- Added the **glass interface layer** (D-093): **Glisse 1.0.2** replaces the everyday
+  controls (glass buttons, inputs, selects, switches, sliders, steppers, checkboxes,
+  floating sidebar, tab bar, modal, progress/spinner, account menu and overview context
+  menu) over a decorative ambient backdrop mapped to the KRIDA palette; **Liquid Glass UI**
+  (MIT, vendored verbatim with `@ui-sdk/core` + `@ui-sdk/react`) adds WebGL2 `GlassCard` +
+  `GlassBadge`, `GlassTabs` and `GlassButton` link buttons. Fixed dark-theme tab-label
+  contrast, hidden the desktop menu button on the sidebar layout, moved the overview badge
+  off the availability inset, made the mobile tab bar float and clear content, restored
+  exact whole-second rule inputs with server-range validation beside the sliders, and kept
+  table row menus on portal-based Radix DropdownMenu so they are not clipped. Raised the
+  bundle ceilings after measuring JS **386.7 KiB** / 416, CSS **23.2 KiB** / 28, entry
+  **228.1 KiB** / 244; 17 files / 167 tests pass; axe-core 0 violations on 25 states in
+  dark/light desktop, login, rule dialog and mobile.
 - Restyled the console to the "arcade after dark" identity (D-086), then the "signal
   room" identity (D-087), then replaced both with the "ledger desk" identity (D-088) after
   owner feedback: green-ink/porcelain surfaces, a muted petrol accent and status-only
@@ -367,7 +395,7 @@ KRIDA/
 │   ├── krida-core/         Domain model, protocol contracts, shared errors (no I/O)
 │   ├── krida-agent/        Device detection engine, service host, authenticated transport
 │   └── krida-server/       Central Axum server, bootstrap binary and service host
-├── web/                    React dashboard (React 19, TypeScript, shadcn/ui, Tailwind CSS 4, Webpack 5, Jest)
+├── web/                    React dashboard (React 19, TypeScript, Glisse, Liquid Glass UI, shadcn/ui, Tailwind CSS 4, Webpack 5, Jest)
 ├── docs/                   Architecture, security, operations, testing and screenshots
 ├── deploy/                 Windows agent packaging assets and local Docker Compose
 └── scripts/                Developer, packaging, release, smoke and acceptance automation

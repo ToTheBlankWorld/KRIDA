@@ -73,4 +73,60 @@ describe("RuleDialog", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
   });
+
+  it("keeps exact whole-second inputs and rejects values outside the server's limits", async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RuleDialog rule={RULE} onOpenChange={jest.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const verification = screen.getByLabelText("Verification (seconds)");
+    const cooldown = screen.getByLabelText("Cooldown (seconds)");
+    const save = screen.getByRole("button", { name: "Save rule" });
+
+    await user.clear(verification);
+    await user.type(verification, "4000");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter a whole number from 0 to 3600.",
+    );
+    expect(save).toBeDisabled();
+
+    await user.clear(verification);
+    await user.type(verification, "45");
+    await user.clear(cooldown);
+    await user.type(cooldown, "7200");
+    expect(save).toBeEnabled();
+    await user.click(save);
+
+    await waitFor(() => {
+      expect(api.updateAlertRule).toHaveBeenCalledWith("peripheral_removed", {
+        severity: "warning",
+        sessionSeverity: "critical",
+        verificationSecs: 45,
+        cooldownSecs: 7200,
+        enabled: true,
+      });
+    });
+  });
+
+  it("rejects a non-numeric cooldown instead of silently saving the old value", async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RuleDialog rule={RULE} onOpenChange={jest.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const cooldown = screen.getByLabelText("Cooldown (seconds)");
+    await user.clear(cooldown);
+    await user.type(cooldown, "5m");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter a whole number from 0 to 86400.",
+    );
+    expect(screen.getByRole("button", { name: "Save rule" })).toBeDisabled();
+    expect(api.updateAlertRule).not.toHaveBeenCalled();
+  });
 });

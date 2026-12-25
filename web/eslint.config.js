@@ -5,7 +5,10 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "coverage"] },
+  // Liquid Glass UI is vendored verbatim from its MIT source (see
+  // src/components/liquid-glass/README note in docs) and is type-checked by
+  // `tsc` but not linted against this repository's stricter rules.
+  { ignores: ["dist", "node_modules", "coverage", "src/components/liquid-glass"] },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [

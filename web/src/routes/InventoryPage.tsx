@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, MoreHorizontal, PackagePlus, Package, Upload, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { Checkbox, Toolbar } from "glisse";
 import { toast } from "../lib/toast";
 
 import { PageHeader } from "../components/PageHeader";
@@ -19,6 +20,7 @@ import { formatRelative, humanise } from "../lib/format";
 import { readNumberParam } from "../lib/urlFilters";
 import { useUrlFilters } from "../lib/useUrlFilters";
 import { Button } from "../components/ui/button";
+import { GlassLinkButton } from "../components/ui/glass-link-button";
 import { Dialog } from "../components/ui/app-dialog";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
@@ -26,7 +28,6 @@ import { TableSkeleton } from "../components/ui/loading-skeletons";
 import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
 import { FilterBar, SearchInput, Select } from "../components/ui/toolbar";
-import { cn } from "../lib/cn";
 
 const PAGE_SIZE = 25;
 
@@ -122,34 +123,82 @@ export function InventoryPage() {
     set({ sort: column === "label" && nextDir === "asc" ? null : column, dir: nextDir, offset: 0 });
   };
 
+  const unassign = (asset: Asset) => {
+    void api
+      .unassignAsset(asset.id)
+      .then(async () => {
+        toast.success(`${asset.label} is back in stock`);
+        await queryClient.invalidateQueries({ queryKey: ["inventory"] });
+        await queryClient.invalidateQueries({ queryKey: ["pc"] });
+      })
+      .catch((error: unknown) => {
+        toast.error(
+          error instanceof ApiRequestError
+            ? error.message
+            : "The peripheral could not be unassigned.",
+        );
+      });
+  };
+
+  const restore = (asset: Asset) => {
+    void api
+      .restoreAsset(asset.id)
+      .then(async () => {
+        toast.success(`${asset.label} is back in stock`);
+        await queryClient.invalidateQueries({ queryKey: ["inventory"] });
+        await queryClient.invalidateQueries({ queryKey: ["pc"] });
+      })
+      .catch((error: unknown) => {
+        toast.error(
+          error instanceof ApiRequestError
+            ? error.message
+            : "The peripheral could not be restored.",
+        );
+      });
+  };
+
   return (
     <>
       <PageHeader
         title="Inventory"
         description="Equipment the venue owns, and where the fleet says it is. A serial number is what lets the register match a unit across machines."
         actions={
-          <>
-            {canExport && (
-              <Button asChild variant="secondary" size="sm">
-                <a href={inventoryExportPath(filters)} download>
-                  <Download className="size-3.5" aria-hidden="true" />
-                  Export CSV
-                </a>
-              </Button>
-            )}
-            {canManage && (
-              <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)}>
-                <Upload className="size-3.5" aria-hidden="true" />
-                Import CSV
-              </Button>
-            )}
-            {canManage && (
-              <Button size="sm" onClick={() => setRegisterOpen(true)}>
-                <PackagePlus className="size-3.5" aria-hidden="true" />
-                Register
-              </Button>
-            )}
-          </>
+          <Toolbar
+            aria-label="Inventory actions"
+            items={[
+              ...(canExport
+                ? [
+                    <GlassLinkButton key="export" variant="secondary" size="sm">
+                      <a href={inventoryExportPath(filters)} download>
+                        <Download className="size-3.5" aria-hidden="true" />
+                        Export CSV
+                      </a>
+                    </GlassLinkButton>,
+                  ]
+                : []),
+              ...(canManage
+                ? [
+                    <Button
+                      key="import"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setImportOpen(true)}
+                    >
+                      <Upload className="size-3.5" aria-hidden="true" />
+                      Import CSV
+                    </Button>,
+                    <Button
+                      key="register"
+                      size="sm"
+                      onClick={() => setRegisterOpen(true)}
+                    >
+                      <PackagePlus className="size-3.5" aria-hidden="true" />
+                      Register
+                    </Button>,
+                  ]
+                : []),
+            ]}
+          />
         }
       />
 
@@ -178,15 +227,15 @@ export function InventoryPage() {
           options={STATES}
           onChange={(value) => set({ state: value === "all" ? null : value, offset: 0 })}
         />
-        <Button
-          variant={attention ? "secondary" : "ghost"}
-          size="sm"
-          aria-pressed={attention}
-          onClick={() => set({ attention: attention ? null : "true", offset: 0 })}
-          className={cn(attention && "border-warning/50 text-warning")}
-        >
+        <label className="flex cursor-pointer items-center gap-2 px-1 text-xs font-medium text-text">
+          <Checkbox
+            checked={attention}
+            onCheckedChange={(checked) =>
+              set({ attention: checked ? "true" : null, offset: 0 })
+            }
+          />
           Needs attention
-        </Button>
+        </label>
         {filtered && (
           <Button
             variant="ghost"
@@ -352,10 +401,16 @@ export function InventoryPage() {
                   </Td>
                   {canManage && (
                     <Td>
+                      {/* Radix portals the row menu to <body>; an in-place menu
+                          would be clipped by the table's horizontal scroller. */}
                       <Menu
                         label={`Actions for ${asset.label}`}
                         trigger={
-                          <Button variant="ghost" size="sm" aria-label={`Actions for ${asset.label}`}>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Actions for ${asset.label}`}
+                          >
                             <MoreHorizontal className="size-4" aria-hidden="true" />
                           </Button>
                         }
@@ -369,48 +424,10 @@ export function InventoryPage() {
                         )}
                         <MenuSeparator />
                         {asset.pc_id !== null && asset.state !== "retired" && (
-                          <MenuItem
-                            onSelect={() => {
-                              void api
-                                .unassignAsset(asset.id)
-                                .then(async () => {
-                                  toast.success(`${asset.label} is back in stock`);
-                                  await queryClient.invalidateQueries({ queryKey: ["inventory"] });
-                                  await queryClient.invalidateQueries({ queryKey: ["pc"] });
-                                })
-                                .catch((error: unknown) => {
-                                  toast.error(
-                                    error instanceof ApiRequestError
-                                      ? error.message
-                                      : "The peripheral could not be unassigned.",
-                                  );
-                                });
-                            }}
-                          >
-                            Unassign
-                          </MenuItem>
+                          <MenuItem onSelect={() => unassign(asset)}>Unassign</MenuItem>
                         )}
                         {asset.state === "retired" ? (
-                          <MenuItem
-                            onSelect={() => {
-                              void api
-                                .restoreAsset(asset.id)
-                                .then(async () => {
-                                  toast.success(`${asset.label} is back in stock`);
-                                  await queryClient.invalidateQueries({ queryKey: ["inventory"] });
-                                  await queryClient.invalidateQueries({ queryKey: ["pc"] });
-                                })
-                                .catch((error: unknown) => {
-                                  toast.error(
-                                    error instanceof ApiRequestError
-                                      ? error.message
-                                      : "The peripheral could not be restored.",
-                                  );
-                                });
-                            }}
-                          >
-                            Restore to stock
-                          </MenuItem>
+                          <MenuItem onSelect={() => restore(asset)}>Restore to stock</MenuItem>
                         ) : (
                           <MenuItem danger onSelect={() => setRetiring(asset)}>
                             Retire

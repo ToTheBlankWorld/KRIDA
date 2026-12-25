@@ -20,7 +20,8 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "erasableSyntaxOnly": true,
+    // The vendored Liquid Glass UI engine uses TypeScript parameter
+    // properties; SWC erases them at build time, so erasableSyntaxOnly is off.
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true,
     "noImplicitOverride": true,

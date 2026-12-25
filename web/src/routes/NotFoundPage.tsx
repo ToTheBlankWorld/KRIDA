@@ -1,7 +1,7 @@
 import { Compass } from "lucide-react";
 import { Link } from "react-router";
 
-import { Button } from "../components/ui/button";
+import { GlassLinkButton } from "../components/ui/glass-link-button";
 
 /** Shown for a path the application does not route. */
 export function NotFoundPage() {
@@ -14,9 +14,9 @@ export function NotFoundPage() {
           The address may be mistyped, or the screen may belong to a newer build of the dashboard.
         </p>
       </div>
-      <Button asChild variant="secondary">
+      <GlassLinkButton variant="secondary">
         <Link to="/">Back to the overview</Link>
-      </Button>
+      </GlassLinkButton>
     </div>
   );
 }

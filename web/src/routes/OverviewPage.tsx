@@ -11,8 +11,12 @@ import {
   Timer,
   Usb,
 } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { ContextMenu } from "glisse";
 
+import { GlassBadge } from "../components/liquid-glass/glass-badge";
+import { GlassCard } from "../components/liquid-glass/glass-card";
+import { GlassLinkButton } from "../components/ui/glass-link-button";
 import { PageHeader } from "../components/PageHeader";
 import { SeverityBadge } from "../components/alerts/badges";
 import { Badge, Stat } from "../components/ui/badge";
@@ -30,12 +34,6 @@ import { formatRelative, plural } from "../lib/format";
 import { sessionTiming } from "../lib/session";
 import { cn } from "../lib/cn";
 
-const PRIMARY_LINK =
-  "inline-flex h-10 items-center gap-2 rounded-[10px] bg-accent px-4 text-[13px] font-semibold text-accent-text shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-[background-color,transform] hover:bg-accent-strong active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
-
-const SECONDARY_LINK =
-  "inline-flex h-10 items-center gap-2 rounded-[10px] border border-border bg-surface px-4 text-[13px] font-semibold text-text transition-[background-color,border-color,transform] hover:border-border-strong hover:bg-surface-2/70 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
-
 const CARD_LINK =
   "inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:text-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
@@ -50,6 +48,7 @@ const OVERVIEW_DESCRIPTION =
 
 /** The venue at a glance: what is online, what is open, what just happened. */
 export function OverviewPage() {
+  const navigate = useNavigate();
   const overview = useQuery({ queryKey: queryKeys.overview, queryFn: api.overview });
   const openAlerts = useQuery({
     queryKey: queryKeys.alerts({ state: "open", limit: 50 }),
@@ -126,7 +125,7 @@ export function OverviewPage() {
     <>
       <PageHeader title="Overview" description={OVERVIEW_DESCRIPTION} />
 
-      <Card className="reveal reveal-delay-1 relative mb-5 overflow-hidden">
+      <GlassCard className="reveal reveal-delay-1 relative mb-5 overflow-hidden rounded-3xl">
         <span className={cn("absolute inset-y-0 left-0 w-1", statusRail)} aria-hidden="true" />
         <div className="grid gap-6 px-5 py-5 pl-6 sm:px-7 sm:py-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-center lg:gap-8">
           <div className="flex min-w-0 items-start gap-4">
@@ -140,19 +139,28 @@ export function OverviewPage() {
               <StatusIcon className="size-5" />
             </span>
             <div className="min-w-0">
-              <span
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none",
-                  statusTone,
-                )}
-              >
-                <StatusIcon className="size-3.5 sm:hidden" aria-hidden="true" />
-                {status.tone === "critical"
-                  ? "Critical"
-                  : status.tone === "warning"
-                    ? "Needs review"
-                    : "All clear"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none",
+                    statusTone,
+                  )}
+                >
+                  <StatusIcon className="size-3.5 sm:hidden" aria-hidden="true" />
+                  {status.tone === "critical"
+                    ? "Critical"
+                    : status.tone === "warning"
+                      ? "Needs review"
+                      : "All clear"}
+                </span>
+                <GlassBadge
+                  className="bg-accent text-accent-text"
+                  dotColor="currentColor"
+                  speed={0.25}
+                >
+                  Live
+                </GlassBadge>
+              </div>
               <h2 className="type-display mt-3 text-balance text-[28px] text-text sm:text-[34px]">
                 {status.title}
               </h2>
@@ -161,15 +169,19 @@ export function OverviewPage() {
               </p>
 
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                <Link to="/alerts" className={PRIMARY_LINK}>
-                  <ShieldAlert className="size-3.5" aria-hidden="true" />
-                  Open alert queue
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </Link>
-                <Link to="/sessions" className={SECONDARY_LINK}>
-                  <Timer className="size-3.5" aria-hidden="true" />
-                  Sessions board
-                </Link>
+                <GlassLinkButton variant="primary">
+                  <Link to="/alerts">
+                    <ShieldAlert className="size-3.5" aria-hidden="true" />
+                    Open alert queue
+                    <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                </GlassLinkButton>
+                <GlassLinkButton variant="secondary">
+                  <Link to="/sessions">
+                    <Timer className="size-3.5" aria-hidden="true" />
+                    Sessions board
+                  </Link>
+                </GlassLinkButton>
               </div>
             </div>
           </div>
@@ -203,7 +215,7 @@ export function OverviewPage() {
             </p>
           </div>
         </div>
-      </Card>
+      </GlassCard>
 
       <div className="stagger panel mb-5 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
         <Stat
@@ -301,17 +313,35 @@ export function OverviewPage() {
               <ul className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
                 {fleet.map((pc) => (
                   <li key={pc.id}>
-                    <Link
-                      to={`/pcs/${pc.id}`}
-                      className={cn(
-                        "group relative flex h-full flex-col justify-between gap-2 overflow-hidden rounded-[10px] border px-3 py-2.5 transition-[border-color,background-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                        pc.open_alerts > 0
-                          ? "border-border bg-surface hover:border-warning/60 hover:bg-warning-soft/15"
-                          : pc.status === "online"
-                            ? "border-border bg-surface hover:border-accent/50 hover:bg-surface-2/40"
-                            : "border-border/70 bg-bg/45 hover:border-border-strong hover:bg-surface-2/30",
-                      )}
+                    <ContextMenu
+                      className="h-full"
+                      aria-label={`Actions for ${pc.name}`}
+                      items={[
+                        {
+                          label: "Open PC",
+                          onSelect: () => {
+                            void navigate(`/pcs/${pc.id}`);
+                          },
+                        },
+                        {
+                          label: "View alerts",
+                          onSelect: () => {
+                            void navigate(`/alerts?pc=${pc.id}`);
+                          },
+                        },
+                      ]}
                     >
+                      <Link
+                        to={`/pcs/${pc.id}`}
+                        className={cn(
+                          "group relative flex h-full flex-col justify-between gap-2 overflow-hidden rounded-[10px] border px-3 py-2.5 transition-[border-color,background-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                          pc.open_alerts > 0
+                            ? "border-border bg-surface hover:border-warning/60 hover:bg-warning-soft/15"
+                            : pc.status === "online"
+                              ? "border-border bg-surface hover:border-accent/50 hover:bg-surface-2/40"
+                              : "border-border/70 bg-bg/45 hover:border-border-strong hover:bg-surface-2/30",
+                        )}
+                      >
                       {pc.open_alerts > 0 && (
                         <span
                           className="absolute inset-y-0 left-0 w-[3px] bg-warning"
@@ -349,7 +379,8 @@ export function OverviewPage() {
                           </span>
                         )}
                       </span>
-                    </Link>
+                      </Link>
+                    </ContextMenu>
                   </li>
                 ))}
               </ul>

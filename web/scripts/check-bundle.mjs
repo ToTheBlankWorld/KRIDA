@@ -36,10 +36,17 @@ const KIB = 1024;
 // shadcn/ui primitives. Webpack's CommonJS runtime and the shadcn/Radix dependencies
 // move the measured tree to JS 244.8 KiB / entry 186.2 KiB / CSS 14.1 KiB, so the
 // reviewed ceilings move 214 -> 256 KiB JS and 180 -> 196 KiB entry; CSS stays 20 KiB.
+// D-093 adopts Glisse as the control system and Liquid Glass UI for WebGL glass
+// surfaces and link buttons. Glisse (buttons, fields, sidebar, tab bar, menus,
+// modal) is in the entry; the Liquid Glass engine is an async chunk loaded only
+// on screens that use it. Radix DropdownMenu stays for table row menus because
+// it portals out of the horizontal scroller. Measured JS 386.7 KiB / entry
+// 228.1 KiB / CSS 23.2 KiB, so the ceilings move 256 -> 416 JS, 196 -> 244 entry,
+// 20 -> 28 CSS.
 const BUDGET = {
-  js: 256,
-  css: 20,
-  entry: 196,
+  js: 416,
+  css: 28,
+  entry: 244,
 };
 
 if (!existsSync(DIST)) {

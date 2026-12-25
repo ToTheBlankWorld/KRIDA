@@ -7,6 +7,7 @@ import { queryKeys } from "../../app/query";
 import { api, ApiRequestError, inventoryTemplatePath } from "../../lib/api/client";
 import { plural } from "../../lib/format";
 import { Button } from "../ui/button";
+import { GlassLinkButton } from "../ui/glass-link-button";
 import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 
@@ -127,12 +128,12 @@ export function ImportDialog({ onOpenChange }: { onOpenChange: (open: boolean) =
             An import only adds units; it never edits an existing row. Start from the template rather
             than an export, which carries extra derived columns.
           </p>
-          <Button asChild variant="secondary" size="sm" className="mt-3">
+          <GlassLinkButton variant="secondary" size="sm" className="mt-3">
             <a href={inventoryTemplatePath()} download>
               <Download className="size-3.5" aria-hidden="true" />
               Download template
             </a>
-          </Button>
+          </GlassLinkButton>
         </div>
 
         <Field

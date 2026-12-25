@@ -348,7 +348,7 @@ as the `system` actor with the fact that justified them.
 
 ### 3.4 `web` — the owner dashboard
 
-**Introduced: Stage 07.** React 19 + TypeScript SPA, built with Webpack 5 and SWC on Node.js (D-091), styled with Tailwind 4 and composed from shadcn/ui primitives (Radix UI) in `web/src/components/ui`. Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the others. Zod is configured `jitless: true` so parsing never probes `new Function` under the `script-src 'self'` CSP (D-068).
+**Introduced: Stage 07.** React 19 + TypeScript SPA, built with Webpack 5 and SWC on Node.js (D-091), styled with Tailwind 4. Everyday controls are **Glisse 1.0.2** glass components wrapped in `web/src/components/ui`; **Liquid Glass UI** (vendored verbatim under `web/src/components/liquid-glass/`, MIT, `@ui-sdk/core` + `@ui-sdk/react` 0.1.0-beta.13) supplies WebGL2 glass surfaces (`GlassCard`, `GlassBadge`, `GlassTabs`, `GlassButton` link buttons), and shadcn/ui primitives (Radix UI) remain for tables, tooltips, textareas and portal-based row menus (D-093). Server state is read through TanStack Query; every response is parsed through a Zod schema in `web/src/lib/api/schemas.ts` before the UI sees it. Routing is React Router with every screen behind `React.lazy`, so a cold load downloads the shell and the screen it opens, not the others. The Liquid Glass engine is a shared async chunk loaded only when a screen uses it. Zod is configured `jitless: true` so parsing never probes `new Function` under the `script-src 'self'` CSP (D-068).
 
 - Served by the Rust server from the same origin as the API. Same-origin avoids CORS entirely and lets the session cookie be `SameSite=Strict` with no cross-site exceptions. The server reads the build from `KRIDA_WEB_DIR` (default `web/dist`); an absent build is a `503`, never a blank page (D-040).
 - **Administration** (`/administration`, post-1.0.0) is lazy-loaded and split by permission: operator accounts (`manage_users`) and enrolment tokens (`manage_devices`). The account menu exposes self-service password change to every signed-in operator. The UI hides unusable controls but the server enforces every endpoint.
@@ -357,7 +357,8 @@ as the `system` actor with the fact that justified them.
 - Live updates via the WebSocket hub; HTTP is used for all mutations and for initial page loads. A socket message is a *hint to refetch*, never data to render (D-039).
 - No fabricated data. Empty states are explicit; a component that has no backend data shows an empty state, never a plausible-looking placeholder.
 - Theme is a stored choice, else `prefers-color-scheme`, else dark. Both palettes are checked for contrast by a unit test rather than by eye.
-- The bundle size is a gate, not an aspiration: `pnpm bundle:check` fails the build above 256 KiB gzip JavaScript, 20 KiB CSS, or 196 KiB for the entry chunk (D-042, D-051, raised for the Webpack + shadcn/ui toolchain by D-091).
+- Glass layer (D-093): Glisse is themed only through its `--lg-*` custom properties mapped to KRIDA tokens per theme; clear glass refracts a fixed decorative `GlassBackdrop` marked `data-glisse-backdrop` and hidden from assistive technology. Tailwind's `dark:` variant is bound to `[data-theme="dark"]` so Liquid Glass labels follow the stored theme. The desktop rail is Glisse `Sidebar`, the mobile drawer is a `Glass` dialog, and primary navigation below 768 px is a fixed Glisse `TabBar` with content clearance. Glisse's `SidebarInset` is the single `<main>`; the routed skip target is a plain element inside it. Table row-action menus stay on portal-based Radix `DropdownMenu` because Glisse's in-place `Menu` is clipped by horizontal table scrollers; Glisse `Menu`/`ContextMenu` are used where nothing clips them.
+- The bundle size is a gate, not an aspiration: `pnpm bundle:check` fails the build above 416 KiB gzip JavaScript, 28 KiB CSS, or 244 KiB for the entry chunk (D-042, D-051, D-091, raised for the glass layer by D-093; measured 386.7 / 23.2 / 228.1 KiB).
 - Toolchain pins are deliberate and recorded in D-041: TypeScript `~5.9` and ESLint 9 because the type-aware lint stack does not yet support newer majors.
 
 ---
@@ -976,7 +977,7 @@ reference.
 | System metrics | `sysinfo` (evaluated against direct PDH/`GetSystemTimes`) | Adequate and maintained; re-validated in Stage 12 against accuracy requirements |
 | Agent local store | `redb` | Pure-Rust embedded key-value store: no C dependency, no advisory, no `links` clash with sqlx (D-023) |
 | Agent configuration | TOML via `toml`, validated before use | Human-editable by a venue technician, which JSON is not |
-| Frontend | React 19 + TypeScript + Tailwind 4 + shadcn/ui (Radix UI), Webpack 5 + SWC, Jest 30 | Accessible owned components, Node.js build/dev toolchain without Vite, no runtime CDN dependency, static output served by the Rust server (D-091) |
+| Frontend | React 19 + TypeScript + Tailwind 4 + Glisse 1.0.2 + Liquid Glass UI + shadcn/ui (Radix UI), Webpack 5 + SWC, Jest 30 | Accessible glass controls and WebGL surfaces with CSS fallbacks, portal-based table menus, Node.js build/dev toolchain without Vite, no runtime CDN dependency, static output served by the Rust server (D-091, D-093) |
 
 Rejected and deferred options are recorded with rationale in [DECISIONS.md](DECISIONS.md).
 

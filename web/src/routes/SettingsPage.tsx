@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, Timer, Wrench } from "lucide-react";
 import { useId, useState } from "react";
+import { Stepper } from "glisse";
 
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
+import { GlassTabs, type GlassTabOption } from "../components/liquid-glass/glass-tabs";
 import { PageHeader } from "../components/PageHeader";
 import { RuleDialog } from "../components/settings/RuleDialog";
 import { SeverityBadge } from "../components/alerts/badges";
@@ -49,6 +51,11 @@ export function SettingsPage() {
   const rules = useQuery({ queryKey: queryKeys.rules, queryFn: api.alertRules });
 
   const [editing, setEditing] = useState<AlertRule | null>(null);
+  const [section, setSection] = useState<"policy" | "rules">("policy");
+  const sections: ReadonlyArray<GlassTabOption<"policy" | "rules">> = [
+    { value: "policy", label: "Disconnection policy" },
+    { value: "rules", label: "Alert rules" },
+  ];
 
   return (
     <>
@@ -57,7 +64,16 @@ export function SettingsPage() {
         description="How this venue reacts to the fleet, and the rules the alert engine applies."
       />
 
+      <GlassTabs
+        aria-label="Settings sections"
+        className="mb-5"
+        value={section}
+        onValueChange={setSection}
+        options={sections}
+      />
+
       <div className="flex flex-col gap-6">
+        {section === "policy" ? (
         <Card>
           <CardHeader
             title="Disconnection policy"
@@ -88,7 +104,7 @@ export function SettingsPage() {
             />
           )}
         </Card>
-
+        ) : (
         <Card>
           <CardHeader
             title="Alert rules"
@@ -167,6 +183,7 @@ export function SettingsPage() {
             </Table>
           )}
         </Card>
+        )}
       </div>
 
       {editing !== null && (
@@ -289,16 +306,29 @@ function PolicyForm({
           error={warningMinutes === null ? "Enter a whole number of minutes." : null}
         >
           {({ id, describedBy }) => (
-            <Input
-              id={id}
-              aria-describedby={describedBy}
-              value={warning}
-              onChange={(event) => setWarning(event.target.value)}
-              inputMode="numeric"
-              autoComplete="off"
-              disabled={!canEdit}
-              invalid={warningMinutes === null}
-            />
+            <div className="flex items-center gap-2">
+              <Input
+                id={id}
+                aria-describedby={describedBy}
+                value={warning}
+                onChange={(event) => setWarning(event.target.value)}
+                inputMode="numeric"
+                autoComplete="off"
+                disabled={!canEdit}
+                invalid={warningMinutes === null}
+                className="flex-1"
+              />
+              <Stepper
+                aria-label="Adjust warn after minutes"
+                size="lg"
+                value={warningMinutes ?? 0}
+                min={0}
+                max={720}
+                step={5}
+                disabled={!canEdit}
+                onValueChange={(next) => setWarning(String(next))}
+              />
+            </div>
           )}
         </Field>
 
@@ -308,16 +338,29 @@ function PolicyForm({
           error={graceMinutes === null ? "Enter a whole number of minutes." : null}
         >
           {({ id, describedBy }) => (
-            <Input
-              id={id}
-              aria-describedby={describedBy}
-              value={grace}
-              onChange={(event) => setGrace(event.target.value)}
-              inputMode="numeric"
-              autoComplete="off"
-              disabled={!canEdit}
-              invalid={graceMinutes === null}
-            />
+            <div className="flex items-center gap-2">
+              <Input
+                id={id}
+                aria-describedby={describedBy}
+                value={grace}
+                onChange={(event) => setGrace(event.target.value)}
+                inputMode="numeric"
+                autoComplete="off"
+                disabled={!canEdit}
+                invalid={graceMinutes === null}
+                className="flex-1"
+              />
+              <Stepper
+                aria-label="Adjust grace minutes"
+                size="lg"
+                value={graceMinutes ?? 0}
+                min={0}
+                max={720}
+                step={5}
+                disabled={!canEdit}
+                onValueChange={(next) => setGrace(String(next))}
+              />
+            </div>
           )}
         </Field>
 

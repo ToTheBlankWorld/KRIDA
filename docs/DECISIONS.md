@@ -3436,3 +3436,116 @@ authorization changed.
   labels stay English strings matching the rest of the console.
 - *Revisit if:* the owner wants skeletons for a future screen or the loading copy/locale
   changes.
+
+---
+
+## D-093: Glass interface layer - Glisse controls and Liquid Glass UI surfaces
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-25)
+
+**Context.** The owner asked for the Apple-style glass components shown on
+`glisse.kelvinzhang.com/docs/components/glass` and
+`liquidglass.onemorethink.dev/docs` to be used across the KRIDA dashboard. The
+console already had the shadcn/ui + Radix layer from D-091 and the "floor
+control" palette (D-090). The change had to preserve every API call, permission,
+route, focus contract and test-visible label, keep both themes AA-readable, and
+account for real bundle cost rather than hiding it.
+
+**Decision.**
+
+- **Glisse 1.0.2 (MIT) is the control layer.** It supplies the glass `Button`,
+  `Input` / `SearchField`, `Select`, `Switch`, `Slider`, `Stepper`, `Checkbox`,
+  `Menu`, `ContextMenu`, `Modal`, `Progress`, `Spinner`, `Glass`, `Sidebar` +
+  parts, `ScrollArea`, `TabBar`, `Toolbar` and `Tooltip`-free primitives. KRIDA
+  wrappers keep the call-site APIs: `ui/button.tsx` maps the console's
+  primary/secondary/ghost/danger vocabulary and compact sizes to Glisse;
+  `ui/input.tsx` adapts `onValueChange` back to `onChange(event)`; `ui/toolbar.tsx`
+  wraps `SearchField` and `Select`; `ui/switch.tsx`, `ui/spinner.tsx` and
+  `ui/app-dialog.tsx` delegate to Glisse's controls and native modal `<dialog>`
+  while keeping focus restoration and `aria-describedby`. `ui/panel.tsx`,
+  `Toaster.tsx` and `ui/states.tsx` use `Glass`; `AppShell.tsx` uses the Glisse
+  `Sidebar`, `TabBar`, `Menu` (account menu), `ScrollArea` and `Progress`.
+- **Glisse is themed through `--lg-*` tokens, not component overrides.** The
+  `:root` and `[data-theme="light"]` blocks in `styles/index.css` map fill, on/off,
+  destructive, surface, sidebar, selection, hover, separator, edge and drop to
+  the KRIDA palette so both themes keep AA contrast. A decorative
+  `GlassBackdrop` (radial colour + operations grid, `aria-hidden`, marked
+  `data-glisse-backdrop`) gives clear glass something to refract.
+- **Liquid Glass UI (MIT) is vendored verbatim for WebGL glass surfaces.** The
+  whole component folder and its `LICENSE` live under
+  `web/src/components/liquid-glass/`; `@ui-sdk/core` and `@ui-sdk/react` are
+  pinned to `0.1.0-beta.13` (the version the copied components were built
+  against). The dashboard uses `GlassCard` + `GlassBadge` on the overview
+  hero, `GlassTabs` for the Settings sections, and `GlassButton` (via
+  `ui/glass-link-button.tsx`, `asChild`) for router links and download anchors.
+  Only those files are imported directly; the barrel `index.ts` is not imported
+  by the app, so the other copied components are not bundled. `erasableSyntaxOnly`
+  is off in `tsconfig.app.json` because the verbatim engine uses TypeScript
+  parameter properties; SWC still erases them. The vendored folder is exempt
+  from KRIDA's ESLint rules but remains type-checked. The copied files were not
+  edited.
+- **Theme and cascade integration.** Tailwind's `dark:` variant is bound to
+  `[data-theme="dark"]` (`@custom-variant dark`) so Liquid Glass labels follow
+  the operator's stored theme rather than the OS. Custom CSS pins positioning or
+  widths where Glisse's unlayered stylesheet would beat layered Tailwind
+  utilities (desktop sidebar visibility, mobile drawer, floating tab bar,
+  compact rule fields, top progress rail). Persistent layout entrance animations
+  use `animation-fill-mode: backwards` instead of `both`, so settled rows/cards
+  do not keep a transform stacking context that would cover in-place menus.
+- **Navigation and mobile.** The desktop rail is Glisse's floating `Sidebar`; the
+  mobile drawer is a `Glass` dialog with the same focus trap and Escape/restore
+  contract as before, and the primary sections also appear in a fixed floating
+  `TabBar` on viewports below 768 px (the routed content reserves bottom space).
+  Secondary screens (`/settings`, `/inventory`, `/events`, `/audit`,
+  `/administration`) deliberately select no primary tab. Glisse's
+  `SidebarInset` renders `<main>`, so the routed skip-link target is a plain
+  `div` and there is one `<main>` landmark.
+- **Row-action menus stay shadcn/Radix `DropdownMenu`.** Glisse's `Menu` grows
+  in place; inside the paged tables its card is clipped by the horizontal
+  scroll container and by scaled row stacking contexts. Radix portals the same
+  menu to `<body>`, so Sessions and Inventory row actions keep their existing
+  glass-tinted Radix menu. Glisse `Menu` is still used for the shell account
+  menu and Glisse `ContextMenu` for overview station actions. The shared Radix
+  menu surface was restyled to the glass palette.
+- **Rule editing keeps exact seconds.** The rule dialog uses Glisse `Slider`
+  beside editable numeric fields; validation uses the server's accepted ranges
+  (verification 0-3600 s, cooldown 0-86400 s), rejects non-numeric/out-of-range
+  values, and saves exact seconds. The slider is an aid, not the only way to set
+  a value.
+- **Bundle gate raised with measured justification.** Liquid Glass is split
+  into an async shared chunk loaded only on screens that use it; Glisse is in
+  the entry because the shell and sign-in controls need it. The measured tree
+  is **386.7 KiB JS / 23.2 KiB CSS / 228.1 KiB entry** gzip, versus
+  **244.8 / 14.1 / 186.2** before. `web/scripts/check-bundle.mjs` ceilings move
+  from 256/20/196 to **416/28/244** KiB with 29.3 / 4.8 / 15.9 KiB headroom.
+
+**Consequences.**
+
+- *Positive:* every screen now uses one coherent glass control system in both
+  themes; the overview status board, settings tabs, sign-in card, sidebar,
+  mobile tab bar, menus and dialogs have real glass material, motion and
+  fallbacks; no API, database, permission, server or static deployment shape
+  changed; the production dashboard remains static `web/dist` on the Rust
+  server under the existing CSP (which already permits inline styles for Radix
+  positioning). Web checks pass: typecheck, lint, 17 files / 167 tests, build
+  and bundle gate. Headless Chromium interaction checks cover login, context
+  menu, row menus, rule dialog save payload, mobile tab navigation and drawer.
+  axe-core 4.14.1 reports 0 violations on 25 audited states (nine desktop routes
+  in both themes, the rule dialog in both themes, login in both themes, mobile
+  overview in both themes and the mobile drawer).
+- *Negative:* JavaScript grows by 141.9 KiB gzip over the pre-glass build
+  (Glisse in the entry; Liquid Glass engine + UI SDK in the lazy chunk), entry by
+  41.9 KiB and CSS by 9.1 KiB; the ceilings were raised accordingly. On a browser
+  without WebGL2 the Liquid Glass surfaces fall back to CSS frosted looks and
+  Glisse keeps its own reduced-transparency fallback. The copied Liquid Glass
+  folder includes components not currently used and must be re-copied verbatim
+  when upgrading. `docs/screenshots/` is still the pre-glass gallery.
+  Firefox/WebKit, NVDA/TalkBack, real touch devices and a physical venue LAN
+  were **not tested**.
+- *Neutral:* Node.js remains build/dev/test only; no runtime CDN is introduced;
+  Glisse and Liquid Glass UI are MIT dependencies/notice files in the tree
+  (`glisse` package licence and `web/src/components/liquid-glass/LICENSE`).
+- *Revisit if:* the owner wants more Liquid Glass components (inputs, dialogs,
+  popovers, slide-to-confirm, toasts) or a leaner bundle; the async engine chunk
+  and Glisse entry are the first places to split or trim; also revisit the table
+  row menu choice if Glisse adds portal support.

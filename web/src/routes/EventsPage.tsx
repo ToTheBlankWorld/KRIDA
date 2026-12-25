@@ -7,6 +7,7 @@ import { PageHeader } from "../components/PageHeader";
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import { Button } from "../components/ui/button";
+import { GlassLinkButton } from "../components/ui/glass-link-button";
 import { Dialog } from "../components/ui/app-dialog";
 import { TableSkeleton } from "../components/ui/loading-skeletons";
 import { EmptyState, ErrorState } from "../components/ui/states";
@@ -75,12 +76,12 @@ export function EventsPage() {
         description="The raw reports agents sent, kept as evidence. Filters compose; the page is keyset-paginated so a busy minute cannot skip a row."
         actions={
           canExport ? (
-            <Button asChild variant="secondary" size="sm">
+            <GlassLinkButton variant="secondary" size="sm">
               <a href={eventsExportPath(filters)} download>
                 <Download className="size-3.5" aria-hidden="true" />
                 Export CSV
               </a>
-            </Button>
+            </GlassLinkButton>
           ) : undefined
         }
       />

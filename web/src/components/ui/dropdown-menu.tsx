@@ -27,7 +27,7 @@ function DropdownMenuContent({
         sideOffset={sideOffset}
         align={align}
         className={cn(
-          "menu-content z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-52 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl border border-border bg-surface p-1.5 text-text shadow-[0_20px_50px_-18px_rgba(0,0,0,0.55)]",
+          "menu-content z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-52 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-2xl border border-border/60 bg-surface/90 p-2 text-text shadow-[0_20px_50px_-18px_rgba(0,0,0,0.55)] backdrop-blur-2xl",
           className,
         )}
         {...props}
@@ -48,7 +48,7 @@ function DropdownMenuItem({
       data-slot="dropdown-menu-item"
       data-variant={variant}
       className={cn(
-        "relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium outline-none transition-colors focus:bg-surface-2 focus:text-text data-[variant=destructive]:text-critical data-[variant=destructive]:focus:bg-critical-soft data-[variant=destructive]:focus:text-critical data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium outline-none transition-colors focus:bg-surface-2/80 focus:text-text data-[variant=destructive]:text-critical data-[variant=destructive]:focus:bg-critical-soft data-[variant=destructive]:focus:text-critical data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         className,
       )}
       {...props}

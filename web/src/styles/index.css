@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Liquid Glass UI follows the operating system's `prefers-color-scheme` with
+   `dark:` utilities. KRIDA stores the operator's theme on `<html data-theme>`
+   (and can differ from the OS), so bind the dark variant to that attribute.
+   Without this, dark-theme glass controls keep their light-theme label colour. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /*
  * Design tokens - KRIDA "floor control" system.
  *
@@ -697,23 +703,27 @@ body {
     letter-spacing: 0.08em;
   }
 
+  /* Persistent layout wrappers animate with `backwards`, not `both`: once
+     they settle they must have no transform left, otherwise every one of them
+     stays a containing block/stacking context and clips or covers in-place
+     popups (Glisse Menu, context menus) opened inside a row or card. */
   .page-enter {
-    animation: page-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: page-in 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   /* Opening choreography: headers, panels, cards and rows rise in together
      from a short distance. Delays stay under half a second so the screen is
      usable immediately. */
   .page-header {
-    animation: rise-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .reveal {
-    animation: rise-in 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 500ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .reveal-right {
-    animation: slide-in-right 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: slide-in-right 560ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .reveal-delay-1 {
@@ -737,7 +747,7 @@ body {
   }
 
   .stagger > * {
-    animation: rise-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .stagger > :nth-child(1) {
@@ -773,7 +783,7 @@ body {
   }
 
   .list-stagger > li {
-    animation: row-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: row-in 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .list-stagger > li:nth-child(1) {
@@ -801,7 +811,7 @@ body {
   }
 
   .table-rows > tr {
-    animation: row-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: row-in 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .table-rows > tr:nth-child(1) {
@@ -842,7 +852,7 @@ body {
   }
 
   .shell-topbar {
-    animation: fade-down 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: fade-down 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 
   .nav-indicator {
@@ -892,6 +902,16 @@ body {
 
   .top-progress[data-active="true"] {
     opacity: 1;
+  }
+
+  /* Glisse's Progress wants a 6 px, 360 px-wide bar of its own; inside the
+     fixed 2 px top rail it spans the whole strip. */
+  .top-progress .lg-progress {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    border-radius: 0;
+    background: transparent;
   }
 
   .top-progress span {
@@ -1086,6 +1106,350 @@ body {
   [role="tooltip"][data-state="closed"] {
     animation: pop-out 120ms ease-in both;
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * Liquid Glass layer.
+ *
+ * Glisse supplies Apple's Liquid Glass controls and Liquid Glass UI supplies
+ * the WebGL2-drawn glass surfaces and signature motion. The tokens below map
+ * both libraries onto KRIDA's floor-control palette (per theme, so light mode
+ * keeps its AA contrast), and the ambient backdrop gives the glass something
+ * rich to bend: without it, clear glass reads as a faint outline over a flat
+ * page. Glisse inserts its own stylesheet first in <head>; this block comes
+ * after it and wins ties.
+ * ------------------------------------------------------------------------- */
+
+:root {
+  --lg-fill: var(--krida-accent);
+  --lg-on: var(--krida-success);
+  --lg-off: var(--krida-border-strong);
+  --lg-destructive: var(--krida-critical);
+  --lg-foreground: var(--krida-text);
+  --lg-muted: var(--krida-muted);
+  --lg-glass: color-mix(in srgb, var(--krida-surface) 72%, transparent);
+  --lg-sidebar-glass: color-mix(in srgb, var(--krida-bg) 76%, transparent);
+  --lg-glass-active: color-mix(in srgb, var(--krida-surface-2) 84%, transparent);
+  --lg-selection: color-mix(in srgb, var(--krida-accent) 20%, transparent);
+  --lg-hover: color-mix(in srgb, var(--krida-text) 8%, transparent);
+  --lg-separator: color-mix(in srgb, var(--krida-border) 80%, transparent);
+  --lg-edge: color-mix(in srgb, var(--krida-text) 14%, transparent);
+  --lg-drop: rgb(0 0 0 / 0.28);
+  --lg-sidebar-width: 236px;
+  --lg-sidebar-selection: color-mix(in srgb, var(--krida-accent) 18%, transparent);
+  --lg-sidebar-selection-foreground: var(--krida-text);
+}
+
+[data-theme="light"] {
+  --lg-fill: var(--krida-accent);
+  --lg-on: var(--krida-success);
+  --lg-off: var(--krida-border-strong);
+  --lg-destructive: var(--krida-critical);
+  --lg-foreground: var(--krida-text);
+  --lg-muted: var(--krida-muted);
+  --lg-glass: color-mix(in srgb, white 68%, transparent);
+  --lg-sidebar-glass: color-mix(in srgb, var(--krida-bg) 72%, transparent);
+  --lg-glass-active: rgb(255 255 255 / 0.88);
+  --lg-selection: color-mix(in srgb, var(--krida-accent) 14%, transparent);
+  --lg-hover: color-mix(in srgb, var(--krida-text) 6%, transparent);
+  --lg-separator: color-mix(in srgb, var(--krida-border) 85%, transparent);
+  --lg-edge: color-mix(in srgb, var(--krida-text) 12%, transparent);
+  --lg-drop: rgb(12 22 38 / 0.12);
+  --lg-sidebar-selection: color-mix(in srgb, var(--krida-accent) 12%, transparent);
+  --lg-sidebar-selection-foreground: var(--krida-text);
+}
+
+/* Glisse fills primary buttons with --lg-fill and forces a white label. KRIDA's
+   accent is bright in dark mode, so the label takes the tested accent-text
+   token instead (the same pair contrast.test.ts checks). Destructive glass
+   uses the critical text on its soft surface, as the rest of the console does. */
+.lg-button[data-variant="filled"] {
+  color: var(--krida-accent-text);
+  font-weight: 600;
+}
+
+.lg-button[data-destructive]:not([data-variant="filled"]) {
+  color: var(--krida-critical);
+  background-color: var(--krida-critical-soft);
+}
+
+/* Keep the console's compact icons inside Glisse buttons; its stylesheet
+   otherwise enlarges every direct SVG to 20 px. */
+.lg-button > svg {
+  width: 1.125em;
+  height: 1.125em;
+}
+
+.lg-button[data-icon="only"] > svg {
+  width: 18px;
+  height: 18px;
+}
+
+.lg-button.krida-glass-ghost {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.lg-button.krida-glass-ghost:hover {
+  background-color: color-mix(in srgb, var(--krida-surface-2) 60%, transparent);
+}
+
+.lg-button.krida-glass-ghost:is(:active, [data-pressed]) {
+  background-color: color-mix(in srgb, var(--krida-surface-2) 78%, transparent);
+}
+
+/* Cards are a touch more translucent than controls so the backdrop colour
+   reads through without washing out dense tables on top. */
+.krida-card {
+  background-color: color-mix(in srgb, var(--krida-surface) 70%, transparent);
+}
+
+/* The shared `.panel` / `.panel-inset` surfaces (tables, skeleton frames,
+   status-in-card blocks) become panes of glass, so every screen picks up the
+   material without a class rename. */
+.panel {
+  border: 1px solid color-mix(in srgb, var(--krida-border) 72%, transparent);
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, var(--krida-surface) 66%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 0 color-mix(in srgb, var(--krida-text) 7%, transparent),
+    0 14px 36px -24px rgb(0 0 0 / 0.5);
+}
+
+[data-theme="light"] .panel {
+  background: color-mix(in srgb, white 62%, transparent);
+  box-shadow:
+    inset 0 1px 0 0 #ffffff,
+    0 14px 30px -24px rgb(12 22 38 / 0.22);
+}
+
+.panel-inset {
+  border: 1px solid color-mix(in srgb, var(--krida-border) 65%, transparent);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--krida-bg) 42%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  backdrop-filter: blur(12px) saturate(1.35);
+}
+
+/* Glisse's sidebar is the desktop rail from md upward; on a phone the tested
+   modal drawer and the floating glass tab bar take over. The wrapper keeps
+   Glisse's own border-offset mechanism for the content beside the rail. */
+.krida-desktop-sidebar {
+  display: none !important;
+}
+
+.krida-mobile-tabbar {
+  display: flex;
+  justify-content: center;
+  padding: 0 1rem 1rem;
+}
+
+.krida-inset {
+  padding-bottom: 0.25rem;
+}
+
+/* Glisse's `.lg-glass` sets `position: relative` outside Tailwind's cascade
+   layers, so `absolute` on the drawer's Glass element loses. Pin it here. */
+.krida-mobile-drawer {
+  position: absolute !important;
+  inset-block: 0;
+  left: 0;
+  width: 18rem;
+  max-width: 88vw;
+}
+
+/* Glisse caps a field at 360 px by default; KRIDA's fields fill their own
+   wrapper, which is where compact widths like the rule sliders are set. */
+.lg-input {
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .lg-sidebar-wrapper.krida-shell > .lg-sidebar-inset.krida-inset {
+    border-inline-start-width: 0 !important;
+  }
+
+  /* The primary tab bar floats over the bottom edge on phones and small
+     tablets, so it is reachable without scrolling to the end of the page.
+     Content keeps 6rem of clearance so the last row is never hidden under it. */
+  .krida-inset.krida-inset {
+    padding-bottom: 6rem !important;
+  }
+
+  .krida-mobile-tabbar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 30;
+    display: flex;
+    justify-content: center;
+    padding: 0 1rem calc(1rem + env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+
+  .krida-mobile-tabbar > * {
+    pointer-events: auto;
+  }
+}
+
+@media (min-width: 768px) {
+  .krida-desktop-sidebar {
+    display: flex !important;
+  }
+
+  .krida-mobile-tabbar {
+    display: none;
+  }
+}
+
+/* Focus visibility on glass: Glisse draws its own rings; keep a consistent
+   KRIDA-coloured ring on the custom textarea and file input below. */
+
+/* The ambient backdrop every glass control refracts. It is fixed behind the
+   application, marked for Glisse's backdrop capture, and purely decorative. */
+.glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      58rem 38rem at 8% -12%,
+      color-mix(in srgb, var(--krida-accent) 30%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      46rem 34rem at 96% 4%,
+      color-mix(in srgb, #8b5cf6 24%, transparent),
+      transparent 64%
+    ),
+    radial-gradient(
+      52rem 40rem at 72% 112%,
+      color-mix(in srgb, var(--krida-success) 20%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      38rem 30rem at 34% 78%,
+      color-mix(in srgb, var(--krida-warning) 14%, transparent),
+      transparent 66%
+    ),
+    var(--krida-bg);
+}
+
+.glass-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--krida-text) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--krida-text) 5%, transparent) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 34%, black, transparent 78%);
+}
+
+[data-theme="light"] .glass-backdrop {
+  background:
+    radial-gradient(
+      58rem 38rem at 8% -12%,
+      color-mix(in srgb, var(--krida-accent) 18%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      46rem 34rem at 96% 4%,
+      color-mix(in srgb, #8b5cf6 14%, transparent),
+      transparent 64%
+    ),
+    radial-gradient(
+      52rem 40rem at 72% 112%,
+      color-mix(in srgb, var(--krida-success) 16%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      38rem 30rem at 34% 78%,
+      color-mix(in srgb, var(--krida-warning) 14%, transparent),
+      transparent 66%
+    ),
+    var(--krida-bg);
+}
+
+/* Glisse ships no textarea or file input; these match its field glass. */
+.glass-textarea {
+  width: 100%;
+  min-height: 5.5rem;
+  resize: vertical;
+  border-radius: 0.75rem;
+  border: 1px solid var(--krida-border);
+  padding: 0.625rem 0.75rem;
+  color: var(--krida-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  background-color: color-mix(in srgb, var(--krida-surface) 62%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+  backdrop-filter: blur(12px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 0 color-mix(in srgb, var(--krida-text) 6%, transparent),
+    0 1px 3px color-mix(in srgb, var(--krida-bg) 40%, transparent);
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.glass-textarea::placeholder {
+  color: color-mix(in srgb, var(--krida-muted) 75%, transparent);
+}
+
+.glass-textarea:hover {
+  border-color: var(--krida-border-strong);
+}
+
+.glass-textarea:focus-visible {
+  border-color: var(--krida-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--krida-focus) 45%, transparent);
+}
+
+.glass-textarea[aria-invalid="true"] {
+  border-color: var(--krida-critical);
+}
+
+.glass-textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.glass-file-input {
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px dashed var(--krida-border-strong);
+  padding: 0.75rem;
+  color: var(--krida-text);
+  font: inherit;
+  font-size: 13px;
+  background-color: color-mix(in srgb, var(--krida-surface) 55%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+}
+
+.glass-file-input:focus-visible {
+  outline: 2px solid var(--krida-focus);
+  outline-offset: 2px;
+}
+
+/* Glisse's modal and dialog cards get a KRIDA-tinted edge so they sit in the
+   same palette as the shadcn surfaces they replace. */
+.lg-dialog-card,
+.lg-sheet-panel {
+  color: var(--krida-text);
+}
+
+/* Glass UI surfaces never receive pointer events through their canvas. */
+[data-glass-host] > canvas,
+[data-glass-host] > [aria-hidden="true"] {
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

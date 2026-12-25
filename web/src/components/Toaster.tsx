@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Glass } from "glisse";
 
 import { cn } from "../lib/cn";
 import { dismissToast, pauseToast, resumeToast, useToasts } from "../lib/toast";
@@ -58,7 +59,7 @@ export function Toaster() {
         const look = LOOKS[item.kind];
         const Icon = look.icon;
         return (
-          <div
+          <Glass
             key={item.id}
             role={item.kind === "error" ? "alert" : "status"}
             onMouseEnter={() => pauseToast(item.id)}
@@ -66,7 +67,7 @@ export function Toaster() {
             onFocusCapture={() => pauseToast(item.id)}
             onBlurCapture={() => resumeToast(item.id)}
             className={cn(
-              "toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-xl border border-border bg-surface py-3 pl-4 pr-3 text-sm text-text",
+              "toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-2xl border border-border/70 bg-surface/80 py-3 pl-4 pr-3 text-sm text-text",
               "shadow-[0_16px_40px_-18px_rgba(0,0,0,0.55)]",
               `toast-life-${item.kind} motion-safe:animate-toast-pop`,
             )}
@@ -98,7 +99,7 @@ export function Toaster() {
               aria-hidden="true"
               className={cn("toast-progress absolute inset-x-0 bottom-0 h-[2px] opacity-50", look.rail)}
             />
-          </div>
+          </Glass>
         );
       })}
     </section>

@@ -213,12 +213,15 @@ export function SessionsPage() {
                     </Td>
                     {canManage && (
                       <Td>
+                        {/* Radix portals this row menu to <body>: Glisse's
+                            in-place Menu gets clipped by the table's horizontal
+                            scroll container and a scaled row's stacking context. */}
                         <Menu
                           label={`Actions for ${session.customer}`}
                           trigger={
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="icon-sm"
                               aria-label={`Actions for ${session.customer}`}
                             >
                               <MoreHorizontal className="size-4" aria-hidden="true" />

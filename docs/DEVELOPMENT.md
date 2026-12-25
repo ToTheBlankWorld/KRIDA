@@ -439,6 +439,24 @@ components in `web/src/components/ui`, and Jest 30 + Testing Library for the uni
 `web/dist/assets` and copies `public/` to the root; the Rust static handler serves that layout
 unchanged.
 
+The control layer is **Glisse 1.0.2** (D-093): do not override its component CSS directly;
+theme through the `--lg-*` custom properties in `web/src/styles/index.css`, and keep the
+wrappers in `web/src/components/ui/` (`button`, `input`, `toolbar`, `switch`, `spinner`,
+`app-dialog`, `panel`, `states`) as the call-site contract. Glisse's stylesheet is unlayered,
+so its `display`/`position`/width rules beat layered Tailwind utilities on the same element;
+where a layout needs to win (desktop rail visibility, mobile drawer, compact numeric fields),
+use a wrapper or an explicit unlayered class. Tailwind's `dark:` variant is bound to
+`[data-theme="dark"]`, not the OS media query, so Liquid Glass labels follow the stored theme.
+
+**Liquid Glass UI** is vendored verbatim under `web/src/components/liquid-glass/` with its
+`LICENSE` (MIT; `@ui-sdk/core` and `@ui-sdk/react` are pinned to `0.1.0-beta.13`). Do not edit
+those files: recopy them when upgrading, import only the concrete component files the app
+uses (not the barrel `index.ts`, which would pull every copied component into the bundle),
+and keep `erasableSyntaxOnly` off for that folder's TypeScript parameter properties. The
+folder is exempt from ESLint but still checked by `tsc`. The engine is lazy-loaded as a shared
+async chunk. Glisse `Menu` opens in place, so table row-action menus stay on the shadcn/Radix
+`DropdownMenu` (portal to `<body>`) rather than moving into a horizontal scroll container.
+
 The toolchain pins matter (D-041): TypeScript is `~5.9` and ESLint is 9 because `typescript-eslint` 8 does
 not support newer majors. Do not "fix" a peer warning by upgrading one of them alone; the type-aware lint
 rules are part of the gate and stop working.

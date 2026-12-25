@@ -3,7 +3,6 @@ import {
   EyeOff,
   KeyRound,
   LayoutDashboard,
-  LoaderCircle,
   Monitor,
   Server,
   ShieldCheck,
@@ -11,10 +10,12 @@ import {
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
+import { Glass } from "glisse";
 
 import { useAuth } from "../app/auth";
 import { ApiRequestError } from "../lib/api/client";
 import { BrandMark } from "../components/Brand";
+import { GlassBackdrop } from "../components/GlassBackdrop";
 import { LoginFloorMap } from "../components/LoginFloorMap";
 import { Button } from "../components/ui/button";
 import { Field } from "../components/ui/field";
@@ -95,8 +96,9 @@ export function LoginPage() {
   }
 
   return (
-    <main className="relative min-h-screen bg-bg text-text">
-      <div className="mx-auto grid min-h-screen w-full max-w-[1360px] lg:grid-cols-[minmax(0,1fr)_460px]">
+    <main className="relative isolate min-h-screen text-text">
+      <GlassBackdrop />
+      <div className="relative z-10 mx-auto grid min-h-screen w-full max-w-[1360px] lg:grid-cols-[minmax(0,1fr)_460px]">
         <section className="flex flex-col justify-between gap-10 px-6 py-8 sm:px-10 lg:px-14 lg:py-10 xl:px-20">
           <div className="reveal flex items-center gap-3">
             <BrandMark className="size-10" />
@@ -119,8 +121,8 @@ export function LoginPage() {
             </p>
 
             <div className="reveal reveal-delay-3 mt-9 hidden max-w-[680px] sm:block">
-              <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-[0_18px_44px_-32px_rgba(0,0,0,0.7)]">
-                <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+              <Glass className="overflow-hidden rounded-2xl">
+                <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
                   <p className="type-title text-[13px] text-text">Venue signal path</p>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">
                     <span
@@ -147,13 +149,13 @@ export function LoginPage() {
                   ))}
                 </div>
 
-                <div className="grid border-t border-border sm:grid-cols-3 sm:divide-x sm:divide-border">
+                <div className="grid border-t border-border/60 sm:grid-cols-3 sm:divide-x sm:divide-border/60">
                   {PIPELINE.map((step) => {
                     const Icon = step.icon;
                     return (
                       <div key={step.title} className="flex items-start gap-2.5 px-4 py-3.5">
                         <span
-                          className="grid size-7 shrink-0 place-items-center rounded-md border border-border bg-bg text-accent"
+                          className="grid size-7 shrink-0 place-items-center rounded-md border border-border/60 bg-bg/40 text-accent"
                           aria-hidden="true"
                         >
                           <Icon className="size-3.5" />
@@ -168,7 +170,7 @@ export function LoginPage() {
                     );
                   })}
                 </div>
-              </div>
+              </Glass>
             </div>
           </div>
 
@@ -177,49 +179,49 @@ export function LoginPage() {
           </p>
         </section>
 
-        <section className="reveal-right flex items-center border-t border-border bg-surface px-6 py-10 lg:border-l lg:border-t-0 lg:px-10 lg:py-12">
-          <div className="mx-auto w-full max-w-[360px]">
-            <div className="reveal reveal-delay-2 mb-7">
-              <span
-                className="mb-5 grid size-10 place-items-center rounded-[10px] border border-accent/25 bg-accent-soft text-accent"
-                aria-hidden="true"
+        <section className="reveal-right flex items-center px-6 py-10 lg:px-10 lg:py-12">
+          <Glass className="reveal reveal-delay-2 mx-auto w-full max-w-[400px] rounded-3xl px-7 py-8 sm:px-8">
+            <div className="w-full">
+              <div className="reveal reveal-delay-2 mb-7">
+                <span
+                  className="mb-5 grid size-10 place-items-center rounded-[10px] border border-accent/25 bg-accent-soft text-accent"
+                  aria-hidden="true"
+                >
+                  <KeyRound className="size-4" />
+                </span>
+                <h2 className="type-title text-[26px] text-text">Operator sign-in</h2>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                  Venue server over an HTTPS session.
+                </p>
+              </div>
+
+              <form
+                onSubmit={(event) => {
+                  void onSubmit(event);
+                }}
+                noValidate
               >
-                <KeyRound className="size-4" />
-              </span>
-              <h2 className="type-title text-[26px] text-text">Operator sign-in</h2>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-                Venue server over an HTTPS session.
-              </p>
-            </div>
+                <div className="stagger space-y-4">
+                  <Field label="Email">
+                    {({ id, describedBy }) => (
+                      <Input
+                        id={id}
+                        aria-describedby={describedBy}
+                        type="email"
+                        name="email"
+                        autoComplete="username"
+                        inputMode="email"
+                        required
+                        autoFocus
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        placeholder="operator@venue.local"
+                      />
+                    )}
+                  </Field>
 
-            <form
-              onSubmit={(event) => {
-                void onSubmit(event);
-              }}
-              noValidate
-            >
-              <div className="stagger space-y-4">
-                <Field label="Email">
-                  {({ id, describedBy }) => (
-                    <Input
-                      id={id}
-                      aria-describedby={describedBy}
-                      type="email"
-                      name="email"
-                      autoComplete="username"
-                      inputMode="email"
-                      required
-                      autoFocus
-                      value={email}
-                      onChange={(event) => setEmail(event.target.value)}
-                      placeholder="operator@venue.local"
-                    />
-                  )}
-                </Field>
-
-                <Field label="Password" error={error}>
-                  {({ id, describedBy }) => (
-                    <div className="relative">
+                  <Field label="Password" error={error}>
+                    {({ id, describedBy }) => (
                       <Input
                         id={id}
                         aria-describedby={describedBy}
@@ -230,51 +232,46 @@ export function LoginPage() {
                         invalid={error !== null}
                         value={password}
                         onChange={(event) => setPassword(event.target.value)}
-                        className="pr-10"
                         placeholder="Enter your password"
+                        trailing={
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((current) => !current)}
+                            aria-label={showPassword ? "Hide password" : "Show password"}
+                            aria-pressed={showPassword}
+                            className="grid size-6 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          >
+                            {showPassword ? (
+                              <EyeOff className="size-4" aria-hidden="true" />
+                            ) : (
+                              <Eye className="size-4" aria-hidden="true" />
+                            )}
+                          </button>
+                        }
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((current) => !current)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        aria-pressed={showPassword}
-                        className="absolute right-1.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="size-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="size-4" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </Field>
+                    )}
+                  </Field>
+                </div>
+
+                <Button
+                  type="submit"
+                  loading={submitting}
+                  className="reveal reveal-delay-3 mt-6 w-full text-sm"
+                  disabled={submitting}
+                >
+                  Sign in
+                </Button>
+              </form>
+
+              <div className="reveal reveal-delay-4 mt-7 flex items-start gap-2.5 rounded-xl border border-border/60 bg-bg/35 px-3.5 py-3">
+                <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+                <p className="text-xs leading-relaxed text-muted">
+                  The session is kept in a secure, HTTP-only cookie. This browser never stores your
+                  password.
+                </p>
               </div>
-
-              <Button
-                type="submit"
-                className="reveal reveal-delay-3 mt-6 h-11 w-full text-sm"
-                disabled={submitting}
-              >
-                {submitting ? (
-                  <>
-                    <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                    Signing in
-                  </>
-                ) : (
-                  "Sign in"
-                )}
-              </Button>
-            </form>
-
-            <div className="reveal reveal-delay-4 mt-7 flex items-start gap-2.5 rounded-lg border border-border bg-bg/50 px-3.5 py-3">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-              <p className="text-xs leading-relaxed text-muted">
-                The session is kept in a secure, HTTP-only cookie. This browser never stores your
-                password.
-              </p>
             </div>
-          </div>
+          </Glass>
         </section>
       </div>
     </main>
