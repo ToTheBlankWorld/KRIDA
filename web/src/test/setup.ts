@@ -53,6 +53,39 @@ if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => undefined;
 }
 
+// UI SDK's positioning, toasts and liquid controls query the Web Animations
+// API and the Performance timeline; jsdom implements neither, so provide the
+// empty-list / inert no-op shapes the library expects. Browser builds use the
+// real implementations.
+if (typeof performance !== "undefined" && typeof performance.getEntriesByType !== "function") {
+  Object.defineProperty(performance, "getEntriesByType", {
+    configurable: true,
+    writable: true,
+    value: () => [],
+  });
+}
+if (typeof Element !== "undefined" && typeof Element.prototype.getAnimations !== "function") {
+  Element.prototype.getAnimations = () => [];
+}
+if (typeof Document !== "undefined" && typeof Document.prototype.getAnimations !== "function") {
+  Document.prototype.getAnimations = () => [];
+}
+if (typeof Element !== "undefined" && typeof Element.prototype.animate !== "function") {
+  Element.prototype.animate = function animate(this: Element): Animation {
+    return {
+      currentTime: 0,
+      playState: "finished",
+      finished: Promise.resolve(),
+      cancel: () => undefined,
+      finish: () => undefined,
+      play: () => undefined,
+      pause: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    } as unknown as Animation;
+  };
+}
+
 // Glisse's menus and pressed-glass gestures capture the pointer; jsdom has no
 // pointer capture implementation, so the three calls become tracked no-ops.
 if (typeof Element.prototype.setPointerCapture !== "function") {

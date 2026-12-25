@@ -16,7 +16,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Link } from "react-router";
@@ -55,6 +55,15 @@ import { ChangePasswordDialog } from "../administration/ChangePasswordDialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip } from "../ui/app-tooltip";
+
+// Heavy Liquid Glass surfaces in the shell are loaded on demand so the WebGL
+// engine and web-transition code do not sit in the first-load entry chunk.
+const GlobalSearch = lazy(() =>
+  import("../search/GlobalSearch").then((module) => ({ default: module.GlobalSearch })),
+);
+const VenueServerCard = lazy(() =>
+  import("./VenueServerCard").then((module) => ({ default: module.VenueServerCard })),
+);
 
 interface NavEntry {
   to: string;
@@ -256,38 +265,20 @@ function SidebarPanel({
       </SidebarContent>
 
       <SidebarFooter>
-        <div className="mx-2 mb-2 rounded-xl border border-border/60 bg-surface/45 px-3 py-3 backdrop-blur-xl">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-semibold text-text">
-              <span
-                className={cn(
-                  "size-2 rounded-full",
-                  serverHealthy ? "status-dot-online bg-success" : "bg-muted/50",
-                )}
-                aria-hidden="true"
-              />
-              Venue server
-            </span>
-            <span className="numeric rounded-full border border-border/60 bg-surface/60 px-2 py-0.5 text-[10.5px] font-medium text-text">
-              {version !== undefined ? `v${version}` : "Offline"}
-            </span>
-          </div>
-          <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/60 pt-2.5 text-[11px]">
-            <div>
-              <dt className="text-muted">Protocol</dt>
-              <dd className="numeric mt-0.5 font-medium text-text">
-                {protocol !== undefined ? protocol : "-"}
-              </dd>
-            </div>
-            <div className="text-right">
-              <dt className="text-muted">Scope</dt>
-              <dd className="mt-0.5 inline-flex items-center gap-1.5 font-semibold text-success">
-                <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-                LAN only
-              </dd>
-            </div>
-          </dl>
-        </div>
+        <Suspense
+          fallback={
+            <div
+              className="mx-2 mb-2 h-[86px] rounded-2xl border border-border/40 bg-surface/30"
+              aria-hidden="true"
+            />
+          }
+        >
+          <VenueServerCard
+            serverHealthy={serverHealthy}
+            version={version}
+            protocol={protocol}
+          />
+        </Suspense>
       </SidebarFooter>
     </Sidebar>
   );
@@ -503,6 +494,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               </nav>
 
               <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
+                <div className="hidden lg:block">
+                  <Suspense fallback={null}>
+                    <GlobalSearch />
+                  </Suspense>
+                </div>
+
                 <VenueClock />
 
                 <Tooltip

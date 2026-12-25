@@ -1,8 +1,9 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { createQueryClient } from "../../app/query";
+import { ThemeProvider } from "../../app/theme";
 import { api } from "../../lib/api/client";
 import type * as ApiClient from "../../lib/api/client";
 import type { AlertRule } from "../../lib/api/schemas";
@@ -46,18 +47,20 @@ describe("RuleDialog", () => {
     const user = userEvent.setup();
     const onOpenChange = jest.fn();
     render(
-      <QueryClientProvider client={createQueryClient()}>
-        <RuleDialog rule={RULE} onOpenChange={onOpenChange} />
-      </QueryClientProvider>,
+      <ThemeProvider>
+        <QueryClientProvider client={createQueryClient()}>
+          <RuleDialog rule={RULE} onOpenChange={onOpenChange} />
+        </QueryClientProvider>
+      </ThemeProvider>,
     );
 
-    const outside = screen.getByLabelText("Severity outside a session");
-    const during = screen.getByLabelText("Severity during a session");
-    expect(outside).toHaveValue("warning");
-    expect(during).toHaveValue("critical");
+    const outside = screen.getByRole("radiogroup", { name: "Severity outside a session" });
+    const during = screen.getByRole("radiogroup", { name: "Severity during a session" });
+    expect(within(outside).getByRole("radio", { name: "Warning" })).toBeChecked();
+    expect(within(during).getByRole("radio", { name: "Critical" })).toBeChecked();
 
-    await user.selectOptions(outside, "info");
-    await user.selectOptions(during, "warning");
+    await user.click(within(outside).getByRole("radio", { name: "Info" }));
+    await user.click(within(during).getByRole("radio", { name: "Warning" }));
     await user.click(screen.getByRole("button", { name: "Save rule" }));
 
     await waitFor(() => {
@@ -77,9 +80,11 @@ describe("RuleDialog", () => {
   it("keeps exact whole-second inputs and rejects values outside the server's limits", async () => {
     const user = userEvent.setup();
     render(
-      <QueryClientProvider client={createQueryClient()}>
-        <RuleDialog rule={RULE} onOpenChange={jest.fn()} />
-      </QueryClientProvider>,
+      <ThemeProvider>
+        <QueryClientProvider client={createQueryClient()}>
+          <RuleDialog rule={RULE} onOpenChange={jest.fn()} />
+        </QueryClientProvider>
+      </ThemeProvider>,
     );
 
     const verification = screen.getByLabelText("Verification (seconds)");
@@ -114,9 +119,11 @@ describe("RuleDialog", () => {
   it("rejects a non-numeric cooldown instead of silently saving the old value", async () => {
     const user = userEvent.setup();
     render(
-      <QueryClientProvider client={createQueryClient()}>
-        <RuleDialog rule={RULE} onOpenChange={jest.fn()} />
-      </QueryClientProvider>,
+      <ThemeProvider>
+        <QueryClientProvider client={createQueryClient()}>
+          <RuleDialog rule={RULE} onOpenChange={jest.fn()} />
+        </QueryClientProvider>
+      </ThemeProvider>,
     );
 
     const cooldown = screen.getByLabelText("Cooldown (seconds)");

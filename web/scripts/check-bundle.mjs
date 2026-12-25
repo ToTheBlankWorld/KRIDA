@@ -43,10 +43,18 @@ const KIB = 1024;
 // it portals out of the horizontal scroller. Measured JS 386.7 KiB / entry
 // 228.1 KiB / CSS 23.2 KiB, so the ceilings move 256 -> 416 JS, 196 -> 244 entry,
 // 20 -> 28 CSS.
+// D-094 completes the adoption: every user-facing control from both libraries
+// is wired into the dashboard (GlassActionButton/Input/Select/DropdownMenu/
+// Dialog/SlideToConfirm/Search/Popover/Menu/Accordion/DateReel/Toaster/
+// ButtonGroup/TabBar and Glisse Checkbox/Combobox/SegmentedControl/RadioGroup/
+// Sheet/Dialog). Both libraries ship vendored component source and the WebGL
+// engine, so the measured tree is JS 626.5 KiB / entry 361.7 KiB / CSS 23.8 KiB.
+// The ceilings move 416 -> 680 JS, 244 -> 392 entry; CSS stays 28 KiB. Headroom
+// is ~8% for small follow-ups; another library-size jump needs its own decision.
 const BUDGET = {
-  js: 416,
+  js: 680,
   css: 28,
-  entry: 244,
+  entry: 392,
 };
 
 if (!existsSync(DIST)) {

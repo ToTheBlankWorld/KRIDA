@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { KeyRound, Plus, Users } from "lucide-react";
 import { useState } from "react";
+import type { CSSProperties } from "react";
 
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import { PageHeader } from "../components/PageHeader";
+import { GlassTabBar } from "../components/liquid-glass/glass-tab-bar";
 import { CreateTokenDialog } from "../components/administration/CreateTokenDialog";
 import { CreateUserDialog } from "../components/administration/CreateUserDialog";
 import { DeactivateUserDialog } from "../components/administration/DeactivateUserDialog";
@@ -54,6 +56,23 @@ export function AdministrationPage() {
   const { can } = useAuth();
   const canManageUsers = can("manage_users");
   const canManageDevices = can("manage_devices");
+  const [section, setSection] = useState<"accounts" | "tokens">(
+    canManageUsers ? "accounts" : "tokens",
+  );
+  const items = [
+    ...(canManageUsers
+      ? [{ value: "accounts" as const, label: "Operators", icon: <Users aria-hidden="true" /> }]
+      : []),
+    ...(canManageDevices
+      ? [
+          {
+            value: "tokens" as const,
+            label: "Enrolment tokens",
+            icon: <KeyRound aria-hidden="true" />,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <>
@@ -66,8 +85,18 @@ export function AdministrationPage() {
         <PermissionDenied permission="manage_users or manage_devices" />
       ) : (
         <div className="flex flex-col gap-6">
-          {canManageUsers && <AccountsCard />}
-          {canManageDevices && <TokensCard />}
+          {items.length > 1 && (
+            <GlassTabBar
+              aria-label="Administration sections"
+              items={items}
+              value={section}
+              onValueChange={setSection}
+              className="self-start"
+              style={{ "--lg-tab-width": "150px", width: 316 } as CSSProperties}
+            />
+          )}
+          {canManageUsers && section === "accounts" && <AccountsCard />}
+          {canManageDevices && section === "tokens" && <TokensCard />}
         </div>
       )}
     </>

@@ -6,9 +6,10 @@ import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { DateReelFilter } from "../components/ui/date-reel-filter";
 import { GlassLinkButton } from "../components/ui/glass-link-button";
 import { Pagination } from "../components/ui/pagination";
-import { FilterBar, DateInput, SearchInput } from "../components/ui/toolbar";
+import { FilterBar, SearchInput } from "../components/ui/toolbar";
 import { TableSkeleton } from "../components/ui/loading-skeletons";
 import {
   EmptyState,
@@ -97,12 +98,12 @@ export function AuditPage() {
               onChange={(value) => set({ q: value === "" ? null : value, offset: 0 })}
               className="w-64"
             />
-            <DateInput
+            <DateReelFilter
               label="From"
               value={fromDay}
               onChange={(value) => set({ since: value === "" ? null : value, offset: 0 })}
             />
-            <DateInput
+            <DateReelFilter
               label="To"
               value={toDay}
               onChange={(value) => set({ until: value === "" ? null : value, offset: 0 })}

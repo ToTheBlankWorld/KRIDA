@@ -5,6 +5,7 @@ import { queryKeys } from "../../app/query";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type { CustomerSession } from "../../lib/api/schemas";
 import { toast } from "../../lib/toast";
+import { GlassSelect } from "../liquid-glass/glass-select";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
@@ -165,23 +166,21 @@ export function StartSessionDialog({
           )}
         </Field>
 
-        <Field label="Booked length" description="The desk can extend an open rental at any time.">
-          {({ id, describedBy }) => (
-            <Select
-              id={id}
-              describedBy={describedBy}
-              label="Booked length"
-              size="md"
-              className="w-full"
-              value={minutes}
-              onChange={setMinutes}
-              options={DURATIONS.map((value) => ({
-                value,
-                label: durationLabel(value),
-              }))}
-            />
-          )}
-        </Field>
+        <div className="krida-select-stretch">
+          <GlassSelect
+            label="Booked length"
+            value={minutes === "" ? "open" : minutes}
+            onValueChange={(next) => setMinutes(next === null || next === "open" ? "" : next)}
+            options={DURATIONS.map((value) => ({
+              value: value === "" ? "open" : value,
+              label: durationLabel(value),
+            }))}
+            className="w-full"
+          />
+          <p className="mt-1 px-1 text-xs leading-relaxed text-muted">
+            The desk can extend an open rental at any time.
+          </p>
+        </div>
       </form>
     </Dialog>
   );

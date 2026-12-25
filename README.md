@@ -33,10 +33,10 @@ agent heartbeats and events, inventory, sessions, alerts and policy) - never thr
 SQL inserts.
 
 > **Gallery note:** the images below were captured before the December 2026
-> dashboard refreshes (D-086 through D-093). Routes, controls and flows are unchanged;
+> dashboard refreshes (D-086 through D-094). Routes, controls and flows are unchanged;
 > the palette, K-tile logo, shell and overview/login layout now follow the "floor control"
-> identity described under [Dashboard experience](#dashboard-experience), with Glisse
-> controls and Liquid Glass UI surfaces added by D-093.
+> identity described under [Dashboard experience](#dashboard-experience), with the full
+> Glisse control set and Liquid Glass UI surfaces/animations added by D-093 and D-094.
 
 ### Dashboard tour — dark theme
 
@@ -138,11 +138,13 @@ Archivo Variable's width axis gives headings and scoreboard numerals a condensed
 voice while body text stays normal width, with Geist Mono kept for identifiers and numeric
 data. The geometric **K** tile is the only brand ornament, and the layout itself carries the
 product story: a venue floor grid, an availability meter and a sign-in LAN schematic.
-Since D-093 the controls use **Glisse** (Apple-style Liquid Glass for React) over a subtle
-ambient colour/grid backdrop, while **Liquid Glass UI** adds WebGL2 glass for the overview
-status board, Settings tabs and link buttons. Both libraries are themed from the KRIDA
-tokens; tables stay plain readable surfaces so dense operational data never sits on a
-refraction effect.
+Since D-093/D-094 the controls use the complete **Glisse** (Apple-style Liquid Glass for
+React) control set over a subtle ambient colour/grid backdrop, while **Liquid Glass UI**
+provides WebGL2 glass and animated effects for the overview status board, Settings tabs,
+link buttons, sign-in action sweep, inputs, selects, dropdowns, dialogs, slide-to-confirm,
+search palette, popovers, menus, accordion, date reels, toaster, button group, tab bar and
+policy controls. Both libraries are themed from the KRIDA tokens; tables stay plain
+readable surfaces so dense operational data never sits on a refraction effect.
 
 - **New brand mark** - the flat K tile is a shared React component
   (`web/src/components/Brand.tsx`) and the same blue tile with a green signal dot is exported
@@ -180,25 +182,35 @@ refraction effect.
   branded full-screen loader, while `LoadingState` is now a skeleton block with a status
   label. Skeletons announce `role="status"` / `aria-busy` and keep the existing visible
   loading labels (`Loading alerts`, `Loading the alert`, `Loading the PC`, etc.). Toasts
-  carry a draining lifetime rail and a thin top progress bar appears while queries are in
-  flight. Under `prefers-reduced-motion`, durations, delays and iterations all collapse so
-  nothing waits invisible; the ambient backdrop is static decoration and Glisse/Liquid Glass
-  also honour reduced transparency and reduced motion. Glass menus, dialogs, tabs and the
-  mobile tab bar remain real keyboard-operable controls, and table row menus stay on the
-  portal-based Radix DropdownMenu so they are never clipped by horizontal table scrolling.
+  stack behind each other with Liquid Glass UI's page-lean, swipe dismissal, Show less and
+  Clear all controls, announced through polite/assertive live regions, and a thin top
+  progress bar appears while queries are in flight. Under `prefers-reduced-motion`,
+  durations, delays and iterations all collapse so nothing waits invisible; the ambient
+  backdrop is static decoration and Glisse/Liquid Glass also honour reduced transparency
+  and reduced motion. Liquid Glass action buttons sweep the page on sign-in and policy
+  save, popups and menus morph/grow/stretch from their trigger, tab lenses glide, policy
+  range sliders roll their digits, slide-to-confirm gates ending a session, and the Audit
+  dates use draggable reels. Glass menus, dialogs, tabs and the mobile tab bar remain real
+  keyboard-operable controls, and table row menus stay on the portal-based Radix
+  DropdownMenu so they are never clipped by horizontal table scrolling.
 - **Shared design system** — semantic tokens for surfaces, borders, text and status
   colours; consistent cards, tables, filters, badges, inputs, dialogs, menus, pagination,
   tooltips, toasts and empty/loading/error states across every route.
 - **Toolchain, Glisse and Liquid Glass UI** — React 19 + TypeScript built with Webpack 5
-  and SWC on Node.js, styled with Tailwind CSS 4. **Glisse 1.0.2** supplies the glass
-  Button, Input/SearchField, Select, Switch, Slider, Stepper, Checkbox, Menu, ContextMenu,
-  Modal, Progress, Spinner, Sidebar, TabBar, Toolbar, ScrollArea and Glass surfaces; KRIDA
+  and SWC on Node.js, styled with Tailwind CSS 4. **Glisse 1.0.2** supplies its complete
+  glass control set: Button, Input/SearchField, Select, Combobox, Switch, Slider, Stepper,
+  Checkbox, RadioGroup, SegmentedControl, Menu, ContextMenu, Modal/Dialog, Sheet,
+  Progress, Spinner, Sidebar, TabBar, Toolbar, ScrollArea and Glass surfaces; KRIDA
   wrappers in `web/src/components/ui/` keep the console's call-site APIs and focus
   behaviour. **Liquid Glass UI** (MIT, vendored verbatim in
   `web/src/components/liquid-glass/` with `@ui-sdk/core` + `@ui-sdk/react` 0.1.0-beta.13)
-  provides the WebGL2 `GlassCard` + `GlassBadge` on the overview, `GlassTabs` in Settings
-  and `GlassButton` link buttons. `components.json` and the remaining `ui/*` primitives keep
-  the shadcn/Radix layer for tables, tooltips, the shadcn Textarea fallback and portal-based
+  supplies every user-facing component and effect: `GlassCard`, `GlassBadge`, `GlassTabs`,
+  `GlassButton`, `GlassActionButton` (sweep), `GlassInput`, `GlassSelect`,
+  `GlassDropdownMenu`, `GlassDialog`, `GlassSlideToConfirm`, `GlassButtonGroup`,
+  `GlassSearch`, `GlassPopover`, `GlassMenu`, `GlassAccordion`, `GlassDateReel`,
+  `GlassToaster`, `GlassTabBar` and the Checkbox, RangeSlider (with `GlassCounter`) and
+  Switch controls. `components.json` and the remaining `ui/*` primitives keep the
+  shadcn/Radix layer for tables, tooltips, the shadcn Textarea fallback and portal-based
   row menus. Tests run on Jest 30 + Testing Library. `pnpm dev` starts a Node.js Webpack dev
   server on `http://127.0.0.1:3000` and proxies `/api` and `/healthz` to the KRIDA server;
   `pnpm build` emits the static `web/dist` bundle that the Rust server serves same-origin in
@@ -216,7 +228,7 @@ refraction effect.
 
 | Check | Result | Method |
 | --- | --- | --- |
-| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** - 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090, D-091 and D-092 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations; D-093 audited 25 glass-layer states with 0 violations | axe-core 4.14.1 in headless Chrome; D-093 ran against the Node dev server with a local mock API fixture after entrance animations settled (desktop routes in dark/light, rule dialog dark/light, login dark/light, mobile overview dark/light and mobile drawer) |
+| axe-core automated audit (WCAG 2.0/2.1 A/AA, WCAG 2.2 AA and best-practice rules) | **Passed** - 0 violations across 17 page states (plus 6 administration states in the post-1.0.0 administration scope); the D-090, D-091 and D-092 refreshes re-checked login, overview, alerts and settings in both themes with 0 violations; D-093 audited 25 glass-layer states with 0 violations; D-094 audited 26 glass-component states with 0 violations | axe-core 4.14.1 in headless Chrome; D-094 ran against the Node dev server with a local mock API fixture after entrance animations settled (8 desktop dark routes, 6 desktop light routes, 3 mobile light routes, login desktop dark/light and mobile light, rule dialog dark/light, End Session/Retire/Event Sheet/Audit Date Reel overlays) |
 | Screens audited | **Passed** — login (dark/light/mobile), overview, alerts, alert detail, sessions, fleet, PC detail, inventory, register dialog, events, audit, settings, overview light, mobile overview, mobile navigation; post-1.0.0: administration, new operator / new token / token reveal / change password dialogs, administration mobile | 1440 × 900 desktop (PC detail 1440 × 1060) and 390 × 844 mobile @2x |
 | Runtime console errors | **Passed** — 0 unexpected errors | CDP runtime/log capture; unauthenticated `/api/v1/auth/me` 401 probes on the login screen are expected, as are the deliberate duplicate-operator 409 and wrong-current-password 400 refusals in the administration harness |
 | Theme and contrast tokens | **Passed** | Token contrast unit test + dark/light captures and toggle verification |
@@ -224,14 +236,25 @@ refraction effect.
 | Assistive technology (NVDA/TalkBack) | **Not tested** | Screen-reader pass remains a documented open item |
 | Firefox / WebKit | **Not tested** | Audit and captures ran in Chromium (Chrome) |
 
-Static UI test suite: **17 files, 163 tests passed** (`pnpm test`, Jest 30). Production
-build budgets measured by `pnpm bundle:check` after D-091: JavaScript **244.8 KiB** (budget
-256 KiB), CSS **14.1 KiB** (budget 20 KiB), entry chunk **186.2 KiB** (budget 196 KiB).
+Static UI test suite: **17 files, 164 tests passed** (`pnpm test`, Jest 30). Production
+build budgets measured by `pnpm bundle:check` after D-094: JavaScript **626.5 KiB** (budget
+680 KiB), CSS **23.8 KiB** (budget 28 KiB), entry chunk **361.7 KiB** (budget 392 KiB).
 
 ### Post-1.0.0 changes
 
 - Refreshed every dashboard screen and shared primitive without changing API contracts or
   server-side authorisation.
+- Completed the **full glass component adoption** (D-094): every user-facing component and
+  effect from Glisse 1.0.2 and Liquid Glass UI is now used in real flows — action-button
+  sweep on login and policy save, glass input/select/dropdowns/dialog/slide-to-confirm,
+  Overview button group, lazy topbar search palette with real PC results, Venue server and
+  date-filter popovers, Alert detail menu, Settings accordion and range sliders with rolling
+  counters, Audit date reels, Liquid Glass toaster with live regions/stack/swipe, and
+  Administration tab bar — plus Glisse Checkbox, Combobox, SegmentedControl, RadioGroup,
+  Sheet and Dialog. Fixed the mobile hero action stack and tab-bar canvas overflow, and kept
+  the Venue server trigger's accessible name aligned with its visible text. Raised the
+  bundle ceilings after measuring JS **626.5 KiB** / 680, CSS **23.8 KiB** / 28, entry
+  **361.7 KiB** / 392; 17 files / 164 tests pass; axe-core 0 violations on 26 states.
 - Added the **glass interface layer** (D-093): **Glisse 1.0.2** replaces the everyday
   controls (glass buttons, inputs, selects, switches, sliders, steppers, checkboxes,
   floating sidebar, tab bar, modal, progress/spinner, account menu and overview context

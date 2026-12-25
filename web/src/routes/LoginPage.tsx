@@ -17,7 +17,8 @@ import { ApiRequestError } from "../lib/api/client";
 import { BrandMark } from "../components/Brand";
 import { GlassBackdrop } from "../components/GlassBackdrop";
 import { LoginFloorMap } from "../components/LoginFloorMap";
-import { Button } from "../components/ui/button";
+import { GlassActionButton } from "../components/liquid-glass/glass-action-button";
+import { GlassInput } from "../components/liquid-glass/glass-input";
 import { Field } from "../components/ui/field";
 import { Input } from "../components/ui/input";
 
@@ -63,33 +64,41 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // While the sign-in sweep is running the operator already has a session,
+  // but the login page has to stay on screen until the wave turns it.
+  const [transitioning, setTransitioning] = useState(false);
 
   const destination = safeDestination(
     (location.state as { from?: unknown } | null)?.from,
   );
 
-  if (session !== null) {
+  if (session !== null && !transitioning) {
     return <Navigate to={destination} replace />;
   }
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    // GlassActionButton is the form's submit button; its onAction does the work.
     event.preventDefault();
+  }
+
+  async function signIn() {
     if (submitting) return;
     setError(null);
     setSubmitting(true);
+    setTransitioning(true);
     try {
       await login(email.trim(), password);
-      await navigate(destination, { replace: true });
     } catch (failure) {
-      if (failure instanceof ApiRequestError) {
-        setError(
-          failure.retryAfterSeconds === null
+      setTransitioning(false);
+      setSubmitting(false);
+      setError(
+        failure instanceof ApiRequestError
+          ? failure.retryAfterSeconds === null
             ? failure.message
-            : `${failure.message} Try again in ${failure.retryAfterSeconds} seconds.`,
-        );
-      } else {
-        setError("The sign-in could not be completed.");
-      }
+            : `${failure.message} Try again in ${failure.retryAfterSeconds} seconds.`
+          : "The sign-in could not be completed.",
+      );
+      throw failure;
     } finally {
       setSubmitting(false);
     }
@@ -204,7 +213,7 @@ export function LoginPage() {
                 <div className="stagger space-y-4">
                   <Field label="Email">
                     {({ id, describedBy }) => (
-                      <Input
+                      <GlassInput
                         id={id}
                         aria-describedby={describedBy}
                         type="email"
@@ -213,9 +222,12 @@ export function LoginPage() {
                         inputMode="email"
                         required
                         autoFocus
+                        size="md"
                         value={email}
-                        onChange={(event) => setEmail(event.target.value)}
+                        onValueChange={setEmail}
                         placeholder="operator@venue.local"
+                        clearLabel="Clear email"
+                        className="w-full"
                       />
                     )}
                   </Field>
@@ -229,6 +241,7 @@ export function LoginPage() {
                         name="password"
                         autoComplete="current-password"
                         required
+                        size="lg"
                         invalid={error !== null}
                         value={password}
                         onChange={(event) => setPassword(event.target.value)}
@@ -253,14 +266,26 @@ export function LoginPage() {
                   </Field>
                 </div>
 
-                <Button
-                  type="submit"
-                  loading={submitting}
-                  className="reveal reveal-delay-3 mt-6 w-full text-sm"
-                  disabled={submitting}
-                >
-                  Sign in
-                </Button>
+                <div className="reveal reveal-delay-3 mt-6">
+                  <GlassActionButton
+                    type="submit"
+                    size="lg"
+                    material="tinted"
+                    className="krida-login-action bg-accent font-semibold text-accent-text"
+                    pendingLabel="Signing in"
+                    successLabel="Signed in"
+                    errorLabel="Try again"
+                    resetKey={`${email}|${password}`}
+                    onAction={signIn}
+                    sweep={{
+                      change: () => navigate(destination, { replace: true }),
+                      from: "center",
+                      colors: ["#062a5c", "#0b5fd0", "#57c7ff", "#e8f6ff"],
+                    }}
+                  >
+                    Sign in
+                  </GlassActionButton>
+                </div>
               </form>
 
               <div className="reveal reveal-delay-4 mt-7 flex items-start gap-2.5 rounded-xl border border-border/60 bg-bg/35 px-3.5 py-3">

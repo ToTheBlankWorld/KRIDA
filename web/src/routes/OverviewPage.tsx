@@ -3,20 +3,34 @@ import {
   AlertTriangle,
   ArrowRight,
   Clock,
+  LayoutDashboard,
   MonitorCheck,
   MonitorX,
+  Package,
   Radio,
   ShieldAlert,
   ShieldCheck,
   Timer,
   Usb,
+  Users,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { ContextMenu } from "glisse";
 
+import {
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+} from "../components/liquid-glass/glass-button-group";
 import { GlassBadge } from "../components/liquid-glass/glass-badge";
 import { GlassCard } from "../components/liquid-glass/glass-card";
-import { GlassLinkButton } from "../components/ui/glass-link-button";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from "../components/liquid-glass/glass-dropdown-menu";
 import { PageHeader } from "../components/PageHeader";
 import { SeverityBadge } from "../components/alerts/badges";
 import { Badge, Stat } from "../components/ui/badge";
@@ -168,20 +182,27 @@ export function OverviewPage() {
                 {status.copy}
               </p>
 
-              <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                <GlassLinkButton variant="primary">
-                  <Link to="/alerts">
-                    <ShieldAlert className="size-3.5" aria-hidden="true" />
-                    Open alert queue
-                    <ArrowRight className="size-3.5" aria-hidden="true" />
-                  </Link>
-                </GlassLinkButton>
-                <GlassLinkButton variant="secondary">
-                  <Link to="/sessions">
-                    <Timer className="size-3.5" aria-hidden="true" />
-                    Sessions board
-                  </Link>
-                </GlassLinkButton>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <GlassButtonGroup
+                  aria-label="Overview actions"
+                  size="md"
+                  className="max-sm:!flex-col max-sm:!items-stretch max-sm:!rounded-[20px]"
+                >
+                  <GlassButtonGroupItem asChild className="font-semibold text-accent">
+                    <Link to="/alerts">
+                      <ShieldAlert className="size-4" aria-hidden="true" />
+                      Open alert queue
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  </GlassButtonGroupItem>
+                  <GlassButtonGroupSeparator className="max-sm:!hidden" />
+                  <GlassButtonGroupItem asChild>
+                    <Link to="/sessions">
+                      <Timer className="size-4" aria-hidden="true" />
+                      Sessions board
+                    </Link>
+                  </GlassButtonGroupItem>
+                </GlassButtonGroup>
               </div>
             </div>
           </div>
@@ -278,12 +299,12 @@ export function OverviewPage() {
         />
       </div>
 
-      <Card className="reveal reveal-delay-2 mb-5 overflow-hidden">
+      <Card className="reveal reveal-delay-2 mb-5 overflow-visible">
         <CardHeader
           title="Venue floor"
           description="Every enrolled PC and what its agent is reporting right now."
           actions={
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Badge tone="success" dot>
                 {summary.online} online
               </Badge>
@@ -294,6 +315,46 @@ export function OverviewPage() {
                 Fleet
                 <ArrowRight className="size-3" aria-hidden="true" />
               </Link>
+              <GlassDropdownMenu>
+                <GlassDropdownMenuTrigger className="h-8! px-3.5! text-xs!">
+                  Jump to
+                </GlassDropdownMenuTrigger>
+                <GlassDropdownMenuContent align="end">
+                  <GlassDropdownMenuItem
+                    onSelect={() => {
+                      void navigate("/pcs");
+                    }}
+                  >
+                    <LayoutDashboard className="size-4" aria-hidden="true" />
+                    Fleet board
+                  </GlassDropdownMenuItem>
+                  <GlassDropdownMenuItem
+                    onSelect={() => {
+                      void navigate("/alerts");
+                    }}
+                  >
+                    <ShieldAlert className="size-4" aria-hidden="true" />
+                    Alert queue
+                  </GlassDropdownMenuItem>
+                  <GlassDropdownMenuItem
+                    onSelect={() => {
+                      void navigate("/sessions");
+                    }}
+                  >
+                    <Users className="size-4" aria-hidden="true" />
+                    Sessions board
+                  </GlassDropdownMenuItem>
+                  <GlassDropdownMenuSeparator />
+                  <GlassDropdownMenuItem
+                    onSelect={() => {
+                      void navigate("/inventory");
+                    }}
+                  >
+                    <Package className="size-4" aria-hidden="true" />
+                    Asset register
+                  </GlassDropdownMenuItem>
+                </GlassDropdownMenuContent>
+              </GlassDropdownMenu>
             </div>
           }
         />

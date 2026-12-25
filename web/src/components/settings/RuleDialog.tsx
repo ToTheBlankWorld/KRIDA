@@ -1,17 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
-import { Slider } from "glisse";
+import { RadioGroup, Slider } from "glisse";
+import { useState } from "react";
 
 import { queryKeys } from "../../app/query";
+import { useTheme } from "../../app/theme";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type { AlertRule, Severity } from "../../lib/api/schemas";
 import { toast } from "../../lib/toast";
+import { Switch as GlassSwitch } from "../liquid-glass/controls/Switch";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
-import { Select } from "../ui/toolbar";
-import { Switch } from "../ui/switch";
 
 const SEVERITIES: ReadonlyArray<{ value: Severity; label: string }> = [
   { value: "info", label: "Info" },
@@ -53,7 +53,8 @@ export function RuleDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const switchId = useId();
+  const { theme } = useTheme();
+  const accent = theme === "dark" ? "#57c7ff" : "#0b5fd0";
   const [severity, setSeverity] = useState<Severity>(rule.severity);
   const [sessionSeverity, setSessionSeverity] = useState<Severity>(rule.session_severity);
   const [verification, setVerification] = useState(String(rule.verification_secs));
@@ -131,16 +132,19 @@ export function RuleDialog({
           description="The severity a new alert of this kind is created with when no customer session is running on the PC."
         >
           {({ id, describedBy }) => (
-            <Select
+            <div
               id={id}
-              describedBy={describedBy}
-              label="Severity outside a session"
-              size="md"
-              className="w-full"
-              value={severity}
-              onChange={setSeverity}
-              options={SEVERITIES}
-            />
+              className="rounded-2xl border border-border/60 bg-bg/35 px-3.5 py-3"
+            >
+              <RadioGroup
+                aria-label="Severity outside a session"
+                aria-describedby={describedBy}
+                value={severity}
+                onValueChange={(next) => setSeverity(next as Severity)}
+                items={[...SEVERITIES]}
+                orientation="horizontal"
+              />
+            </div>
           )}
         </Field>
 
@@ -149,16 +153,19 @@ export function RuleDialog({
           description="The severity a new alert of this kind is created with while a customer session is live on the PC."
         >
           {({ id, describedBy }) => (
-            <Select
+            <div
               id={id}
-              describedBy={describedBy}
-              label="Severity during a session"
-              size="md"
-              className="w-full"
-              value={sessionSeverity}
-              onChange={setSessionSeverity}
-              options={SEVERITIES}
-            />
+              className="rounded-2xl border border-border/60 bg-bg/35 px-3.5 py-3"
+            >
+              <RadioGroup
+                aria-label="Severity during a session"
+                aria-describedby={describedBy}
+                value={sessionSeverity}
+                onValueChange={(next) => setSessionSeverity(next as Severity)}
+                items={[...SEVERITIES]}
+                orientation="horizontal"
+              />
+            </div>
           )}
         </Field>
 
@@ -238,25 +245,15 @@ export function RuleDialog({
           )}
         </Field>
 
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-bg/40 px-3.5 py-3">
-          <div>
-            <label htmlFor={switchId} className="text-sm font-medium text-text">
-              Enabled
-            </label>
-            <p className="mt-0.5 text-xs text-muted">
-              A disabled rule raises nothing; existing alerts are unaffected.
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <span
-              className={
-                enabled ? "text-xs font-semibold text-accent" : "text-xs font-semibold text-muted"
-              }
-            >
-              {enabled ? "Enabled" : "Off"}
-            </span>
-            <Switch id={switchId} checked={enabled} onCheckedChange={setEnabled} />
-          </div>
+        <div className="rounded-2xl border border-border/60 bg-bg/35 px-3.5 py-3">
+          <GlassSwitch
+            checked={enabled}
+            onChange={setEnabled}
+            label="Enabled"
+            description="A disabled rule raises nothing; existing alerts are unaffected."
+            color={accent}
+            size="md"
+          />
         </div>
 
         {error !== null && (

@@ -439,23 +439,36 @@ components in `web/src/components/ui`, and Jest 30 + Testing Library for the uni
 `web/dist/assets` and copies `public/` to the root; the Rust static handler serves that layout
 unchanged.
 
-The control layer is **Glisse 1.0.2** (D-093): do not override its component CSS directly;
-theme through the `--lg-*` custom properties in `web/src/styles/index.css`, and keep the
-wrappers in `web/src/components/ui/` (`button`, `input`, `toolbar`, `switch`, `spinner`,
-`app-dialog`, `panel`, `states`) as the call-site contract. Glisse's stylesheet is unlayered,
-so its `display`/`position`/width rules beat layered Tailwind utilities on the same element;
-where a layout needs to win (desktop rail visibility, mobile drawer, compact numeric fields),
-use a wrapper or an explicit unlayered class. Tailwind's `dark:` variant is bound to
-`[data-theme="dark"]`, not the OS media query, so Liquid Glass labels follow the stored theme.
+The control layer is **Glisse 1.0.2** (D-093, D-094): every exported control is used. Do
+not override its component CSS directly; theme through the `--lg-*` custom properties in
+`web/src/styles/index.css`, and keep the wrappers in `web/src/components/ui/` (`button`,
+`input`, `toolbar`, `switch`, `spinner`, `app-dialog`, `panel`, `states`) as the call-site
+contract. Feature call sites use Glisse directly where a wrapper is not needed: `Checkbox`
+and `RadioGroup` (Settings/rule dialog), `Combobox` and `SegmentedControl` (Alerts), `Sheet`
+(Events) and `Dialog` (Administration deactivation). Glisse's stylesheet is unlayered, so
+its `display`/`position`/width rules beat layered Tailwind utilities on the same element;
+where a layout needs to win (desktop rail visibility, mobile drawer, compact numeric
+fields), use a wrapper or an explicit unlayered class. Tailwind's `dark:` variant is bound
+to `[data-theme="dark"]`, not the OS media query, so Liquid Glass labels follow the stored
+theme.
 
 **Liquid Glass UI** is vendored verbatim under `web/src/components/liquid-glass/` with its
-`LICENSE` (MIT; `@ui-sdk/core` and `@ui-sdk/react` are pinned to `0.1.0-beta.13`). Do not edit
-those files: recopy them when upgrading, import only the concrete component files the app
-uses (not the barrel `index.ts`, which would pull every copied component into the bundle),
-and keep `erasableSyntaxOnly` off for that folder's TypeScript parameter properties. The
-folder is exempt from ESLint but still checked by `tsc`. The engine is lazy-loaded as a shared
-async chunk. Glisse `Menu` opens in place, so table row-action menus stay on the shadcn/Radix
-`DropdownMenu` (portal to `<body>`) rather than moving into a horizontal scroll container.
+`LICENSE` (MIT; `@ui-sdk/core` and `@ui-sdk/react` are pinned to `0.1.0-beta.13`). Do not
+edit those files: recopy them when upgrading and import the concrete component files the
+app uses rather than the barrel `index.ts`. `erasableSyntaxOnly` stays off for that
+folder's TypeScript parameter properties; the folder is exempt from ESLint but still
+checked by `tsc`. Every user-facing component is wired (D-094): `components/ui/glass-link-button.tsx`,
+`components/search/GlobalSearch.tsx` (lazy topbar palette), `components/layout/VenueServerCard.tsx`
+(lazy popover), `components/ui/date-reel-filter.tsx`, `components/Toaster.tsx` +
+`lib/toast.ts` (GlassToaster behind the stable `toast.*` API), and the Liquid Glass controls
+under `components/liquid-glass/controls/` (Checkbox, RangeSlider, Switch). Overlay
+components use their top-layer/portal surfaces and engine motion; table row-action menus
+stay on the shadcn/Radix `DropdownMenu` (portal to `<body>`) because Glisse `Menu` opens in
+place inside horizontal table scrollers. When a Liquid Glass popup or popover sits inside
+a card, the card must not clip it (`overflow-visible`); the shell uses `overflow-x: clip` so
+the floating mobile glass tab bar canvas bleed never adds a horizontal scrollbar. Jest's
+jsdom setup (`src/test/setup.ts`) polyfills `Element.animate`, `getAnimations` and
+`performance.getEntriesByType` for the vendored components.
 
 The toolchain pins matter (D-041): TypeScript is `~5.9` and ESLint is 9 because `typescript-eslint` 8 does
 not support newer majors. Do not "fix" a peer warning by upgrading one of them alone; the type-aware lint

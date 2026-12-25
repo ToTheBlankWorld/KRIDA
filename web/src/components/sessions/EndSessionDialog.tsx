@@ -5,6 +5,7 @@ import { api, ApiRequestError } from "../../lib/api/client";
 import type { CustomerSession } from "../../lib/api/schemas";
 import { formatSeconds } from "../../lib/format";
 import { toast } from "../../lib/toast";
+import { GlassSlideToConfirm } from "../liquid-glass/glass-slide-to-confirm";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/app-dialog";
 import { Field } from "../ui/field";
@@ -73,19 +74,14 @@ export function EndSessionDialog({
       title={`End ${session.customer}`}
       description={`${session.pc_name} has been rented for ${formatSeconds(session.duration_secs)}.`}
       footer={
-        <>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={end.isPending}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" form="end-session-form" size="sm" disabled={end.isPending}>
-            {end.isPending ? "Ending…" : "End session"}
-          </Button>
-        </>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onOpenChange(false)}
+          disabled={end.isPending}
+        >
+          Cancel
+        </Button>
       }
     >
       <form
@@ -131,6 +127,18 @@ export function EndSessionDialog({
           Ending runs the equipment check for this desk. A unit that the register expects here and
           the fleet cannot see raises an alert; nothing is done to the PC itself.
         </p>
+
+        <GlassSlideToConfirm
+          size="md"
+          fillClassName="bg-accent text-accent-text"
+          pendingLabel="Ending"
+          successLabel="Ended"
+          errorLabel="Not ended, slide to retry"
+          onConfirm={() => end.mutateAsync()}
+          className="w-full"
+        >
+          Slide to end session
+        </GlassSlideToConfirm>
       </form>
     </Dialog>
   );

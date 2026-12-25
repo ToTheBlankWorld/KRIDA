@@ -3549,3 +3549,109 @@ account for real bundle cost rather than hiding it.
   popovers, slide-to-confirm, toasts) or a leaner bundle; the async engine chunk
   and Glisse entry are the first places to split or trim; also revisit the table
   row menu choice if Glisse adds portal support.
+
+---
+
+## D-094: Complete Glisse and Liquid Glass UI component adoption
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-26)
+
+**Context.** D-093 moved everyday controls onto Glisse and wired only a subset
+of Liquid Glass UI (`GlassCard`, `GlassBadge`, `GlassTabs` and link buttons).
+The owner then asked that every user-facing component and animated effect shown
+on both reference sites be used across the dashboard, not just the subset, and
+that the interactive motion be visible in the running product. The change had to
+preserve API contracts, server-side permissions, routes, focus behaviour,
+test-visible labels, both themes and the existing accessibility guarantees.
+
+**Decision.**
+
+- **Liquid Glass UI coverage is complete.** Every user-facing component in the
+  vendored folder is imported by production code (concrete files only, never the
+  barrel `index.ts`):
+  - `GlassActionButton` with the `sweep` page transition on Login sign-in and
+    Settings "Save policy" (`change()` moves focus/route after the wave);
+  - `GlassInput` for the Login email (clear droplet, invalid shake);
+    `GlassSelect` for Start Session booked length;
+  - `GlassDropdownMenu` on Overview "Jump to" and Inventory "Data"; `GlassMenu`
+    on Alert detail row actions; `GlassPopover` on the sidebar Venue server card
+    and Audit date filters;
+  - `GlassDialog` on Inventory retire; `GlassSlideToConfirm` on End Session;
+  - `GlassButtonGroup` on the Overview hero (stacks vertically below `sm`);
+  - `GlassSearch` as the topbar command palette searching navigation pages and
+    real PCs (lazy-loaded shell component);
+  - `GlassAccordion` for the Settings help tiles; `GlassDateReel` for Audit
+    From/To dates;
+  - `GlassToaster` replaces the custom toast host; the existing `toast.*` call
+    surface now delegates to UI SDK's queue, live regions, stacking, swipe,
+    page-lean, Show less and Clear all;
+  - `GlassTabBar` switches Administration Operators / Enrolment tokens;
+  - Liquid Glass controls `Checkbox` (Inventory "Needs attention" filter),
+    `Switch` (rule enabled toggle) and `RangeSlider` (Settings policy minutes,
+    with `GlassCounter` rolling digits);
+  - the D-093 set (`GlassButton`, `GlassCard`, `GlassBadge`, `GlassTabs`,
+    `GlassLinkButton`) remains. Shared effects are active through their
+    components: `GlassLens` travels in `GlassTabs`/`GlassTabBar`, `GlassPopup`
+    morphs/stretches/grows selects, dropdowns, menus, popovers and dialogs, and
+    `GlassSweep` drives the action-button wave.
+- **Glisse coverage is complete.** Newly wired components sit beside the D-093
+  set: `Checkbox` in Settings ("Enabled rules only"), `Combobox` for the Alerts
+  PC filter, `SegmentedControl` for the Alerts state filter, `RadioGroup` for
+  rule severities, `Sheet` for the Events report, and `Dialog` for Deactivate
+  operator. Together with D-093 this uses every exported Glisse control:
+  Button, Checkbox, Combobox, ContextMenu, Dialog, Glass, Input, Menu, Modal
+  (+ parts), Progress, RadioGroup, ScrollArea, SearchField, SegmentedControl,
+  Select, Sheet, Sidebar (+ parts), Slider, Spinner, Stepper, Switch, TabBar and
+  Toolbar.
+- **Portal, layer and responsive rules.** Popups, menus and dialogs stay in
+  their top layer/portal above page content; table row-action menus remain
+  Radix `DropdownMenu` because Glisse `Menu` is clipped by horizontal table
+  scrollers. Heavy shell pieces (`GlobalSearch`, `VenueServerCard`) are
+  `React.lazy` imports; `Toaster` imports `GlassToaster` directly. The hero
+  button group stacks under 640 px via responsive utility overrides, and the
+  app shell uses `overflow-x: clip` so the glass canvas bleed of `GlassTabBar`
+  cannot create a horizontal scrollbar on mobile. The Venue server trigger's
+  explicit `aria-label` was removed so its accessible name contains its visible
+  text (axe `label-content-name-mismatch`).
+- **Bundle gate raised with measured justification.** Importing the complete
+  Liquid Glass set pulls its vendored engine and UI SDK into the shared bundle.
+  The measured gzip tree is **626.5 KiB JS / 23.8 KiB CSS / 361.7 KiB entry**
+  (D-093 was 386.7 / 23.2 / 228.1). `web/scripts/check-bundle.mjs` ceilings move
+  from 416/28/244 to **680/28/392 KiB**, leaving 53.5 / 4.2 / 30.3 KiB headroom
+  (about 8%). CSS stays at 28 KiB.
+
+**Consequences.**
+
+- *Positive:* both requested component libraries are now fully used by real
+  dashboard flows, with their animations observable in Chromium: login sweep and
+  input droplet, pulsing live badge, morphing/growing/stretching popups and
+  menus, sliding tab lens, policy range sliders with rolling counters, rule
+  radio group and switch, slide-to-confirm end session, date reels, search
+  droplets with page and PC results, accordion tiles, page-lean stacked toasts
+  and tab-bar section switch. No server, database, permission or API contract
+  changed. Web checks pass: typecheck, lint, 17 files / 164 tests, production
+  build and bundle gate. Headless Chromium checks exercised every changed flow;
+  no console/page errors were recorded. axe-core 4.14.1 reports 0 violations on
+  26 audited states: 8 desktop routes in dark, 6 desktop routes in light, 3
+  mobile light routes, login desktop dark/light and mobile light, the rule
+  dialog in dark/light, and the End Session, Retire, Event sheet and Audit date
+  reel overlays. The Rust server serves the rebuilt `web/dist` on port 3000
+  immediately because `/` is `no-store` and static assets are read from disk;
+  the new entry asset returned 200.
+- *Negative:* gzipped JavaScript grows by 239.8 KiB over D-093 (133.6 KiB in
+  the entry) and CSS by 0.6 KiB; the ceilings were raised with measured headroom
+  rather than waived. Unit test count moves from 167 to 164 because the custom
+  toast-store tests (queue ordering, pointer pause, manual timers) were replaced
+  by 7 tests of the library-backed host (landmark, polite/assertive live region,
+  trimming, three-card stack cap, close button, Escape) whose queue/timers are
+  now owned by `@ui-sdk/core`. Browsers without WebGL2 fall back to the
+  libraries' CSS frosted looks. Firefox/WebKit, NVDA/TalkBack, physical touch
+  hardware and a real venue LAN remain **not tested**. `docs/screenshots/` is
+  still the pre-refresh gallery.
+- *Neutral:* both libraries remain MIT with their licence files intact;
+  vendored Liquid Glass files were not edited; no runtime CDN or server change
+  was introduced.
+- *Revisit if:* the owner wants a leaner first load (route-level engine deferral
+  or dropping the Login Liquid Glass field would be the first candidates), or if
+  Glisse adds portal support for its `Menu`. Recapture `docs/screenshots/` when
+  visual churn settles.

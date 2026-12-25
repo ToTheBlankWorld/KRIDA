@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { ShieldCheck, X } from "lucide-react";
+import { Monitor, ShieldCheck, X } from "lucide-react";
 import { Link } from "react-router";
+import { Combobox, SegmentedControl } from "glisse";
 
 import { PageHeader } from "../components/PageHeader";
 import { SeverityBadge, AlertStateBadge } from "../components/alerts/badges";
@@ -24,7 +25,7 @@ const STATES = [
   { value: "open", label: "Open" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "resolved", label: "Resolved" },
-  { value: "all", label: "Any state" },
+  { value: "all", label: "Any" },
 ] as const;
 
 const SEVERITIES = [
@@ -99,11 +100,12 @@ export function AlertsPage() {
       />
 
       <FilterBar label="Filter alerts">
-        <Select
-          label="State"
+        <SegmentedControl
+          aria-label="State"
+          size="sm"
+          items={STATES.map((option) => ({ value: option.value, label: option.label }))}
           value={state}
-          options={STATES}
-          onChange={(value) => set({ state: value === "open" ? null : value, offset: 0 })}
+          onValueChange={(value) => set({ state: value === "open" ? null : value, offset: 0 })}
         />
         <Select
           label="Severity"
@@ -120,15 +122,24 @@ export function AlertsPage() {
           ]}
           onChange={(value) => set({ kind: value === "" ? null : value, offset: 0 })}
         />
-        <Select
-          label="PC"
-          value={pcId}
-          options={[
-            { value: "", label: "Any PC" },
-            ...(pcs.data?.pcs ?? []).map((pc) => ({ value: pc.id, label: pc.name })),
-          ]}
-          onChange={(value) => set({ pc_id: value === "" ? null : value, offset: 0 })}
-        />
+        <div className="w-44">
+          <Combobox
+            aria-label="PC"
+            size="sm"
+            icon={<Monitor className="size-3.5" aria-hidden="true" />}
+            empty="No PC matches"
+            placeholder="Any PC"
+            value={pcId}
+            onValueChange={(value) =>
+              set({ pc_id: value === null || value === "" ? null : value, offset: 0 })
+            }
+            items={[
+              { value: "", label: "Any PC" },
+              ...(pcs.data?.pcs ?? []).map((pc) => ({ value: pc.id, label: pc.name })),
+            ]}
+            className="w-full"
+          />
+        </div>
         {filtered && (
           <Button
             variant="ghost"

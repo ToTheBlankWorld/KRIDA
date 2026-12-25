@@ -1,13 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCheck, Clock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CheckCheck, Clock, Copy, MoreHorizontal, ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "../lib/toast";
 
 import { PageHeader } from "../components/PageHeader";
 import { AlertStateBadge, SeverityBadge } from "../components/alerts/badges";
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuItem,
+  GlassMenuSeparator,
+  GlassMenuTrigger,
+} from "../components/liquid-glass/glass-menu";
 import { api, ApiRequestError } from "../lib/api/client";
 import { formatDateTime, formatRelative } from "../lib/format";
 import { Button } from "../components/ui/button";
@@ -22,6 +29,7 @@ type Action = "acknowledge" | "resolve";
 export function AlertDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [action, setAction] = useState<Action | null>(null);
   const [reason, setReason] = useState("");
@@ -104,6 +112,46 @@ export function AlertDetailPage() {
                 Resolve
               </Button>
             )}
+            <GlassMenu>
+              <GlassMenuTrigger
+                aria-label="More alert actions"
+                className="size-9! px-0!"
+              >
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </GlassMenuTrigger>
+              <GlassMenuContent align="end">
+                <GlassMenuItem
+                  onSelect={() => {
+                    void navigate(`/pcs/${alert.pc_id}`);
+                  }}
+                >
+                  Open {alert.pc_name}
+                </GlassMenuItem>
+                <GlassMenuItem
+                  onSelect={() => {
+                    void navigate(`/alerts?pc=${encodeURIComponent(alert.pc_id)}`);
+                  }}
+                >
+                  Alerts for this PC
+                </GlassMenuItem>
+                <GlassMenuSeparator />
+                <GlassMenuItem
+                  onSelect={() => {
+                    if (navigator.clipboard === undefined) {
+                      toast.error("Clipboard access is not available in this browser.");
+                      return;
+                    }
+                    void navigator.clipboard
+                      .writeText(alert.id)
+                      .then(() => toast.success("Alert ID copied"))
+                      .catch(() => toast.error("The alert ID could not be copied."));
+                  }}
+                >
+                  <Copy className="size-4" aria-hidden="true" />
+                  Copy alert ID
+                </GlassMenuItem>
+              </GlassMenuContent>
+            </GlassMenu>
           </div>
         }
       />

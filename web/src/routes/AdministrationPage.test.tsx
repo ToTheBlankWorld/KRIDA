@@ -103,13 +103,16 @@ beforeEach(() => {
 
 describe("administration page", () => {
   it("lists operators and enrolment tokens for an owner", async () => {
+    const user = userEvent.setup();
     renderPage();
 
     expect(await screen.findByText("Desk Tech")).toBeInTheDocument();
     expect(screen.getByText("Owner")).toBeInTheDocument();
     expect(screen.getByText("Current account")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deactivate" })).toBeInTheDocument();
-    expect(screen.getByText("Floor 2 – PC-12")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Enrolment tokens" }));
+    expect(await screen.findByText("Floor 2 – PC-12")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
   });
 
@@ -183,6 +186,8 @@ describe("administration page", () => {
   it("shows a newly created enrolment token once and discards it on close", async () => {
     const user = userEvent.setup();
     renderPage();
+    await screen.findByText("Desk Tech");
+    await user.click(screen.getByRole("tab", { name: "Enrolment tokens" }));
     await screen.findByText("Floor 2 – PC-12");
 
     await user.click(screen.getByRole("button", { name: "New token" }));

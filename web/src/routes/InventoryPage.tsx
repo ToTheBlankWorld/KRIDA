@@ -2,9 +2,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, MoreHorizontal, PackagePlus, Package, Upload, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { Checkbox, Toolbar } from "glisse";
+import { Toolbar } from "glisse";
 import { toast } from "../lib/toast";
 
+import { useTheme } from "../app/theme";
+import { Checkbox as GlassCheckbox } from "../components/liquid-glass/controls/Checkbox";
+import {
+  GlassDialog,
+  GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from "../components/liquid-glass/glass-dialog";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from "../components/liquid-glass/glass-dropdown-menu";
 import { PageHeader } from "../components/PageHeader";
 import { AssetStateBadge, ObservationBadge } from "../components/inventory/badges";
 import { AssetDialog } from "../components/inventory/AssetDialog";
@@ -12,7 +29,7 @@ import { AssignDialog } from "../components/inventory/AssignDialog";
 import { ImportDialog } from "../components/inventory/ImportDialog";
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
-import { api, ApiRequestError, inventoryExportPath } from "../lib/api/client";
+import { api, ApiRequestError, inventoryExportPath, inventoryTemplatePath } from "../lib/api/client";
 import type { InventoryFilters, AssetSort } from "../lib/api/client";
 import type { Asset, AssetState, DeviceCategory } from "../lib/api/schemas";
 import { DEVICE_CATEGORIES } from "../lib/api/schemas";
@@ -21,7 +38,6 @@ import { readNumberParam } from "../lib/urlFilters";
 import { useUrlFilters } from "../lib/useUrlFilters";
 import { Button } from "../components/ui/button";
 import { GlassLinkButton } from "../components/ui/glass-link-button";
-import { Dialog } from "../components/ui/app-dialog";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
 import { TableSkeleton } from "../components/ui/loading-skeletons";
@@ -64,6 +80,7 @@ function categoryOrAll(value: string): DeviceCategory | "all" {
  */
 export function InventoryPage() {
   const { can } = useAuth();
+  const { theme } = useTheme();
   const queryClient = useQueryClient();
   const { params, get, set } = useUrlFilters();
 
@@ -178,15 +195,33 @@ export function InventoryPage() {
                 : []),
               ...(canManage
                 ? [
-                    <Button
-                      key="import"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setImportOpen(true)}
-                    >
-                      <Upload className="size-3.5" aria-hidden="true" />
-                      Import CSV
-                    </Button>,
+                    <GlassDropdownMenu key="data">
+                      <GlassDropdownMenuTrigger className="h-8! px-3.5! text-xs!">
+                        <Upload className="size-3.5" aria-hidden="true" />
+                        Data
+                      </GlassDropdownMenuTrigger>
+                      <GlassDropdownMenuContent align="end">
+                        <GlassDropdownMenuItem onSelect={() => setImportOpen(true)}>
+                          <Upload className="size-4" aria-hidden="true" />
+                          Import CSV
+                        </GlassDropdownMenuItem>
+                        <GlassDropdownMenuItem
+                          onSelect={() => {
+                            const link = document.createElement("a");
+                            link.href = inventoryTemplatePath();
+                            link.download = "";
+                            link.click();
+                          }}
+                        >
+                          <Download className="size-4" aria-hidden="true" />
+                          Download CSV template
+                        </GlassDropdownMenuItem>
+                        <GlassDropdownMenuSeparator />
+                        <GlassDropdownMenuItem disabled>
+                          Imports only add units
+                        </GlassDropdownMenuItem>
+                      </GlassDropdownMenuContent>
+                    </GlassDropdownMenu>,
                     <Button
                       key="register"
                       size="sm"
@@ -227,15 +262,15 @@ export function InventoryPage() {
           options={STATES}
           onChange={(value) => set({ state: value === "all" ? null : value, offset: 0 })}
         />
-        <label className="flex cursor-pointer items-center gap-2 px-1 text-xs font-medium text-text">
-          <Checkbox
+        <div className="px-1">
+          <GlassCheckbox
             checked={attention}
-            onCheckedChange={(checked) =>
-              set({ attention: checked ? "true" : null, offset: 0 })
-            }
+            onChange={(checked) => set({ attention: checked ? "true" : null, offset: 0 })}
+            label="Needs attention"
+            size="sm"
+            color={theme === "dark" ? "#57c7ff" : "#0b5fd0"}
           />
-          Needs attention
-        </label>
+        </div>
         {filtered && (
           <Button
             variant="ghost"
@@ -484,41 +519,39 @@ export function InventoryPage() {
         />
       )}
 
-      <Dialog
+      <GlassDialog
+        alert
         open={retiring !== null}
         onOpenChange={(open) => {
           if (!open && !retire.isPending) setRetiring(null);
         }}
-        title={retiring === null ? "Retire peripheral" : `Retire ${retiring.label}?`}
-        description="A retired unit leaves the register's working set but keeps its history. It must be unassigned first."
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setRetiring(null)}
+      >
+        <GlassDialogContent>
+          <GlassDialogTitle>
+            {retiring === null ? "Retire peripheral" : `Retire ${retiring.label}?`}
+          </GlassDialogTitle>
+          <GlassDialogDescription>
+            A retired unit leaves the register&apos;s working set but keeps its history. It must be
+            unassigned first.
+          </GlassDialogDescription>
+          <p className="px-1 text-xs leading-relaxed text-muted">
+            Nothing is deleted. The audit trail keeps every change, and a unit retired by mistake
+            can be restored to stock.
+          </p>
+          <GlassDialogFooter>
+            <GlassDialogClose disabled={retire.isPending}>Cancel</GlassDialogClose>
+            <GlassDialogClose
+              variant="solid"
               disabled={retire.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={retire.isPending}
-              onClick={() => {
-                if (retiring !== null) retire.mutate(retiring);
+              action={async () => {
+                if (retiring !== null) await retire.mutateAsync(retiring);
               }}
             >
               {retire.isPending ? "Retiring…" : "Retire"}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-xs text-muted">
-          Nothing is deleted. The audit trail keeps every change, and a unit retired by mistake can
-          be restored to stock.
-        </p>
-      </Dialog>
+            </GlassDialogClose>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
     </>
   );
 }

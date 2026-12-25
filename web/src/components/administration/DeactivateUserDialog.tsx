@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Dialog as GlisseDialog } from "glisse";
 import { useState } from "react";
 
 import { queryKeys } from "../../app/query";
@@ -6,7 +7,6 @@ import { api, ApiRequestError } from "../../lib/api/client";
 import type { UserSummary } from "../../lib/api/schemas";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/app-dialog";
 
 /**
  * Confirms deactivating an operator.
@@ -42,14 +42,15 @@ export function DeactivateUserDialog({
   });
 
   return (
-    <Dialog
+    <GlisseDialog
       open
+      dismissible={!deactivate.isPending}
       onOpenChange={(open) => {
         if (!deactivate.isPending) onOpenChange(open);
       }}
       title="Deactivate operator"
       description={`${user.display_name} (${user.email})`}
-      footer={
+      actions={
         <>
           <Button
             variant="secondary"
@@ -82,6 +83,6 @@ export function DeactivateUserDialog({
           {error}
         </p>
       )}
-    </Dialog>
+    </GlisseDialog>
   );
 }
