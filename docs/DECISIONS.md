@@ -3903,3 +3903,72 @@ of this pass already held D-095/D-096 plus an unfinished token change, a danglin
   desk PC (then reduce live glass surfaces or use `GlassSurfaceProvider` selectively), the
   ASCII Field licence needs a commercial arrangement, or a future redesign replaces the
   Night Broadcast identity.
+
+## D-098: Aceternity-style collapsible sidebar and removal of the rail's horizontal scrollbar
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-27)
+
+**Context.** After D-097 the owner reported a horizontal scrollbar along the bottom of
+the desktop navigation rail and asked for the sidebar to follow
+`https://ui.aceternity.com/components/sidebar`: a clean, collapsible full-height sidebar
+whose icons remain visible at rest and whose labels slide in as it expands. The D-097
+rail rendered the grouped links inside an inset glass track (`.shell-nav` with a
+`GlassLayer` canvas); the rail's scroller allowed horizontal overflow, and the owner
+wanted the boxed track and scroll gone.
+
+**Decision.**
+
+- **Aceternity Sidebar pattern adapted to KRIDA.** The desktop `aside` is now a clean
+  full-height panel with no inset track. It rests at **72 px** showing the brand mark and
+  centred icons (group headings become hairline dividers; the Venue server module becomes
+  a round glass status button that opens the same `GlassPopover`). On pointer enter,
+  keyboard focus, or on devices without hover, it expands to **256 px** over 280 ms
+  (`cubic-bezier(0.2, 0.8, 0.2, 1)`), revealing the group labels, link labels with
+  Aceternity's subtle `translate-x-1` hover nudge, and the full Venue server card.
+  Pointer leave collapses it again unless focus is still inside; `prefers-reduced-motion`
+  collapses the transition via the global rule. The source pattern is credited in code;
+  the implementation is KRIDA's own so it keeps existing router links, permissions,
+  accessible names and the mobile drawer.
+- **Liquid Glass selection kept.** Active entries still carry the blue glass highlight
+  and `GlassLens` still travels vertically between links (`surface="liquid"`, links carry
+  `data-glass-option`), now without the surrounding `GlassLayer` track that caused the
+  overflow. `GlassLens`'s element searcher was already extended for `data-glass-option`
+  in D-097.
+- **No horizontal scrollbar.** The rail scroller and drawer panel are `overflow-x:
+  hidden`, the `aside` is `overflow: hidden`, and labels collapse with `max-width` +
+  `opacity` instead of forcing width. The collapsed labels use `aria-label` + `title`
+  with `aria-hidden` on the clipped text so link names stay exact for assistive tech.
+- **Accessible collapsible brand.** The KRIDA lockup collapses to the brand mark with an
+  sr-only "KRIDA — Overview" name; when expanded it keeps the lockup and sr-only "—
+  Overview" suffix.
+- **No extra `motion` component in the entry bundle.** The first attempt imported
+  `motion` from `motion/react` in `AppShell`; that pushed the entry to 412.4 KiB and
+  failed the 410 KiB ceiling. The sidebar width animation is therefore a CSS transition
+  on an inline width, which keeps the same visible behaviour and brings the measured
+  build back to **JS 563.2 KiB / CSS 25.6 KiB / entry 379.5 KiB** gzip within the existing
+  640 / 28 / 410 KiB budgets.
+- **Coverage.** `web/scripts/ui-qa.mjs` gains a sidebar flow (runs in both themes): it
+  measures the resting rail (≤100 px), asserts `scrollWidth - clientWidth ≤ 1` on the rail
+  scroller, hovers Alerts and waits for expansion (≥200 px), clicks through to `/alerts`,
+  then moves the pointer away and confirms collapse. Documentation, `check-bundle.mjs`
+  commentary and the 72 refreshed screenshots are updated; `docs/screenshots` now shows
+  the resting icon rail while the flow captures the expanded state.
+
+**Consequences.**
+
+- *Positive:* `pnpm typecheck`, `pnpm lint`, `pnpm test` (17 suites / 164 tests),
+  `pnpm build` and `pnpm bundle:check` pass. Browser QA: **0 axe violations** across 52
+  route states and 28 overlay states, **0 overflow failures**, **0 console/page
+  failures**, **28/28 flows passed**; 72 screenshots and `docs/ui-audit-report.json`
+  refreshed. The sidebar reports zero horizontal overflow in both themes and the
+  DesktopSidebar landmark is named "Sidebar".
+- *Negative / not tested:* real-GPU WebGL2 smoothness, Firefox/WebKit, Lighthouse,
+  manual NVDA/TalkBack and physical touch devices remain **Not tested** as in D-097;
+  hover-expand behaviour on a large touch-only display is inferred from the `(hover:
+  hover)` media query path, not exercised on hardware. The ASCII Field licence open item
+  from D-097 is unchanged.
+- *Neutral:* no API, schema, permission, route, server, database or agent contract
+  changed. The mobile drawer reuses the same `SidebarPanel` in expanded mode; the mobile
+  dock is unchanged.
+- *Revisit if:* the owner wants the rail pinned open by default, a dedicated collapse/pin
+  toggle, or labels visible without hover on desktop.

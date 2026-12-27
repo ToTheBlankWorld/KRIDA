@@ -71,6 +71,11 @@ const KIB = 1024;
 // button, switch, select, dropdown, menu, popover, toast and tab bar lens.
 // Measured after D-097: JS 562.7 KiB, CSS 25.5 KiB, entry 378.9 KiB. Budgets
 // stay at 640 / 28 / 410 KiB (JS and entry remain within the D-096 ceilings).
+// D-098 swaps the boxed glass rail for an Aceternity-style collapsible sidebar
+// (72 px resting / 256 px on hover or focus), removes its horizontal scroll
+// overflow and makes the venue-server card compact in the icon rail. Width
+// animation is CSS-only (no extra motion component in the entry): measured
+// JS 563.2 KiB, CSS 25.6 KiB, entry 379.5 KiB; same budgets.
 const BUDGET = {
   js: 640,
   css: 28,

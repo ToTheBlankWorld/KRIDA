@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T20:06:32.794Z",
+  "generatedAt": "2026-12-27T04:29:14.768Z",
   "routes": [
     {
       "route": "login",
@@ -634,6 +634,11 @@
   ],
   "flows": [
     {
+      "name": "Aceternity sidebar expands on hover, never scrolls sideways and navigates",
+      "theme": "dark",
+      "ok": true
+    },
+    {
       "name": "GlassSearch quick lookup opens a real PC",
       "theme": "dark",
       "ok": true
@@ -686,6 +691,11 @@
     {
       "name": "theme toggle, change password and sign out",
       "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "Aceternity sidebar expands on hover, never scrolls sideways and navigates",
+      "theme": "light",
       "ok": true
     },
     {

@@ -1,9 +1,9 @@
 # KRIDA Dashboard — "Night Broadcast" in Black & Blue with Liquid Glass
 
 This document is the design-system and delivery record for the KRIDA venue-console
-frontend: **Night Broadcast** (D-095), its **Liquid Glass UI v4** integration (D-096)
-and the owner-directed **black/blue + white/blue, ASCII Field, Geist and universal
-Liquid Glass** pass (D-097). It covers the visual direction, complete token set,
+frontend: **Night Broadcast** (D-095), its **Liquid Glass UI v4** integration (D-096),
+the owner-directed **black/blue + white/blue, ASCII Field, Geist and universal
+Liquid Glass** pass (D-097) and the **Aceternity-style collapsible sidebar** (D-098). It covers the visual direction, complete token set,
 typography, component rules, every route and overlay, responsive behaviour,
 accessibility and the verification actually run.
 
@@ -41,10 +41,18 @@ material on every interactive control.
 - **Liquid Glass on every control.** Buttons and link buttons are glass pills; selects
   (filters, forms, dialogs) are `GlassSelect`; action menus and row overflow menus are
   `GlassDropdownMenu` / `GlassMenu`; popovers are `GlassPopover`; toggles are the liquid
-  `Switch`; toasts are `GlassToaster`; page segmented tabs are `GlassTabs`; the desktop
-  sidebar and mobile dock are vertical and horizontal glass tab bars whose selection
-  travels as a liquid lens (`GlassLens`). GlassPopup physics run at Liquid Glass's quick
-  tempo (250 ms open, 200 ms close) set once for the page.
+  `Switch`; toasts are `GlassToaster`; page segmented tabs are `GlassTabs`; the mobile dock
+  is a floating horizontal glass tab bar whose selection travels as a liquid lens
+  (`GlassLens`). GlassPopup physics run at Liquid Glass's quick tempo (250 ms open, 200 ms
+  close) set once for the page.
+- **Collapsible Aceternity-style sidebar (D-098).** The desktop rail follows
+  `ui.aceternity.com/components/sidebar`: a clean, border-to-border sidebar that rests as
+  a 72 px icon rail and expands smoothly to 256 px on hover or keyboard focus, with labels
+  sliding in, a 1 px label nudge on row hover, and active selection still travelling as a
+  Liquid Glass lens (`GlassLens`, clear surface) between entries. No boxed inner track, no
+  horizontal scrollbar (`overflow-x: hidden` on the rail scroller); group headings collapse
+  to hairline dividers and the venue-server module becomes a round glass status button.
+  No-hover/touch devices keep the labelled sidebar open.
 - **No WebGL, no lost function.** Every glass host keeps a frosted pill fallback in its
   CSS, drawn before WebGL is ready and permanently when WebGL2 is unavailable; popups
   and menus fall back to a plain frosted surface.
@@ -144,7 +152,7 @@ duration/delay to 0.01 ms and stops tickers and marquees.
 | Forms | `Input`, `Textarea`, `Select` (GlassSelect), `Switch` (glass Switch), `GlassInput`, `GlassSelect`, `GlassCheckbox`, `RangeSlider`, `Field`, `Label` | Inputs are rounded frosted pills; textareas 18 px; persistent labels, helper text, error wired with `aria-describedby`, invalid border. **All selects** — list filters, dialog pickers, assignment/role/category/PC pickers and booked length — use `GlassSelect` with compact `sm`/`md` pill triggers sized like the Audit date filters and a portalled glass list (`pointer-events-auto` so they work over modal dialogs). All switches use the Liquid Glass `Switch`. |
 | Overlays | `Dialog` (`app-dialog.tsx`), `GlassDialog`, `Drawer`, `GlassMenu`, `GlassPopover` | Focus trap, Escape, opener capture and focus restore, labelled title/description, scrollable body, ruled footer. Alert action dialogs use `GlassDialog`; Venue server and Audit date filters use `GlassPopover` + `GlassDateReel`. |
 | Menus | `GlassDropdownMenu`, `GlassMenu` | **All** action menus — Overview Jump-to, Inventory Data and row actions, Sessions row actions, account menu and Alert detail overflow — open as Liquid Glass surfaces (stretch-on-neck or grow-from-button) with portalled glass list, destructive item treatment, arrow-key/typeahead navigation and `pointer-events-auto`. The legacy Radix dropdown wrapper is retired from screens and re-exported over Glass. |
-| Navigation | `Tabs` (GlassTabs), AppShell rail, mobile dock, `GlassTabBar` | The desktop sidebar is a vertical glass track with a travelling `GlassLens` selection; the mobile dock is a floating liquid glass tab bar with the same lens; Alerts state tabs and Settings sections use `GlassTabs`; Administration sections use `GlassTabBar`. |
+| Navigation | `Tabs` (GlassTabs), AppShell rail, mobile dock, `GlassTabBar` | The desktop sidebar is a collapsible Aceternity-style rail (72 px icon rail resting, 256 px expanded on hover/focus, 280 ms ease) with a travelling `GlassLens` selection and no inner glass track or horizontal scroll; the mobile dock is a floating liquid glass tab bar with the same lens; Alerts state tabs and Settings sections use `GlassTabs`; Administration sections use `GlassTabBar`. |
 | Data | `Table`, `data-table`, `Pagination`, `Toolbar` (`FilterBar`, `SearchInput`, `Select`, `DateInput`), `DateReelFilter` | Contained horizontal scrolling with a focusable scroll region, sortable headers with `aria-sort`, explicit page controls; pagination buttons are glass pills; list filters sit in a ruled bar with glass pills matching Audit. |
 | Feedback | `Toaster` (`GlassToaster`), `states.tsx`, `loading-skeletons.tsx`, `Spinner`, `Skeleton` | Liquid Glass toasts with page-lean/ripple gather, stack paging, swipe dismissal, Show less / Clear all, polite/assertive live regions; the full-screen loader uses the ASCII Field backdrop; skeletons and empty/error/permission states. |
 | Search | `GlobalSearch` | Ctrl/⌘ + K palette over permitted pages and server-searched PCs, arrow/Enter/Escape handling, active-descendant listbox; topbar uses `GlassSearch`. |
@@ -161,7 +169,7 @@ requested control is used in a live workflow, not just re-exported:
 | `GlassButtonGroup` | Overview header Open alert queue / Sessions board actions. |
 | `GlassTabs` | Settings Disconnection policy / Alert rules and Alerts state filter. |
 | `GlassTabBar` | Administration Operators / Enrolment tokens sections. |
-| `GlassLens` | Sidebar rail (vertical), floating mobile dock (horizontal), plus the internal lenses of `GlassTabs` and `GlassTabBar`. |
+| `GlassLens` | Desktop sidebar rail (vertical clear lens over the sidebar, `[data-glass-option]` router links, collapsed and expanded), floating mobile dock (horizontal), plus the internal lenses of `GlassTabs` and `GlassTabBar`. |
 | `GlassBadge` | AppShell live-channel indicator, single-label mode so all letters read at 390 px. |
 | `GlassCard` | Overview venue-status board and Login access panel. |
 | `RangeSlider` | Settings Warn after / Grace minutes policy sliders. |
@@ -207,7 +215,7 @@ destructive confirmation.
 | Route | Screen | Delivered |
 | --- | --- | --- |
 | `/login` | Front door | Split sign-in stage with the ASCII Field backdrop (no grid), oversized Geist editorial headline, product pipeline, ticker, numbered steps and a glass access panel (`GlassCard`, `GlassInput`, pill `Input`, `GlassActionButton` with sweep). Email + password, show/hide, inline errors, rate-limit message, loading, safe post-login redirect. |
-| shell | App frame | 248 px rail grouped Monitor / Records / Configure inside a glass track with a travelling selection lens; top utility band with breadcrumb trail, `GlassSearch` quick search, venue clock, `GlassBadge` live channel, glass theme toggle and `GlassDropdownMenu` account menu; `GlassPopover` venue-server card; floating liquid glass mobile dock + modal drawer; skip link; query progress rail. |
+| shell | App frame | Aceternity-style collapsible sidebar: a clean full-height rail that rests at 72 px (logo mark, centred icons, dividers, round venue-server button) and expands to 256 px on pointer hover or keyboard focus with labels and the venue-server card sliding in; active selection uses a travelling `GlassLens` and blue glass pill, with `overflow-x: hidden` so the rail never shows a horizontal scrollbar. Top utility band with breadcrumb trail, `GlassSearch` quick search, venue clock, `GlassBadge` live channel, glass theme toggle and `GlassDropdownMenu` account menu; `GlassPopover` venue-server card; floating liquid glass mobile dock + modal drawer; skip link; query progress rail. |
 | `/` | Overview | "Broadcast board" signature: `GlassCard` status board with blue status marquee, colour rail, giant status word, critical/review/quiet counts, availability percentage and segmented meter; six-cell telemetry strip, venue floor grouped by location with station state, open count and glass quick actions, `GlassDropdownMenu` Jump-to and open alerts / active sessions queues. |
 | `/alerts` | Alerts | `GlassTabs` state control, `GlassSelect` severity/kind/PC filters, URL state, clear filters, contained table, state/severity tags, pagination, live refetch. |
 | `/alerts/:id` | Alert detail | What happened, transition timeline, PC/device/event context, raw evidence JSON or empty state, `GlassMenu` overflow actions and `GlassDialog` Acknowledge/Resolve dialogs requiring a 3–500 char reason, back link. |
@@ -250,12 +258,13 @@ are in `docs/screenshots/` (72 WebP images).
 | axe-core (WCAG 2.0/2.1/2.2 A/AA + best-practice) | **0 violations** across **52 route states** (13 screens × dark/light × 1440×900/390×844) and **28 overlay states** | axe-core 4.14.1 in headless Chrome, fixture data, after entrance animations settle |
 | Page overflow at 390 px | **0 failures** across all mobile route states | `documentElement.scrollWidth − innerWidth` in real Chrome |
 | Console and page errors | **0 unexpected errors** across route matrix and flows | Console/pageerror listeners; only the expected pre-login `/auth/me` 401 probes are filtered |
-| Browser flows | **26 / 26 passed** | Command palette and desktop `GlassSearch` → real PC; Overview floor quick action → filtered alert queue; acknowledge + resolve alerts via glass dialogs/menu; start/inspect/extend/verify/end session with glass selects, checkbox and slide-to-confirm; register/edit/reassign/unassign/retire/restore asset + CSV import; events drawer + audit date reel filter; events/audit/inventory CSV export + import template download; save policy confirmation + rule edit; operator create + token create/reveal + operator deactivate (role via GlassSelect); theme toggle + change password + sign out; mobile drawer navigation, palette search, session start/end, theme toggle |
+| Browser flows | **28 / 28 passed** | Sidebar rests as the 72 px icon rail, reports 0 px horizontal overflow, expands on hover to 256 px and navigates; command palette and desktop `GlassSearch` → real PC; Overview floor quick action → filtered alert queue; acknowledge + resolve alerts via glass dialogs/menu; start/inspect/extend/verify/end session with glass selects, checkbox and slide-to-confirm; register/edit/reassign/unassign/retire/restore asset + CSV import; events drawer + audit date reel filter; events/audit/inventory CSV export + import template download; save policy confirmation + rule edit; operator create + token create/reveal + operator deactivate (role via GlassSelect); theme toggle + change password + sign out; mobile drawer navigation, palette search, session start/end, theme toggle |
 | `pnpm typecheck` | **Passed** | `tsc -b --pretty false` |
 | `pnpm lint` | **Passed** | ESLint 9 type-aware config; no disabled rules |
 | `pnpm test` | **Passed — 17 suites, 164 tests** | Jest 30 + Testing Library + jsdom |
 | `pnpm build` | **Passed** | Webpack 5 production + SWC + Tailwind 4 |
-| `pnpm bundle:check` | **Passed** | JS 562.7 KiB / 640, CSS 25.5 KiB / 28, entry 378.9 KiB / 410 gzip (D-097 adds `motion` for ASCII Field; budgets unchanged from D-096) |
+| `pnpm bundle:check` | **Passed** | JS 563.2 KiB / 640, CSS 25.6 KiB / 28, entry 379.5 KiB / 410 gzip (D-097 adds `motion` for ASCII Field; D-098 uses CSS width transition for the sidebar so the entry stays inside budget; budgets unchanged from D-096) |
+| Sidebar layout / scroll | **Passed** | Browser flow measures rest width 72 px, expanded width 256 px, `scrollWidth - clientWidth = 0` on the sidebar scroller in both themes; hover/focus expansion and mouse-leave collapse verified; mobile drawer shows the expanded rail without horizontal overflow |
 | WebGL2 path (manual spot check) | **Passed with caveat** | Separate headless Chromium run with software WebGL2 enabled confirmed the sidebar lens travels, selects and menus open with glass lists, and the account menu renders; software SwiftShader is slow (seconds per animation) and logs GPU stall warnings, so the QA matrix uses the documented deterministic no-WebGL2 fallback. Real-GPU animation smoothness was **not tested** in this environment. |
 | ASCII Field backdrop | **Passed** | Rendered on `/login` desktop (dark/light) and boot loader; theme-reactive via `data-theme`; pointer wake uses `motion/react` springs; reduced-motion path stops drift. |
 | Lighthouse / Firefox / Safari | **Not tested** | Chromium-only browser audit |

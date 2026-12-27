@@ -25,11 +25,12 @@ import { useIsFetching, useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api/client";
 import type { Permission } from "../../lib/api/schemas";
 import { formatRelative } from "../../lib/format";
+import { cn } from "../../lib/cn";
 import { useAuth } from "../../app/auth";
 import { queryKeys } from "../../app/query";
 import { useTheme } from "../../app/theme";
 import { useLive } from "../../app/live";
-import { BrandLockup } from "../Brand";
+import { BrandMark } from "../Brand";
 import { GlassBadge } from "../liquid-glass/glass-badge";
 import {
   GlassDropdownMenu,
@@ -154,7 +155,13 @@ function VenueClock() {
   );
 }
 
-/** Solid navigation rail shared by the desktop sidebar and the mobile drawer. */
+/** Width of the desktop rail: a slim icon bar when resting, a full labelled
+ * panel while the pointer or keyboard focus is inside it (Aceternity Sidebar
+ * pattern: https://ui.aceternity.com/components/sidebar). */
+const RAIL_REST = 72;
+const RAIL_OPEN = 256;
+
+/** Navigation rail shared by the desktop sidebar and the mobile drawer. */
 function SidebarPanel({
   groups,
   pathname,
@@ -164,6 +171,7 @@ function SidebarPanel({
   protocol,
   onClose,
   closeRef,
+  collapsed = false,
 }: {
   groups: NavGroup[];
   pathname: string;
@@ -173,6 +181,7 @@ function SidebarPanel({
   protocol: number | undefined;
   onClose?: () => void;
   closeRef?: RefObject<HTMLButtonElement | null>;
+  collapsed?: boolean;
 }) {
   const activeTo =
     groups.flatMap((group) => group.entries).find((entry) => entryIsActive(pathname, entry))
@@ -180,14 +189,36 @@ function SidebarPanel({
 
   return (
     <>
-      <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+      <div
+        className={cn(
+          "flex h-16 shrink-0 items-center border-b border-border",
+          collapsed ? "justify-center px-3" : "justify-between gap-3 px-4",
+        )}
+      >
         <Link
           to="/"
           onClick={onNavigate}
-          className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className={cn(
+            "flex min-w-0 items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+            collapsed ? "justify-center" : "gap-3",
+          )}
         >
-          <BrandLockup />
-          <span className="sr-only">— Overview</span>
+          <BrandMark className="size-10 shrink-0" />
+          <span
+            aria-hidden={collapsed || undefined}
+            className={cn(
+              "min-w-0 overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-out",
+              collapsed ? "max-w-0 opacity-0" : "max-w-[150px] opacity-100",
+            )}
+          >
+            <span className="type-display block text-[24px] leading-none tracking-[0.03em] text-text">
+              KRIDA
+            </span>
+            <span className="mt-0.5 block font-mono text-[9.5px] font-semibold uppercase tracking-[0.2em] text-muted">
+              Venue control
+            </span>
+          </span>
+          <span className="sr-only">{collapsed ? "KRIDA — Overview" : "— Overview"}</span>
         </Link>
         {onClose !== undefined && (
           <Button ref={closeRef} variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close navigation">
@@ -196,25 +227,29 @@ function SidebarPanel({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4">
-        <nav
-          aria-label="Main"
-          data-glass-host=""
-          className="shell-nav flex flex-col gap-3"
-        >
-          {/* The rail is a vertical glass tab bar: the track is glass and the
-              selection travels as a liquid lens between entries. */}
-          <GlassLayer surface="hybrid" tint={0.3} swell={false} pull={false} />
-          <GlassLens value={activeTo} orientation="vertical" surface="hybrid" />
+      {/* overflow-x-hidden keeps the travelling GlassLens canvas and the
+          collapsing labels from ever producing a horizontal sidebar scrollbar. */}
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4">
+        <nav aria-label="Main" className="shell-nav relative flex flex-col gap-3">
+          {/* Selection travels as the Liquid Glass lens between entries. */}
+          <GlassLens value={activeTo} orientation="vertical" surface="liquid" />
           {groups.map((group, groupIndex) => (
-            <div key={group.label}>
-              <p className="mb-1.5 flex items-center gap-2 px-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
-                <span className="text-muted">0{groupIndex + 1}</span>
-                {group.label}
-                <span className="ml-1 h-px flex-1 bg-border" aria-hidden="true" />
-              </p>
-              <div className="flex flex-col gap-0.5">
-                {group.entries.map((entry, entryIndex) => {
+            <div key={group.label} className="flex flex-col">
+              {collapsed ? (
+                groupIndex > 0 && (
+                  <span
+                    className="mx-auto mb-2.5 block h-px w-6 bg-border"
+                    aria-hidden="true"
+                  />
+                )
+              ) : (
+                <p className="mb-1.5 flex items-center gap-2 px-3 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
+                  {group.label}
+                  <span className="ml-1 h-px flex-1 bg-border" aria-hidden="true" />
+                </p>
+              )}
+              <div className={cn("flex flex-col", collapsed ? "items-center gap-1.5" : "gap-1")}>
+                {group.entries.map((entry) => {
                   const Icon = entry.icon;
                   const active = entryIsActive(pathname, entry);
                   return (
@@ -223,8 +258,15 @@ function SidebarPanel({
                       to={entry.to}
                       onClick={onNavigate}
                       aria-current={active ? "page" : undefined}
+                      aria-label={collapsed ? entry.label : undefined}
+                      title={collapsed ? entry.label : undefined}
                       data-glass-option=""
-                      className="shell-nav-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      className={cn(
+                        "shell-nav-link group/sidebar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                        collapsed
+                          ? "w-12 justify-center gap-0 px-0"
+                          : "w-full gap-3 px-3",
+                      )}
                     >
                       {active && (
                         <span
@@ -233,10 +275,15 @@ function SidebarPanel({
                           className="shell-nav-highlight"
                         />
                       )}
-                      <Icon className="relative z-10 size-4 shrink-0" aria-hidden="true" />
-                      <span className="relative z-10">{entry.label}</span>
-                      <span className="shell-nav-index relative z-10" aria-hidden="true">
-                        0{groupIndex + 1}.{entryIndex + 1}
+                      <Icon className="relative z-10 size-[18px] shrink-0" aria-hidden="true" />
+                      <span
+                        aria-hidden={collapsed || undefined}
+                        className={cn(
+                          "relative z-10 overflow-hidden whitespace-nowrap text-left text-sm font-medium transition-[max-width,opacity,transform] duration-200 ease-out group-hover/sidebar:translate-x-1",
+                          collapsed ? "max-w-0 opacity-0" : "max-w-[180px] opacity-100",
+                        )}
+                      >
+                        {entry.label}
                       </span>
                     </Link>
                   );
@@ -252,6 +299,7 @@ function SidebarPanel({
           serverHealthy={serverHealthy}
           version={version}
           protocol={protocol}
+          collapsed={collapsed}
         />
       </div>
     </>
@@ -268,9 +316,29 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [railHovered, setRailHovered] = useState(false);
+  const [railFocused, setRailFocused] = useState(false);
+  const [canHover, setCanHover] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    return window.matchMedia("(hover: hover)").matches;
+  });
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const drawerClose = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(hover: hover)");
+    const sync = () => setCanHover(query.matches);
+    sync();
+    query.addEventListener?.("change", sync);
+    return () => query.removeEventListener?.("change", sync);
+  }, []);
+
+  // Aceternity Sidebar behaviour: a slim icon rail at rest that opens on
+  // hover or while keyboard focus is inside it. Touch/no-hover devices keep
+  // the labelled rail open because they have no hover state to discover it.
+  const railOpen = !canHover || railHovered || railFocused;
 
   const health = useQuery({
     queryKey: queryKeys.health,
@@ -363,7 +431,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         }`;
 
   return (
-    <div className="relative min-h-screen bg-bg text-text">
+    <div className="relative flex min-h-screen w-full bg-bg text-text">
       <div className="top-progress" data-active={fetching > 0} aria-hidden="true">
         {fetching > 0 && <span />}
       </div>
@@ -374,11 +442,26 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
 
-      {/* Desktop rail */}
-      <aside className="shell-sidebar fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col lg:flex">
+      {/* Desktop rail: Aceternity-style collapsible sidebar. Resting at 72 px
+          with icons only; expands to 256 px on hover or keyboard focus. */}
+      <aside
+        aria-label="Sidebar"
+        data-open={railOpen}
+        style={{ width: railOpen ? RAIL_OPEN : RAIL_REST }}
+        className="shell-sidebar sticky top-0 z-30 hidden h-screen shrink-0 flex-col overflow-hidden lg:flex"
+        onMouseEnter={() => setRailHovered(true)}
+        onMouseLeave={() => setRailHovered(false)}
+        onFocusCapture={() => setRailFocused(true)}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setRailFocused(false);
+          }
+        }}
+      >
         <SidebarPanel
           groups={groups}
           pathname={location.pathname}
+          collapsed={!railOpen}
           serverHealthy={serverHealthy}
           version={version}
           protocol={protocol}
@@ -401,7 +484,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="drawer-panel absolute inset-y-0 left-0 flex w-[min(86vw,324px)] flex-col"
+            className="drawer-panel absolute inset-y-0 left-0 flex w-[min(86vw,324px)] flex-col overflow-x-hidden"
           >
             <SidebarPanel
               groups={groups}
@@ -417,7 +500,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <div className="flex min-h-screen min-w-0 flex-col lg:pl-[248px]">
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <header className="shell-topbar sticky top-0 z-20">
           <div className="flex h-16 items-center gap-2 px-3 sm:gap-3 sm:px-5 lg:px-8">
             <Button

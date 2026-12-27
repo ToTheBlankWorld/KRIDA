@@ -13,7 +13,8 @@ import {
 /**
  * The rail's venue-server module, now a Liquid Glass popover.
  *
- * The compact readout stays in the rail; pressing it unfolds a glass pane with
+ * Expanded it shows the compact readout; in the collapsed icon rail it is a
+ * round glass status button. Pressing either unfolds the same glass pane with
  * live health, version and protocol read from `/healthz`.
  */
 const TRIGGER_BOX: CSSProperties = {
@@ -37,11 +38,83 @@ export function VenueServerCard({
   serverHealthy,
   version,
   protocol,
+  collapsed = false,
 }: {
   serverHealthy: boolean;
   version: string | undefined;
   protocol: number | undefined;
+  /** Render as a round icon button for the collapsed navigation rail. */
+  collapsed?: boolean;
 }) {
+  const content = (
+    <GlassPopoverContent over="edge" side="top" align="start" className="w-80">
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-[14px] bg-accent-soft text-accent">
+          <Server className="size-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <GlassPopoverTitle>Venue server</GlassPopoverTitle>
+          <GlassPopoverDescription>
+            Single-venue server on the local network. Events, sessions and audit stay on the LAN.
+          </GlassPopoverDescription>
+        </div>
+      </div>
+      <dl className="grid grid-cols-3 gap-2 rounded-[14px] border border-border/50 bg-bg/30 p-3 text-xs">
+        <div>
+          <dt className="text-muted">Status</dt>
+          <dd className={serverHealthy ? "mt-1 font-semibold text-success" : "mt-1 font-semibold text-warning"}>
+            {serverHealthy ? "Healthy" : "Unreachable"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Version</dt>
+          <dd className="numeric mt-1 font-semibold text-text">
+            {version !== undefined ? version : "-"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Protocol</dt>
+          <dd className="numeric mt-1 font-semibold text-text">
+            {protocol !== undefined ? protocol : "-"}
+          </dd>
+        </div>
+      </dl>
+      <p className="px-1 text-xs leading-relaxed text-muted">
+        Health is read from the server&apos;s same-origin <span className="numeric">/healthz</span>{" "}
+        endpoint. The dashboard never talks to the internet.
+      </p>
+      <GlassPopoverClose variant="solid" className="self-end">
+        Done
+      </GlassPopoverClose>
+    </GlassPopoverContent>
+  );
+
+  if (collapsed) {
+    return (
+      <GlassPopover from="top">
+        <GlassPopoverTrigger
+          aria-label={`Venue server: ${serverHealthy ? "healthy" : "unreachable"}${
+            version !== undefined ? `, version ${version}` : ""
+          }`}
+          className="!grid !size-11 !h-11 !w-11 !place-items-center !rounded-full !border !border-border/80 !bg-surface/70 !p-0 !text-text !shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] !backdrop-blur-md hover:!border-accent/50 hover:!bg-surface-2/80"
+        >
+          <span className="relative inline-flex">
+            <Server className="size-[18px]" aria-hidden="true" />
+            <span
+              className={
+                serverHealthy
+                  ? "status-dot-online absolute -right-1.5 -top-1.5 size-2.5 rounded-full bg-success text-success"
+                  : "absolute -right-1.5 -top-1.5 size-2.5 rounded-full bg-muted/60"
+              }
+              aria-hidden="true"
+            />
+          </span>
+        </GlassPopoverTrigger>
+        {content}
+      </GlassPopover>
+    );
+  }
+
   return (
     <GlassPopover from="top">
       <GlassPopoverTrigger
@@ -54,8 +127,8 @@ export function VenueServerCard({
               <span
                 className={
                   serverHealthy
-                    ? "status-dot-online size-2 shrink-0 rounded-[2px] bg-success text-success"
-                    : "size-2 shrink-0 rounded-[2px] bg-muted/50"
+                    ? "status-dot-online size-2 shrink-0 rounded-full bg-success text-success"
+                    : "size-2 shrink-0 rounded-full bg-muted/50"
                 }
                 aria-hidden="true"
               />
@@ -86,46 +159,7 @@ export function VenueServerCard({
           </span>
         </span>
       </GlassPopoverTrigger>
-      <GlassPopoverContent over="edge" side="top" align="start" className="w-80">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-[8px] bg-accent-soft text-accent">
-            <Server className="size-5" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <GlassPopoverTitle>Venue server</GlassPopoverTitle>
-            <GlassPopoverDescription>
-              Single-venue server on the local network. Events, sessions and audit stay on the LAN.
-            </GlassPopoverDescription>
-          </div>
-        </div>
-        <dl className="grid grid-cols-3 gap-2 rounded-[8px] border border-border/50 bg-bg/30 p-3 text-xs">
-          <div>
-            <dt className="text-muted">Status</dt>
-            <dd className={serverHealthy ? "mt-1 font-semibold text-success" : "mt-1 font-semibold text-warning"}>
-              {serverHealthy ? "Healthy" : "Unreachable"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">Version</dt>
-            <dd className="numeric mt-1 font-semibold text-text">
-              {version !== undefined ? version : "-"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted">Protocol</dt>
-            <dd className="numeric mt-1 font-semibold text-text">
-              {protocol !== undefined ? protocol : "-"}
-            </dd>
-          </div>
-        </dl>
-        <p className="px-1 text-xs leading-relaxed text-muted">
-          Health is read from the server&apos;s same-origin <span className="numeric">/healthz</span>{" "}
-          endpoint. The dashboard never talks to the internet.
-        </p>
-        <GlassPopoverClose variant="solid" className="self-end">
-          Done
-        </GlassPopoverClose>
-      </GlassPopoverContent>
+      {content}
     </GlassPopover>
   );
 }

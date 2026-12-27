@@ -28,7 +28,7 @@
 
 The gallery was recaptured from the production build in the **Night Broadcast** redesign
 with its black-and-blue / white-and-blue palette, Geist typography, ASCII Field backdrop and
-**Liquid Glass UI v4** controls (D-095, D-096, D-097). Every image is a real 1440×900 desktop or 390×844 mobile viewport in dark or light
+**Liquid Glass UI v4** controls (D-095, D-096, D-097, D-098). Every image is a real 1440×900 desktop or 390×844 mobile viewport in dark or light
 theme, driven through the same-origin UI fixture by `web/scripts/ui-qa.mjs`. The full set of
 72 WebP images — all 52 route states (13 screens × dark/light × 1440×900/390×844) plus
 key command-palette, navigation, dialog and drawer captures — lives in
@@ -153,12 +153,15 @@ hierarchy, while critical red, amber, sky and mint stay reserved for state.
   Opensource UI `AsciiFieldBackground` (attributed in source): a drifting 2D-canvas ASCII
   height field with a spring-driven blue wake that follows the pointer and adapts to the
   active theme. The old CSS grid backdrop is retired.
-- **Liquid Glass control shell** — the fixed 248 px rail groups Monitor, Records and
-  Configure as a vertical glass tab bar whose active selection travels as a liquid lens
-  between entries (`GlassLens`). The utility band carries a breadcrumb trail, Ctrl/⌘ + K
-  command palette, venue clock, live-channel badge, glass theme toggle, glass account
-  dropdown and a venue-server popover. On phones the five-item dock is a floating liquid
-  glass tab bar with the same travelling lens and a modal navigation drawer.
+- **Liquid Glass control shell** — the desktop sidebar follows the Aceternity UI
+  `Sidebar` pattern: a clean full-height 72 px glass-and-obsidian icon rail at rest that
+  expands to 256 px on hover or keyboard focus, sliding its labels in while the active
+  selection still travels as a Liquid Glass lens (`GlassLens`). It has no inner boxed
+  track and never scrolls horizontally. The utility band carries a breadcrumb trail,
+  Ctrl/⌘ + K command palette, venue clock, live-channel badge, glass theme toggle, glass
+  account dropdown and a venue-server popover. On phones the five-item dock is a floating
+  liquid glass tab bar with the same travelling lens and a modal navigation drawer.
+  No-hover devices keep the labelled sidebar open.
 - **Every control is Liquid Glass** — `Button` and `LinkButton` render glass pills for
   primary, secondary, ghost, danger and icon actions; every form and list filter uses
   `GlassSelect` (compact glass pills matching the Audit date filters); all action menus
@@ -206,12 +209,12 @@ evidence and fixture boundary are recorded in [`docs/UI_REDESIGN.md`](docs/UI_RE
 | axe-core automated audit (WCAG 2.0/2.1/2.2 A/AA and best-practice rules) | **Passed — 0 violations** across **52 route states** and **28 overlay states** | axe-core 4.14.1 in headless Chrome against the production build, both themes, 1440×900 and 390×844, after entrance animations settle |
 | Page overflow at 390 px | **Passed — 0 failures** across every mobile route state | Live `documentElement.scrollWidth − innerWidth` measurement |
 | Console / page errors | **Passed — 0 unexpected errors** | Console and pageerror listeners; only the expected pre-login `/auth/me` 401 probes are filtered |
-| Browser flows | **Passed — 26 / 26** | Command palette → real PC; Overview glass quick search → real PC; floor quick action → filtered alerts; acknowledge + resolve alert with glass action dialogs; start / detail / extend / verify / end session with glass select, checkbox and slide-to-confirm; inventory register, edit, reassign, unassign, retire, restore and CSV import; events drawer and audit date filter; events, audit and inventory CSV exports plus template download; policy confirmation and rule edit; operator create, token create/reveal and operator deactivate; theme toggle, change password and sign out; mobile drawer, palette, session flow and theme toggle |
+| Browser flows | **Passed - 28 / 28** | Sidebar rests as a 72 px icon rail with no horizontal scroll, expands on hover and navigates; command palette → real PC; Overview glass quick search → real PC; floor quick action → filtered alerts; acknowledge + resolve alert with glass action dialogs; start / detail / extend / verify / end session with glass select, checkbox and slide-to-confirm; inventory register, edit, reassign, unassign, retire, restore and CSV import; events drawer and audit date filter; events, audit and inventory CSV exports plus template download; policy confirmation and rule edit; operator create, token create/reveal and operator deactivate; theme toggle, change password and sign out; mobile drawer, palette, session flow and theme toggle |
 | `pnpm typecheck` | **Passed** | `tsc -b --pretty false` |
 | `pnpm lint` | **Passed** | ESLint 9 with type-aware rules; no checks disabled |
 | `pnpm test` | **Passed — 17 suites, 164 tests** | Jest 30 + Testing Library + jsdom |
 | `pnpm build` | **Passed** | Webpack 5 production build with SWC and Tailwind CSS 4 |
-| `pnpm bundle:check` | **Passed** | JS 562.7 KiB / 640, CSS 25.5 KiB / 28, entry 378.9 KiB / 410 (gzip) |
+| `pnpm bundle:check` | **Passed** | JS 563.2 KiB / 640, CSS 25.6 KiB / 28, entry 379.5 KiB / 410 (gzip) |
 | Firefox / Safari | **Not tested** | Browser evidence is Chromium-only |
 | NVDA / TalkBack screen-reader pass | **Not tested** | Automated rules and keyboard/focus flows passed; a manual screen-reader pass remains open |
 
@@ -328,7 +331,7 @@ disconnection policy. The authoritative record is [`docs/PROJECT_STATUS.md`](doc
 
 The 2026 frontend redesigns (D-095 Night Broadcast, D-096 Liquid Glass UI v4 integration,
 D-097 blue palette, ASCII Field backdrop, Geist typography and universal Liquid Glass
-controls) change presentation and interaction only: routes, URL query state, API endpoints, mutation
+controls, D-098 Aceternity-style collapsible sidebar) change presentation and interaction only: routes, URL query state, API endpoints, mutation
 payloads, Zod schemas, server-side authorisation and permission gates are unchanged. No
 backend, agent or database code was modified.
 

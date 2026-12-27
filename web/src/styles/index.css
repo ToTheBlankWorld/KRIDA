@@ -849,9 +849,12 @@ summary {
 
   /* App shell ------------------------------------------------------------- */
   .shell-sidebar {
-    background: color-mix(in srgb, var(--krida-surface) 86%, var(--krida-bg));
+    background: color-mix(in srgb, var(--krida-surface) 84%, var(--krida-bg));
     border-right: 1px solid var(--krida-border);
-    animation: slide-in-left 320ms cubic-bezier(0.2, 0.2, 0.2, 1) backwards;
+    backdrop-filter: blur(18px) saturate(1.25);
+    overflow: hidden;
+    transition: width 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    will-change: width;
   }
 
   .shell-topbar {
@@ -861,14 +864,12 @@ summary {
     animation: fade-in 220ms ease-out backwards;
   }
 
-  /* The grouped rail is a vertical glass tab bar: its selection travels as a
-     liquid-glass lens between entries (GlassLens), and the resting active
+  /* Aceternity-style sidebar links: a clean full-height rail whose selection
+     still travels as a Liquid Glass lens (GlassLens) and whose resting active
      entry carries the flat highlight the lens takes over while it moves. */
   .shell-nav {
-    border: 1px solid color-mix(in srgb, var(--krida-border) 70%, transparent);
-    border-radius: 18px;
-    background: color-mix(in srgb, var(--krida-bg) 46%, transparent);
-    padding: 8px 6px;
+    position: relative;
+    min-width: 0;
   }
 
   .shell-nav-link {
@@ -876,23 +877,28 @@ summary {
     display: flex;
     min-height: 42px;
     align-items: center;
-    gap: 10px;
     border-radius: 9999px;
-    padding: 0 12px;
     color: var(--krida-muted);
     font-size: 13.5px;
     font-weight: 500;
     text-decoration: none;
-    transition: color 140ms ease;
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
   }
 
   .shell-nav-link:hover {
+    background: color-mix(in srgb, var(--krida-surface-2) 70%, transparent);
     color: var(--krida-text);
   }
 
   .shell-nav-link[aria-current="page"] {
     color: var(--krida-accent);
     font-weight: 600;
+  }
+
+  .shell-nav-link[aria-current="page"]:hover {
+    color: var(--krida-accent);
   }
 
   .shell-nav-highlight {
@@ -920,12 +926,6 @@ summary {
 
   .shell-nav[data-glass-moving] .shell-nav-highlight {
     opacity: 0;
-  }
-
-  .shell-nav-index {
-    margin-left: auto;
-    font-family: var(--krida-font-mono);
-    font-size: 10px;
   }
 
   .shell-main {
@@ -1025,6 +1025,7 @@ summary {
     border-right: 1px solid var(--krida-border);
     animation: drawer-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
     overscroll-behavior: contain;
+    overflow-x: hidden;
   }
 
   .drawer-panel-right {

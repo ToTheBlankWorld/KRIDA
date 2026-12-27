@@ -276,6 +276,30 @@ async function auditFlows(browser) {
       }
     };
 
+    await flow("Aceternity sidebar expands on hover, never scrolls sideways and navigates", async () => {
+      await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
+      await page.locator("main").waitFor();
+      await page.mouse.move(900, 450);
+      await page.waitForTimeout(400);
+      const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+      const restWidth = await sidebar.evaluate((el) => el.getBoundingClientRect().width);
+      if (restWidth > 100) throw new Error(`Sidebar should rest as an icon rail, got ${restWidth}px`);
+      const sideways = await sidebar.evaluate((el) => {
+        const scroller = el.querySelector(".overflow-y-auto");
+        return scroller === null ? 0 : scroller.scrollWidth - scroller.clientWidth;
+      });
+      if (sideways > 1) throw new Error(`Sidebar scrolls horizontally by ${sideways}px`);
+      const alertsLink = sidebar.getByRole("link", { name: "Alerts", exact: true });
+      await alertsLink.hover();
+      await page.waitForTimeout(450);
+      const openWidth = await sidebar.evaluate((el) => el.getBoundingClientRect().width);
+      if (openWidth < 200) throw new Error(`Sidebar should expand on hover, got ${openWidth}px`);
+      await alertsLink.click();
+      await page.waitForURL(`${BASE}/alerts`);
+      await page.mouse.move(900, 450);
+      await page.waitForTimeout(400);
+    });
+
     await flow("GlassSearch quick lookup opens a real PC", async () => {
       await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
       const quick = page.getByRole("combobox", { name: "Quick search pages and gaming PCs" });
