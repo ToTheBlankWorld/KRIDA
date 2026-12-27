@@ -4,22 +4,33 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 export type Theme = "dark" | "light";
+export type ThemeOrigin = { x: number; y: number };
 
 const STORAGE_KEY = "krida.theme";
 const THEME_COLOUR: Record<Theme, string> = {
-  dark: "#070b13",
-  light: "#eef2f7",
+  dark: "#03060d",
+  light: "#ffffff",
 };
 
 interface ThemeContextValue {
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
+  toggleTheme: (origin?: ThemeOrigin) => void;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -53,18 +64,60 @@ function applyTheme(theme: Theme): void {
 /** Holds the theme and keeps the document, storage and meta tag in agreement. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(initialTheme);
+  const currentTheme = useRef(theme);
+  const fallbackTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
+  const changeTheme = useCallback((next: Theme, origin?: ThemeOrigin) => {
+    if (currentTheme.current === next) return;
+    currentTheme.current = next;
+    const root = document.documentElement;
+    const reduced = prefersReducedMotion();
+
+    if (!reduced) {
+      // Anchor the ambient wash at the toggle, then let colors crossfade.
+      root.style.setProperty(
+        "--theme-origin-x",
+        origin !== undefined ? `${origin.x}px` : "50vw",
+      );
+      root.style.setProperty(
+        "--theme-origin-y",
+        origin !== undefined ? `${origin.y}px` : "50vh",
+      );
+      root.classList.add("theme-crossfade");
+      // Read a layout value so the browser commits the old colors with the
+      // transition property already active before the palette swaps.
+      void root.offsetWidth;
+      if (fallbackTimer.current !== undefined) {
+        window.clearTimeout(fallbackTimer.current);
+      }
+      fallbackTimer.current = window.setTimeout(() => {
+        root.classList.remove("theme-crossfade");
+        fallbackTimer.current = undefined;
+      }, 420);
+    }
+
+    // Reduced-motion users get the same immediate, accessible theme swap.
+    applyTheme(next);
+    flushSync(() => setThemeState(next));
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setThemeState((current) => (current === "dark" ? "light" : "dark"));
-  }, []);
+  const setTheme = useCallback(
+    (next: Theme) => {
+      changeTheme(next);
+    },
+    [changeTheme],
+  );
+
+  const toggleTheme = useCallback(
+    (origin?: ThemeOrigin) => {
+      changeTheme(theme === "dark" ? "light" : "dark", origin);
+    },
+    [changeTheme, theme],
+  );
 
   const value = useMemo(
     () => ({ theme, setTheme, toggleTheme }),

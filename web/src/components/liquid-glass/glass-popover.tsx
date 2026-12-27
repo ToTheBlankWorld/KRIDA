@@ -1,27 +1,3 @@
-'use client'
-
-// GlassPopover — a small surface its button unfolds into, right where the button is. The popover
-// grows around the button (`over="edge"`: from its edge), thrown a little way by its own weight
-// and coming up into place from below (`from="top"`: down from above),
-// then settled. The button lets go of its label, its glass gives way to the card and the
-// content fades up and comes into focus inside, moving with the glass. The light the press let in grows with it, and its shadow goes
-// along. Closing is a calmer motion of its own: the content fades first, the surface slides back
-// into the button, slowing as it lands, and the button's label comes back letter by letter
-// (GlassPopup with `opening: 'morph'`, `glass-popup.tsx`).
-//
-//   <GlassPopover>
-//     <GlassPopoverTrigger>Remind me</GlassPopoverTrigger>
-//     <GlassPopoverContent>
-//       <GlassPopoverTitle>Remind me</GlassPopoverTitle>
-//       <GlassPopoverClose onClick={() => remind('1h')}>In an hour</GlassPopoverClose>
-//       <GlassPopoverClose onClick={() => remind('tomorrow')}>Tomorrow morning</GlassPopoverClose>
-//     </GlassPopoverContent>
-//   </GlassPopover>
-//
-// UI SDK owns the behaviour (the top layer, positioning, focus, Escape, the outside press, ARIA);
-// the kit's engine owns the material. Needs @ui-sdk/core and @ui-sdk/react.
-// Without WebGL2 it is a plain frosted panel.
-
 import { Popover, PopoverClose, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger, type PopoverProps } from '@ui-sdk/react/popover'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
 
@@ -99,7 +75,7 @@ export function GlassPopoverTrigger({ children, className = '', ...rest }: Glass
 }
 
 /** The popover, around its button (`over="edge"`: from its edge) and centred on it unless `align` says otherwise. Its children are yours. Pass `sideOffset` to place it yourself. */
-export function GlassPopoverContent({ children, className = '', over = 'center', side = 'bottom', align = 'center', sideOffset, ...rest }: GlassPopoverContentProps) {
+export function GlassPopoverContent({ children, className = '', style, over = 'center', side = 'bottom', align = 'center', sideOffset, ...rest }: GlassPopoverContentProps) {
   const popup = useContext(GlassPopupContext)
   return (
     <PopoverContent
@@ -108,7 +84,8 @@ export function GlassPopoverContent({ children, className = '', over = 'center',
       side={over === 'center' ? 'bottom' : side}
       align={align}
       sideOffset={sideOffset ?? 0}
-      className={`group/glass w-72 max-w-[calc(100vw-1rem)] rounded-[26px] p-4 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${sideOffset === undefined ? OVER[over] : ''} ${className}`}
+      style={{ pointerEvents: 'auto', ...style }}
+      className={`group/glass pointer-events-auto w-72 max-w-[calc(100vw-1rem)] rounded-[26px] p-4 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${sideOffset === undefined ? OVER[over] : ''} ${className}`}
       {...rest}
     >
       {popup && <GlassPopupSurface popup={popup} />}

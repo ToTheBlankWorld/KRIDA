@@ -6,7 +6,7 @@ type NativeSelectProps = Omit<React.ComponentProps<"select">, "size"> & {
   size?: "sm" | "default";
 };
 
-/** shadcn/ui NativeSelect, themed with KRIDA's design tokens. */
+/** A native select styled with KRIDA's ruled field surface. */
 function NativeSelect({ className, size = "default", ...props }: NativeSelectProps) {
   return (
     <div
@@ -17,7 +17,7 @@ function NativeSelect({ className, size = "default", ...props }: NativeSelectPro
       <select
         data-slot="native-select"
         data-size={size}
-        className="field-shell w-full min-w-0 appearance-none rounded-lg border border-border pr-8 text-text shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)] outline-none transition-colors hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-55 data-[size=default]:h-10 data-[size=default]:pl-3 data-[size=default]:text-sm data-[size=sm]:h-8 data-[size=sm]:pl-2.5 data-[size=sm]:text-xs"
+        className="field-shell w-full min-w-0 appearance-none rounded-[5px] border border-border pr-8 text-text outline-none transition-colors hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-focus/30 disabled:cursor-not-allowed disabled:opacity-55 data-[size=default]:h-10 data-[size=default]:pl-3 data-[size=default]:text-sm data-[size=sm]:h-8 data-[size=sm]:pl-2.5 data-[size=sm]:text-xs"
         {...props}
       />
       <ChevronDownIcon
@@ -37,4 +37,4 @@ function NativeSelectOptGroup({ className, ...props }: React.ComponentProps<"opt
   return <optgroup data-slot="native-select-optgroup" className={cn("bg-surface text-text", className)} {...props} />;
 }
 
-export { NativeSelect, NativeSelectOptGroup, NativeSelectOption };
+export { NativeSelect, NativeSelectOption, NativeSelectOptGroup };

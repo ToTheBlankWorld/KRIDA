@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { useTheme } from "../../app/theme";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type { CustomerSession } from "../../lib/api/schemas";
 import { formatSeconds } from "../../lib/format";
 import { toast } from "../../lib/toast";
+import { Checkbox as GlassCheckbox } from "../liquid-glass/controls/Checkbox";
 import { GlassSlideToConfirm } from "../liquid-glass/glass-slide-to-confirm";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/app-dialog";
@@ -39,8 +41,11 @@ export function EndSessionDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  const { theme } = useTheme();
+  const accent = theme === "dark" ? "#60a5fa" : "#1d5fd1";
   const [reason, setReason] = useState<Reason>("customer_left");
   const [note, setNote] = useState("");
+  const [verified, setVerified] = useState(false);
 
   const end = useMutation({
     mutationFn: () => api.endSession(session.id, reason, note.trim() === "" ? undefined : note.trim()),
@@ -89,7 +94,6 @@ export function EndSessionDialog({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          end.mutate();
         }}
       >
         <Field label="Reason" description="Recorded on the session and in the audit trail.">
@@ -123,22 +127,38 @@ export function EndSessionDialog({
           )}
         </Field>
 
-        <p className="text-xs text-muted">
+        <p className="text-xs leading-relaxed text-muted">
           Ending runs the equipment check for this desk. A unit that the register expects here and
           the fleet cannot see raises an alert; nothing is done to the PC itself.
         </p>
 
-        <GlassSlideToConfirm
-          size="md"
-          fillClassName="bg-accent text-accent-text"
-          pendingLabel="Ending"
-          successLabel="Ended"
-          errorLabel="Not ended, slide to retry"
-          onConfirm={() => end.mutateAsync()}
-          className="w-full"
-        >
-          Slide to end session
-        </GlassSlideToConfirm>
+        <div className="rounded-[10px] border border-border-strong bg-bg/60 px-1 py-1">
+          <GlassCheckbox
+            checked={verified}
+            onChange={setVerified}
+            label={`I checked the desk and equipment at ${session.pc_name}.`}
+            description="The equipment check runs when this session ends."
+            theme={theme}
+            color={accent}
+            size="sm"
+            disabled={end.isPending}
+          />
+        </div>
+
+        <div className="krida-slide">
+          <GlassSlideToConfirm
+            size="md"
+            fillClassName="bg-accent text-accent-text"
+            pendingLabel="Ending"
+            successLabel="Ended"
+            errorLabel="Not ended — slide to try again"
+            disabled={!verified || end.isPending}
+            onConfirm={() => end.mutateAsync()}
+            className="w-full"
+          >
+            Slide to end session
+          </GlassSlideToConfirm>
+        </div>
       </form>
     </Dialog>
   );

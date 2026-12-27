@@ -9,6 +9,14 @@ import { AlertStateBadge, SeverityBadge } from "../components/alerts/badges";
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import {
+  GlassDialog,
+  GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from "../components/liquid-glass/glass-dialog";
+import {
   GlassMenu,
   GlassMenuContent,
   GlassMenuItem,
@@ -19,7 +27,6 @@ import { api, ApiRequestError } from "../lib/api/client";
 import { formatDateTime, formatRelative } from "../lib/format";
 import { Button } from "../components/ui/button";
 import { Card, CardHeader } from "../components/ui/panel";
-import { Dialog } from "../components/ui/app-dialog";
 import { DetailSkeleton } from "../components/ui/loading-skeletons";
 import { EmptyState, ErrorState } from "../components/ui/states";
 
@@ -81,6 +88,7 @@ export function AlertDetailPage() {
       </Link>
 
       <PageHeader
+        index="01 / Monitor / Alerts"
         title={alert.title ?? alert.kind}
         description={`${alert.pc_name} · raised ${formatRelative(alert.created_at)}`}
         actions={
@@ -115,7 +123,7 @@ export function AlertDetailPage() {
             <GlassMenu>
               <GlassMenuTrigger
                 aria-label="More alert actions"
-                className="size-9! px-0!"
+                className="grid size-9! place-items-center px-0!"
               >
                 <MoreHorizontal className="size-4" aria-hidden="true" />
               </GlassMenuTrigger>
@@ -129,7 +137,7 @@ export function AlertDetailPage() {
                 </GlassMenuItem>
                 <GlassMenuItem
                   onSelect={() => {
-                    void navigate(`/alerts?pc=${encodeURIComponent(alert.pc_id)}`);
+                    void navigate(`/alerts?pc_id=${encodeURIComponent(alert.pc_id)}`);
                   }}
                 >
                   Alerts for this PC
@@ -264,49 +272,51 @@ export function AlertDetailPage() {
         </div>
       </Card>
 
-      <Dialog
+      <GlassDialog
+        alert
         open={action !== null}
         onOpenChange={(open) => {
-          if (!open) setAction(null);
+          if (!open && !transition.isPending) setAction(null);
         }}
-        title={action === "acknowledge" ? "Acknowledge this alert" : "Resolve this alert"}
-        description={
-          action === "acknowledge"
-            ? "Acknowledging tells the other operators that someone is handling it. The alert stays open in the audit trail."
-            : "Resolving closes the alert. Explain what was found so the next operator can trust the record."
-        }
-        footer={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => setAction(null)}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              variant={action === "resolve" ? "primary" : "secondary"}
+      >
+        <GlassDialogContent>
+          <GlassDialogTitle>
+            {action === "acknowledge" ? "Acknowledge this alert" : "Resolve this alert"}
+          </GlassDialogTitle>
+          <GlassDialogDescription>
+            {action === "acknowledge"
+              ? "Acknowledging tells the other operators that someone is handling it. The alert stays open in the audit trail."
+              : "Resolving closes the alert. Explain what was found so the next operator can trust the record."}
+          </GlassDialogDescription>
+          <label htmlFor="alert-reason" className="mt-3 mb-1.5 block text-[12.5px] font-medium text-text">
+            Reason
+          </label>
+          <textarea
+            id="alert-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            rows={3}
+            className="w-full rounded-[8px] border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-muted/70 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
+            placeholder="e.g. keyboard returned to PC-07 by the customer"
+          />
+          <p className="mt-1 px-1 text-[11px] text-muted">
+            At least 3 characters. This is kept in the audit trail.
+          </p>
+          <GlassDialogFooter>
+            <GlassDialogClose disabled={transition.isPending}>Cancel</GlassDialogClose>
+            <GlassDialogClose
+              variant="solid"
               disabled={reason.trim().length < 3 || transition.isPending}
-              onClick={() => {
+              action={async () => {
                 if (action === null) return;
-                transition.mutate({ action, reason: reason.trim() });
+                await transition.mutateAsync({ action, reason: reason.trim() });
               }}
             >
               {transition.isPending ? "Saving…" : action === "resolve" ? "Resolve" : "Acknowledge"}
-            </Button>
-          </>
-        }
-      >
-        <label htmlFor="alert-reason" className="mb-1.5 block text-[12.5px] font-medium text-text">
-          Reason
-        </label>
-        <textarea
-          id="alert-reason"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          rows={3}
-          className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-muted/70 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
-          placeholder="e.g. keyboard returned to PC-07 by the customer"
-        />
-        <p className="mt-1 text-[11px] text-muted">At least 3 characters. This is kept in the audit trail.</p>
-      </Dialog>
+            </GlassDialogClose>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
     </>
   );
 }

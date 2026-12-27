@@ -1,37 +1,27 @@
 import type { ReactNode } from "react";
 import { useId } from "react";
-import { SearchField, Select as GlisseSelect } from "glisse";
+import { Search, X } from "lucide-react";
 
 import { cn } from "../../lib/cn";
+import { GlassSelect } from "../liquid-glass/glass-select";
 import { Input } from "./input";
 
 /**
- * The row of controls above a list, now a pane of glass over the ambient
- * backdrop.
- *
- * `role="search"` gives the group a landmark, so a screen-reader user can jump
- * straight to the filters instead of tabbing through the navigation to reach
- * them.
+ * The row of controls above a list. `role="search"` gives the group a landmark.
  */
 export function FilterBar({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div
       role="search"
       aria-label={label}
-      className="glass-filter-bar mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-border/60 bg-surface/50 px-3 py-2.5 backdrop-blur-xl"
+      className="krida-filter-bar mb-4 flex flex-wrap items-center gap-2 px-2.5 py-2.5"
     >
       {children}
     </div>
   );
 }
 
-/**
- * A search box for a list, drawn by Glisse's SearchField.
- *
- * Typing filters as you go; there is no submit button because the result set is
- * the feedback. Glisse supplies the magnifier icon and the clear button once
- * the field has text.
- */
+/** A search box for a list: magnifier, live filtering and a clear control. */
 export function SearchInput({
   value,
   onChange,
@@ -46,29 +36,32 @@ export function SearchInput({
   className?: string;
 }) {
   return (
-    <div className={cn("w-56", className)}>
-      <SearchField
+    <div className={cn("relative w-full sm:w-60", className)}>
+      <Input
+        type="search"
         aria-label={label}
         size="sm"
         value={value}
         placeholder={placeholder ?? label}
-        onValueChange={onChange}
-        className="w-full"
+        onChange={(event) => onChange(event.target.value)}
+        icon={<Search aria-hidden="true" />}
+        className={cn(value !== "" && "pr-9")}
       />
+      {value !== "" && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => onChange("")}
+          className="absolute right-1.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }
 
-/**
- * A calendar-day filter.
- *
- * `type="date"` delegates picking to the platform, which is the only way to get
- * one control that works with a keyboard, a screen reader and a phone's own date
- * picker without reimplementing any of it. The value stays a `YYYY-MM-DD`
- * string; turning it into the instants the server compares against is the
- * caller's job (`lib/dateRange`), because only the caller knows which end of the
- * day it means.
- */
+/** A calendar-day filter using the platform date picker. */
 export function DateInput({
   value,
   onChange,
@@ -105,13 +98,17 @@ export interface SelectOption<T extends string> {
   label: string;
 }
 
+/** UI SDK's Select treats an empty string as "nothing chosen"; the filters use
+ * `""` as a real "any" option, so it travels through this private sentinel. */
+const ANY_VALUE = "__krida_any__";
+
 /**
- * A compact select, drawn by Glisse's Liquid Glass Select.
+ * A compact Liquid Glass select used by every list filter and form dialog.
  *
- * Glisse renders a native `<select>` inside a glass pop-up button, so it stays
- * keyboard-operable, is announced correctly, and works with the operating
- * system's own picker on a touch screen. The label is visually hidden unless a
- * `Field` label already names the control.
+ * The trigger keeps the same pill language as the Audit date filters, and the
+ * list opens as one body of glass with its trigger (GlassSelect: stretch on a
+ * neck, glass rendering the options in sequence). It replaces the old native
+ * `<select>` everywhere so no platform menu breaks the dark/light material.
  */
 export function Select<T extends string>({
   value,
@@ -128,34 +125,31 @@ export function Select<T extends string>({
   onChange: (value: T) => void;
   options: ReadonlyArray<SelectOption<T>>;
   label: string;
-  /** Supplied by `Field` so the visible label is associated with the control. */
   id?: string;
   describedBy?: string;
   size?: "sm" | "md";
   className?: string;
   disabled?: boolean;
 }) {
-  const generated = useId();
-  const controlId = id ?? generated;
+  const encoded = options.map((option) => ({
+    value: option.value === "" ? ANY_VALUE : option.value,
+    label: option.label,
+  }));
+  const selected = value === "" ? ANY_VALUE : value;
   return (
-    <>
-      {/* A field label already names the control; a second label would make the
-          select ambiguous to a screen reader. */}
-      {id === undefined && (
-        <label htmlFor={controlId} className="sr-only">
-          {label}
-        </label>
-      )}
-      <GlisseSelect
-        id={controlId}
-        aria-describedby={describedBy}
-        value={value}
-        disabled={disabled}
-        size={size === "sm" ? "sm" : "lg"}
-        onValueChange={(next: string) => onChange(next as T)}
-        items={options.map((option) => ({ value: option.value, label: option.label }))}
-        className={cn("max-w-full", className, disabled && "opacity-55")}
-      />
-    </>
+    <GlassSelect
+      label={label}
+      hideLabel
+      options={encoded}
+      value={selected}
+      disabled={disabled}
+      id={id}
+      describedBy={describedBy}
+      size={size}
+      className={cn(size === "sm" ? "w-auto" : "w-full", className)}
+      onValueChange={(next) => {
+        onChange((next === null || next === ANY_VALUE ? "" : next) as T);
+      }}
+    />
   );
 }

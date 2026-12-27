@@ -1,34 +1,3 @@
-// The motion of GlassTabBar: the selection that lifts into a lens under a press, follows a drag,
-// thins and lengthens with its speed and lands on a tab, and the bar that swells under the press
-// and stretches after a pointer that leaves it. No drawing here: numbers in, numbers out.
-//
-// The laws and their numbers are those of moerat's Liquid Glass (https://github.com/unzoid/liquid-glass,
-// its `motion/lens.ts`, `lift.ts`, `deform.ts` and `press.ts`), taken as they stand and written on
-// this kit's springs; ours is only that a pointer past an end chooses the tab at that end, however
-// fast it got there. Do not tune them casually. Its notice:
-//
-//   MIT License
-//   Copyright (c) 2026 Glass HQ
-//   Copyright (c) 2026 unzoid
-//   Copyright (c) 2026 ktiays (UiUi)
-//   Copyright (c) 2025-2026 ktiays (IPR)
-//   Copyright (c) 2024-Present ktiays (Respring)
-//
-//   Permission is hereby granted, free of charge, to any person obtaining a copy of this software
-//   and associated documentation files (the "Software"), to deal in the Software without
-//   restriction, including without limitation the rights to use, copy, modify, merge, publish,
-//   distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
-//   Software is furnished to do so, subject to the following conditions:
-//
-//   The above copyright notice and this permission notice shall be included in all copies or
-//   substantial portions of the Software.
-//
-//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
-//   BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-//   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-//   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-//   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { clamp, stepSpring, type Spring } from './engine'
 
 /** A spring as its period (seconds) and its damping (1 = no bounce), as the numbers below are given. */

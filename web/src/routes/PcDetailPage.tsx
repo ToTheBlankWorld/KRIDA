@@ -59,6 +59,7 @@ export function PcDetailPage() {
       </Link>
 
       <PageHeader
+        index="01 / Monitor / Fleet"
         title={pc.name}
         description={pc.location ?? "No location recorded for this PC."}
         actions={

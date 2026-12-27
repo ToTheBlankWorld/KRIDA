@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| As of | 2026-12-26 |
+| As of | 2026-12-27 |
 | Completed stages | **00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15** |
-| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44, the opening/loading motion system in §45, and the "floor control" dashboard identity in §46, the React + Node.js Webpack/Jest + shadcn/ui frontend toolchain migration in §47, the skeleton loading states in §48, the Glisse + Liquid Glass UI glass interface layer in §49 and the complete Glisse + Liquid Glass UI component adoption in §50 |
+| In progress | none - Stage 15 is complete except for the blocked and not-tested items listed in §17.7; the post-1.0.0 dashboard UI refresh and accessibility audit are recorded in §22, static asset compression in §23, the post-1.0.0 open-item programme through session-scoped alert severity in §33, cross-signed venue CA rollover in §34, the sqlx 0.9.1 dependency upgrade in §35, the `chrono` → `time` timestamp migration in §36, the inventory bulk CSV import/export in §37, single-transaction batch ingestion in §38, the per-batch latency distribution under load in §39, the one-hour idle agent CPU window in §40, the two-hour mixed and idle soak in §41, the "arcade after dark" dashboard restyle in §42, the "signal room" dashboard restyle in §43 and the "ledger desk" dashboard restyle in §44, the opening/loading motion system in §45, and the "floor control" dashboard identity in §46, the React + Node.js Webpack/Jest + shadcn/ui frontend toolchain migration in §47, the skeleton loading states in §48, the Glisse + Liquid Glass UI glass interface layer in §49, the complete Glisse + Liquid Glass UI component adoption in §50, the "Night Broadcast" redesign and Liquid Glass v4 integration in §51–§52 (D-095, D-096, superseded in part by D-097), and the blue palette, ASCII Field backdrop, Geist typography and universal Liquid Glass control pass in §53 (D-097) |
 | Product readiness | **v1.0.0 released under stated limitations; not fully production-ready across all claimed domains.** A venue owner can sign in, see the fleet, work the alert queue, watch alerts arrive over TLS, operate an asset register (with atomic CSV import and filtered, capped CSV export), read history (health trends, event search, the audit trail, CSV export) and run customer sessions with a configurable disconnection policy; every route states and enforces its own access, every request class has a budget and every body a cap; the real agent binary has been driven at 10-100 simulated PCs with recovery drills passing without event loss, and the release TLS loopback load path now reports a per-batch latency distribution (30 s runs at 10 / 50 / 100 agents: p50 19.2 / 13.3 / 14.3 ms, p95 48.6 / 39.9 / 63.5 ms, zero failures; 60 s 100-agent confirmation: p50 11.5 ms, p95 32.3 ms), and a full-hour idle release console agent measured 0.471 % mean of one core against the 0.5 % budget (real-LAN transport remains untested), and a two-hour 30-agent mixed soak alongside a concurrent idle agent delivered 108 146 events exactly once with 0 failures/duplicates/dropped, p95 accepted-batch round trip 42.5 ms, server peak working set 28.70 MiB and idle-agent peak working set 23.76 MiB (a small slow post-warm-up server working-set drift is disclosed; month-long stability remains untested). Stage 13 added a WiX MSI for the Windows agent and service-hosted server deployment scripts with PKI reuse, ACL-protected configuration, backup/restore and port/firewall verification, all exercised elevated on Windows. Stage 14 added a reproducible 13-step acceptance harness (`scripts/e2e/`) and executed the product-brief scenario against the release server, five separate agent runtimes with scripted peripherals, a real Edge/Chrome browser and a scratch PostgreSQL database, recording timestamps, checks and screenshots. Stage 15 added the administrator/installation/troubleshooting guides, versioning policy, demo environment, support expectations, design-only mobile architecture, deterministic release bundle with manifest and SHA-256 checksums (`scripts/release/`), and the tagged **v1.0.0** release; the documentation review ran against a fresh unprivileged release-bundle deployment, while elevated service/MSI re-review and native PostgreSQL backup/restore were **Blocked** and remain grounded in Stage 13 evidence. Release packages are unsigned, no physical five-PC venue LAN or physical USB removal has been exercised, Firefox/WebKit/NVDA/TalkBack are not installed on the reference host, and the v1.0.0 MSI was not rebuilt (WiX unavailable). |
 | Latest commit | run `git log -1 --format="%h %s"` — this line is not kept in sync |
 | Repository | https://github.com/ToTheBlankWorld/KRIDA |
@@ -45,7 +45,7 @@ as the server half — the half that can be verified without an agent.
 | `krida-core` | Complete domain contracts: UUIDv7 identifiers, device identity tiers, event taxonomy and validation, wire DTOs, RBAC permission matrix, error catalogue. Stage 02 added device classification, the inventory model and the presence state machine; Stage 06 added `PeripheralMoved`, plus `code`/`from_code` round-trips for every alert kind, state, severity and event kind; Stage 08 added the asset register domain (`asset.rs`); Stage 09 added the optional `HealthSample` on the heartbeat; Stage 10 added `session.rs` (the customer session, its end reasons, the desk-check states and `evaluate`, the pure policy function), the three session alert kinds, `ManageSessions` and the heartbeat's optional session notice. Post-1.0.0 session-scoped severity added `default_session_severity` with its defaults (D-077). Post-1.0.0 timestamps moved from `chrono` to `time` 0.3.55 through the central `timestamp` helper (`format`, `parse`, `now`, `filename_stamp`, `elapsed` and serde adapters; D-080). 134 unit tests |
 | `krida-server` | Axum + sqlx 0.9.1 + PostgreSQL over TLS (venue CA through `krida-server init`, `bind_rustls`, plaintext refused on a LAN address). Authentication, RBAC, audit log, fleet read APIs, agent enrolment, heartbeat, idempotent ingestion, credential rotation and revocation. Stage 06 added the rule-driven alert engine (`alerts.rs`), the maintenance sweep, alert detail and lifecycle endpoints with a required reason, rule configuration, and paged event history. Stage 07 added the ticketed live hub (`live.rs`), the dashboard-serving static handler (`routes/web.rs`) and a content-type-aware CSP. Stage 08 added shared paging (`paging.rs`), the asset register service with audit (`assets.rs`), the inventory routes, paged fleet and alert lists, and `fleet.changed` on the hub. Stage 09 added `routes/history.rs` (bucketed health series, audit trail and its export), rewrote `routes/events.rs` around one validated query shared by the page and the CSV export, added `host_samples` with `ON CONFLICT DO NOTHING` ingestion, and taught the sweep to purge history. Stage 10 added `sessions.rs` (start, extend, end, the desk check, the heartbeat notice and the policy sweep) with `routes/sessions.rs` and `routes/settings.rs`, migration `0008` (sessions, its partial unique index, `session_equipment`, one-row `venue_settings`, `alerts.session_id`), `ManageSessions`, and `export_limit` on both list envelopes. Stage 11 added `routes/catalogue.rs` (45 declared routes and the access each needs, enforced in the authentication extractor before any body is parsed), `ratelimit.rs` (per-address token buckets for login, agent and API), a 512 KiB body cap refused as `413`, the redacted request span, state-aware HSTS, and `tests/security.rs` (catalogue drift, credential and log-field scans). Stage 13 added `service_host.rs` (`service install|uninstall|start|stop|status|run`, `NT AUTHORITY\LocalService`, failure actions, `startup-error.log`), `Config::from_file` for `%ProgramData%\KRIDA-Server\server.env`, daily rolling logs via `KRIDA_LOG_DIR` (`tracing-appender`), CA-fingerprint-corrected PKI and `rotate-server`. Post-1.0.0 migration `0009` added dual rule severities, and alert creation now links the live customer session and audits it (D-077). Post-1.0.0 `rotate-ca`/`retire-ca` replace the venue CA with a cross-signed overlap and staged file replacement, and `rotate-server` preserves the rollover chain during the overlap (D-078). Post-1.0.0 the server upgraded to sqlx 0.9.1, wrapping assembled static-fragment statements in `sqlx::AssertSqlSafe` and clearing the two lockfile advisories (D-079, §35); timestamps then migrated from `chrono` to `time` 0.3.55 with no change to the UTC RFC 3339 wire format or database columns (D-080, §36). Post-1.0.0 the asset register gained a filtered, formula-guarded, 20 000-row CSV export and an atomic RFC 4180 CSV import (`inventory_csv.rs`, `CsvBody`, transaction + `assets.import` audit; D-081, §37). Post-1.0.0 ingestion persists each validated event batch in one set-based transaction (`store::ingest_event_batch`: one liveness update, one device upsert per stable key, one set-based event insert, post-commit alerts only for stored events; D-082, §38). 118 unit tests (2 ignored), 19 engine, 67 HTTP, 1 ignored ingestion measurement, 5 security and 1 migration integration test |
 | `krida-agent` | Windows service with an authenticated link: `transport` (pinned-CA HTTPS client, backoff), `credential` (DPAPI-sealed file with a restricted ACL), `link` (the `Disabled`/`Unenrolled`/`Online`/`Rejected` state machine), `platform::DeviceSource` with a SetupAPI/Configuration Manager implementation and a scripted mock, `inventory::assemble`, `monitor::Monitor`, `presence`, plus `config`, `outbox` (redb), `health`, `logging` and `service`. Stage 12 added the `simulate` subcommand and `simulator` module (N real runtimes with mock devices, per-PC data directory, token, machine name and loopback source address), optional `server.machine_name` and `server.local_address` config fields, and a lost-acknowledgement replay test. Stage 13 added a WiX MSI (`deploy/windows/agent/KridaAgent.wxs`) built by `scripts/package/build-agent-msi.ps1` that installs the binary, registers `KRIDAAgent`, seeds `agent.toml` non-destructively and preserves it on uninstall. Post-1.0.0 §39 added the bounded `latency` histogram used by `link` and merged by `simulator`/`run-load.ps1`. 125 unit tests and 1 dropped-TCP integration test, 1 ignored |
-| `web/` | React 19 + TypeScript SPA built with Webpack 5 (Node.js) and shadcn/ui, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077), and the inventory screen adds filtered CSV export plus a strict-UTF-8 import dialog with template download and an over-cap warning (D-081). Post-1.0.0 §49 replaced the everyday controls with Glisse 1.0.2 and added Liquid Glass UI (vendored, MIT) WebGL surfaces: glass sidebar/tab bar/modal/menus/fields, overview `GlassCard` + `GlassBadge`, settings `GlassTabs`, `GlassLinkButton`, ambient backdrop, and fixed-row/floating-tab-bar layout corrections (D-093). Post-1.0.0 §50 completed the adoption of every user-facing control from both libraries: Liquid Glass `GlassActionButton` + sweep, `GlassInput`, `GlassSelect`, `GlassDropdownMenu`, `GlassDialog`, `GlassSlideToConfirm`, `GlassButtonGroup`, `GlassSearch`, `GlassPopover`, `GlassMenu`, `GlassAccordion`, `GlassDateReel`, `GlassToaster`, `GlassTabBar` and controls (Checkbox, RangeSlider with GlassCounter, Switch); Glisse Checkbox, Combobox, SegmentedControl, RadioGroup, Sheet and Dialog alongside the D-093 set (D-094). 164 unit tests across 17 files (Jest 30 + Testing Library since D-091); gated typecheck, lint, Webpack build and bundle budget (JS 680 KiB / CSS 28 KiB / entry 392 KiB ceilings, raised from D-093's 416/28/244 for measured component-library growth, D-094) |
+| `web/` | React 19 + TypeScript SPA built with Webpack 5 (Node.js) and shadcn/ui, served by the server from `web/dist`. Login/session/logout, app shell, overview, alert queue and detail with acknowledge/resolve, fleet, PC detail, events, read-only rules, audit, 404. Stage 08 replaced the client-side tables with server-driven paging, filtering and sorting whose state lives in the URL, and added the inventory screen with register/edit/assign/retire dialogs, the PC-detail register panel and `fleet.changed` invalidation. Stage 09 added the PC-detail health panel (three SVG series with server-bucketed ranges and visible gaps), event search with a payload drawer and CSV export, and the audit screen with paging, search, export and a retention note. Stage 10 added the session board (`/sessions`: state/PC/search filters, start/extend/end dialogs, a detail drawer with the desk check and the session's alerts), the PC-detail session card, the settings screen (`/settings`: the disconnection policy and editable alert rules) and the audit screen's date range; `/rules` now redirects there. Ticketed reconnecting socket that invalidates the query cache; every response parsed through Zod. Post-1.0.0 the settings rules table and dialog expose both outside-session and in-session severities (D-077), and the inventory screen adds filtered CSV export plus a strict-UTF-8 import dialog with template download and an over-cap warning (D-081). Post-1.0.0 §49 added Glisse 1.0.2 and Liquid Glass UI surfaces (D-093), §50 completed both libraries' controls (D-094), §51 replaced them with the "Night Broadcast" system (D-095), §52 re-adopted Liquid Glass UI v4 components (D-096), and §53 delivered the final owner-directed pass: black-and-blue dark / white-and-blue light palette, **Geist Variable + Geist Mono** typography, the vendored Opensource UI **ASCII Field** backdrop on login and boot loader (replacing the CSS grid; dependency `motion`), and Liquid Glass material on every button (`Button`/`LinkButton` rebuilt on `GlassLayer`), select (`GlassSelect` in every filter and form), dropdown/menu (`GlassDropdownMenu`/`GlassMenu`), popover (`GlassPopover`), switch, toast (`GlassToaster`) and tab bar (sidebar and mobile dock travelling `GlassLens`, `GlassTabs`, `GlassTabBar`) (D-097). 17 Jest suites / 164 tests; gated typecheck, lint, Webpack build and bundle budget (JS 562.7 KiB / 640, CSS 25.5 KiB / 28, entry 378.9 KiB / 410 gzip) |
 | Database | Nine migrations apply cleanly from empty to a working schema |
 | Performance harness | `scripts/perf/`: token provisioning, load-level runner with per-second resource sampling, recovery drills (server kill, database restart) and idle-agent sampler. Results and method in [PERFORMANCE.md](PERFORMANCE.md) |
 | Deployment | `docs/INSTALLATION.md`, `docs/ADMINISTRATION.md`, `docs/TROUBLESHOOTING.md`, `docs/DEPLOYMENT.md`; `deploy/windows/agent/KridaAgent.wxs` + `scripts/package/build-agent-msi.ps1` (WiX 3.14 MSI, unsigned); `scripts/deploy/` install/uninstall server, deployment test, port/firewall verifier, database backup/restore. Development compose remains for local work |
@@ -4601,3 +4601,117 @@ with 0 violations; the rebuilt bundle is already being served by the running rel
 on port 3000. The cost is a larger gzipped JavaScript tree (626.5 KiB total, 361.7 KiB
 entry), recorded and accepted with headroom in D-094. Firefox/WebKit, assistive technology,
 physical touch devices and a real venue LAN remain open verification items.
+
+---
+
+## 51. Post-1.0.0 "Night Broadcast" dashboard redesign (2026-12-26)
+
+*Not a new stage: owner-requested redesign recorded in D-095. API endpoints, URL filter
+contract, mutations, Zod schemas, permissions and test-facing labels were unchanged.*
+
+### What changed
+
+- Replaced the Glisse / Liquid Glass layer with a token-first **Night Broadcast** system:
+  carbon and concrete grounds, ruled panels, condensed display type (originally Barlow
+  Condensed / IBM Plex Sans / Geist Mono), and a single flat highlight signature
+  (originally floodlight lime; superseded by blue in §53).
+- Rebuilt shared primitives (buttons, inputs, selects, panels, badges, tables, pagination,
+  dialogs, drawers, tabs, dropdowns, tooltips, toasts, skeletons, empty/error states) and
+  every route: login, overview broadcast board, alerts, alert detail, sessions, fleet, PC
+  detail, inventory, events, audit, settings, administration and 404.
+- Added `web/scripts/ui-fixture.mjs` (in-memory contract fixture) and
+  `web/scripts/ui-qa.mjs` (Playwright-core + system Chrome + axe-core) covering 13 routes,
+  overlays and end-to-end flows; rewrote `docs/UI_REDESIGN.md` and refreshed 72 WebP
+  screenshots plus `docs/ui-audit-report.json`.
+
+### Verification
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Web typecheck / lint / test / build / bundle:check | **Passed** | 17 suites / 164 tests; measured bundle then 255.3 / 15.5 / 190.7 KiB gzip |
+| Browser QA (Chromium) | **Passed** | 0 axe violations, 0 overflow failures, 0 console/page errors, 24/24 flows |
+| Firefox / WebKit / manual screen reader | **Not tested** | Chromium-only automated evidence |
+
+---
+
+## 52. Post-1.0.0 Liquid Glass UI v4 integration (2026-12-26)
+
+*Not a new stage: owner-requested re-adoption of Liquid Glass UI, recorded in D-096.
+Supersedes D-095's "no glass" constraint while keeping the Night Broadcast identity.*
+
+### What changed
+
+- Installed the official `liquid-glass.json` registry (42 vendored files under
+  `web/src/components/liquid-glass/`) with `@ui-sdk/core` and `@ui-sdk/react`
+  `0.1.0-beta.13`.
+- Wired all 22 documented controls into live workflows: `GlassButton`, `GlassActionButton`
+  with sweep, `GlassTabs`, `GlassTabBar`, `GlassBadge`, `GlassSlideToConfirm`, `GlassCard`,
+  `RangeSlider`, `GlassSwitch`, `GlassCheckbox`, `GlassSelect`, `GlassButtonGroup`,
+  `GlassDropdownMenu`, `GlassPopover`, `GlassMenu`, `GlassSearch`, `GlassInput`,
+  `GlassDialog`, `GlassAccordion`, `GlassToaster` and `GlassDateReel`.
+- Fixed cascade-layer ordering (`glass-host`), quiet vendor ink contrast overrides and
+  WebGL2-disabled QA determinism; raised bundle ceilings to 640 / 28 / 410 KiB.
+
+### Verification
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Web typecheck / lint / test / build / bundle:check | **Passed** | 17 suites / 164 tests; measured 564.6 / 24.9 / 363.3 KiB gzip |
+| Browser QA (Chromium, no WebGL2) | **Passed** | 0 axe violations across 52 route states + 28 overlay states, 0 overflow/console failures, 26/26 flows |
+| Real-GPU WebGL2 rendering, Firefox/WebKit, screen reader | **Not tested** | Chromium with `--disable-webgl2` for deterministic QA |
+
+---
+
+## 53. Post-1.0.0 Black & blue + white & blue, ASCII Field, Geist and universal Liquid Glass pass (2026-12-27)
+
+*Not a new stage: owner-requested visual and interaction pass recorded in D-097. No API
+contract, permission, database migration, agent or server behaviour changed.*
+
+### What changed
+
+- **Palette:** dark mode is black and electric blue (`#03060d` ground, `#0a101c` surface,
+  `#60a5fa` accent/highlight, `#8ac2ff` focus); light mode is white and blue (`#ffffff`
+  ground/surface, `#eef4fd` raised surface, `#1d5fd1` accent/highlight). Theme meta colour,
+  pre-paint script, favicon, theme test and contrast test updated.
+- **Typography:** self-hosted **Geist Variable** for display, numerals and body copy with
+  **Geist Mono** for telemetry; IBM Plex Sans, Inter and the dangling Barlow Condensed
+  import removed.
+- **ASCII Field backdrop:** vendored `AsciiFieldBackground` (Opensource UI, attributed)
+  renders behind the desktop sign-in stage and the boot loader with blue cursor wake,
+  quiet centre and automatic theme sync; `motion` added for its pointer springs; CSS grid
+  backdrops removed.
+- **Universal Liquid Glass controls:** `Button`/`LinkButton` rebuilt as glass pills with
+  `GlassLayer`/`GlassSwap` variants and sizes; `Select` (every list filter and form
+  dialog) renders `GlassSelect` with compact pill triggers and portalled glass lists;
+  `Tabs` renders `GlassTabs`; `Switch` wraps the liquid switch; all action menus (account
+  menu, Inventory Data/row menus, Sessions row menus) use `GlassDropdownMenu`; Alert
+  detail uses `GlassMenu`; Venue server and Audit dates use `GlassPopover` + `GlassDateReel`;
+  toasts use `GlassToaster`.
+- **Tab-bar lens animation:** the desktop sidebar is a vertical glass track with a
+  travelling `GlassLens` selection (`data-glass-option` support added in `glass-lens.tsx`)
+  and the mobile dock is a floating glass track with the same lens; `GlassTabs` and
+  `GlassTabBar` provide lens motion on page tabs. `setGlassTempo("quick")` set once at
+  startup.
+- **Dialog popup usability:** Glass select/menu/popover content carries
+  `pointer-events-auto` so portalled controls are clickable while a Radix modal sets
+  `pointer-events: none` on `<body>`.
+- **Tests / QA:** Administration test selects its role through the glass combobox; QA
+  harness picks all glass selects through its `pick()` helper; bundle comment records the
+  new measured sizes under the existing 640 / 28 / 410 KiB ceilings.
+
+### Verification (final tree)
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | **Not tested in this pass** | No Rust source changed; last workspace gate evidence remains §48/§50 |
+| `pnpm typecheck` | **Passed** | `tsc -b --pretty false` |
+| `pnpm lint` | **Passed** | ESLint 9 type-aware; no disabled rules |
+| `pnpm test` | **Passed** | 17 suites, 164 tests (Jest 30 + Testing Library) |
+| `pnpm build` | **Passed** | Webpack 5 production build |
+| `pnpm bundle:check` | **Passed** | JS 562.7 KiB / 640, CSS 25.5 KiB / 28, entry 378.9 KiB / 410 gzip |
+| Browser QA (`ui-qa.mjs`, Chromium, no WebGL2) | **Passed** | 52 route states + 28 overlay states: 0 axe violations, 0 overflow failures, 0 console/page errors, 26/26 flows; 72 screenshots and `docs/ui-audit-report.json` refreshed |
+| Software-WebGL2 spot check | **Passed with caveat** | Headless Chromium with SwiftShader confirmed sidebar lens, glass selects/menus/account menu render and operate; software rendering is very slow and logs GPU stall warnings, so real-GPU animation smoothness is **Not tested** |
+| ASCII Field backdrop | **Passed** | Visible on desktop login in dark/light and on boot loader; theme-reactive; source attributed in code |
+| Real server / PostgreSQL / physical LAN | **Not tested in this pass** | Frontend-only change verified against `web/scripts/ui-fixture.mjs`; production server remains authority |
+| Firefox / WebKit, Lighthouse, manual NVDA/TalkBack, physical touch | **Not tested** | Chromium-only automated evidence; manual assistive-technology pass remains open |
+| Commercial licence for ASCII Field | **Open item** | Opensource UI describes free use for personal/non-commercial projects with attribution; commercial deployment should confirm separately |

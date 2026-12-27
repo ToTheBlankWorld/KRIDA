@@ -10,9 +10,16 @@ import { EndSessionDialog } from "../components/sessions/EndSessionDialog";
 import { ExtendSessionDialog } from "../components/sessions/ExtendSessionDialog";
 import { SessionDetailDialog } from "../components/sessions/SessionDetailDialog";
 import { StartSessionDialog } from "../components/sessions/StartSessionDialog";
+import { GlassButton } from "../components/liquid-glass/glass-button";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from "../components/liquid-glass/glass-dropdown-menu";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/ui/menu";
 import { Pagination } from "../components/ui/pagination";
 import { TableSkeleton } from "../components/ui/loading-skeletons";
 import { EmptyState, ErrorState } from "../components/ui/states";
@@ -83,14 +90,20 @@ export function SessionsPage() {
   return (
     <>
       <PageHeader
+        index="01 / Monitor"
         title="Sessions"
         description="Rentals of a gaming PC. A session records the customer label and the booked length; it never restricts the machine."
         actions={
           canManage ? (
-            <Button size="sm" onClick={() => setStarting(true)}>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              className="bg-accent font-semibold text-accent-text"
+              onClick={() => setStarting(true)}
+            >
               <Play className="size-3.5" aria-hidden="true" />
               Start session
-            </Button>
+            </GlassButton>
           ) : undefined
         }
       />
@@ -213,33 +226,38 @@ export function SessionsPage() {
                     </Td>
                     {canManage && (
                       <Td>
-                        {/* Radix portals this row menu to <body>: Glisse's
-                            in-place Menu gets clipped by the table's horizontal
-                            scroll container and a scaled row's stacking context. */}
-                        <Menu
-                          label={`Actions for ${session.customer}`}
-                          trigger={
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Actions for ${session.customer}`}
+                        {/* The glass menu is portalled so the table's horizontal
+                            scroll container never clips it. */}
+                        <GlassDropdownMenu>
+                          <GlassDropdownMenuTrigger
+                            aria-label={`Actions for ${session.customer}`}
+                            className="!size-8 !px-0"
+                          >
+                            <MoreHorizontal className="size-4" aria-hidden="true" />
+                          </GlassDropdownMenuTrigger>
+                          <GlassDropdownMenuContent align="end" className="min-w-48">
+                            <div
+                              data-glass-item=""
+                              className="truncate px-3.5 pb-1 pt-2 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] opacity-60"
                             >
-                              <MoreHorizontal className="size-4" aria-hidden="true" />
-                            </Button>
-                          }
-                        >
-                          <MenuLabel>{session.customer}</MenuLabel>
-                          <MenuItem onSelect={() => setViewing(session)}>View details</MenuItem>
-                          {session.active && (
-                            <>
-                              <MenuItem onSelect={() => setExtending(session)}>Extend</MenuItem>
-                              <MenuSeparator />
-                              <MenuItem danger onSelect={() => setEnding(session)}>
-                                End session
-                              </MenuItem>
-                            </>
-                          )}
-                        </Menu>
+                              {session.customer}
+                            </div>
+                            <GlassDropdownMenuItem onSelect={() => setViewing(session)}>
+                              View details
+                            </GlassDropdownMenuItem>
+                            {session.active && (
+                              <>
+                                <GlassDropdownMenuItem onSelect={() => setExtending(session)}>
+                                  Extend
+                                </GlassDropdownMenuItem>
+                                <GlassDropdownMenuSeparator />
+                                <GlassDropdownMenuItem destructive onSelect={() => setEnding(session)}>
+                                  End session
+                                </GlassDropdownMenuItem>
+                              </>
+                            )}
+                          </GlassDropdownMenuContent>
+                        </GlassDropdownMenu>
                       </Td>
                     )}
                   </Tr>

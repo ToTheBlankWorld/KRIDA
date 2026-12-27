@@ -1,51 +1,48 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Glass } from "glisse";
 
 import { cn } from "../../lib/cn";
 
-/**
- * KRIDA's card, now a surface of Glisse's Liquid Glass.
- *
- * `Glass` renders a plain div whose shape comes from its border-radius; the
- * ambient backdrop behind the shell gives it colour and motion to frost. The
- * semantic header stays the same as before, with a hairline divider.
- */
+/** A solid ruled panel from the Night Broadcast system. */
 export function Card({ className, ...props }: ComponentProps<"section">) {
-  return (
-    <Glass
-      className={cn("krida-card overflow-hidden rounded-2xl", className)}
-      {...(props as ComponentProps<"div">)}
-    />
-  );
+  return <section className={cn("panel overflow-hidden", className)} {...props} />;
 }
 
-/** The header strip of a card, with a title and optional trailing content. */
+/** The header strip of a panel: a broadcast section title and optional trailing controls. */
 export function CardHeader({
   title,
   description,
   actions,
   className,
+  index,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
   className?: string;
+  index?: string;
 }) {
   return (
     <div
       className={cn(
-        "flex flex-wrap items-start justify-between gap-3 border-b border-border/60 px-5 py-4",
+        "flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5",
         className,
       )}
     >
       <div className="min-w-0">
-        <h2 className="type-title text-balance text-[16px] leading-5 text-text">{title}</h2>
+        <div className="flex items-baseline gap-2.5">
+          {index !== undefined && (
+            <span className="font-mono text-[10px] font-semibold tracking-[0.1em] text-muted">
+              {index}
+            </span>
+          )}
+          <h2 className="type-title text-balance text-[21px] leading-none text-text">{title}</h2>
+        </div>
         {description !== undefined && (
-          <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-muted">{description}</p>
+          <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-muted">{description}</p>
         )}
       </div>
       {actions !== undefined && (
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>
       )}
     </div>
   );

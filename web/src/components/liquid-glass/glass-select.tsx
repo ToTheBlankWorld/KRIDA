@@ -62,6 +62,13 @@ export type GlassSelectProps = {
   /** Which glass the control is made of: `hybrid`, the kit's own `liquid` or the milky `frosted` (see glass-surface.tsx). Default: the nearest GlassSurfaceProvider's, else `hybrid`. */
   surface?: GlassSurface
   className?: string
+  /** `sm` and `md` are the compact filter/form variants; `lg` is the kit's 48 px control. */
+  size?: 'sm' | 'md' | 'lg'
+  /** Hide the label visually while keeping it as the trigger's accessible name. */
+  hideLabel?: boolean
+  id?: string
+  describedBy?: string
+  triggerClassName?: string
 }
 
 /** Where `query` is in `text`, as UI SDK's own filter finds it: case and accents by the rules of the browser's language. */
@@ -73,7 +80,7 @@ const matched = (text: string, query: string) => {
   return ranges.length ? matchSegments(text, ranges).map((s, i) => (s.match ? s.text : <span key={i} className="opacity-60">{s.text}</span>)) : text
 }
 
-export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, search, empty = 'No results', disabled, name, tempo, surface, className = '' }: GlassSelectProps) {
+export function GlassSelect({ label, options, value, defaultValue, onValueChange, placeholder, search, empty = 'No results', disabled, name, tempo, surface, className = '', size = 'lg', hideLabel = false, id, describedBy, triggerClassName = '' }: GlassSelectProps) {
   const popup = useGlassPopup({ matchWidth: true, tempo, surface })
   const controlled = value !== undefined ? { value } : {}
   const initial = defaultValue !== undefined ? { defaultValue } : {}
@@ -141,11 +148,14 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
       disabled={disabled}
       name={name}
     >
-      <div className={`flex w-64 flex-col gap-2 ${className}`}>
-        <SelectLabel className="text-sm font-medium text-neutral-900 dark:text-white">{label}</SelectLabel>
+      <div className={`flex flex-col gap-2 ${/\bw-/.test(className) ? className : size === 'sm' ? 'w-auto' : 'w-full'} ${hideLabel ? '!gap-0' : ''}`}>
+        <SelectLabel className={hideLabel ? 'sr-only' : 'text-sm font-medium text-neutral-900 dark:text-white'}>{label}</SelectLabel>
         <SelectTrigger
+          id={id}
+          aria-describedby={describedBy}
+          data-size={size}
           data-glass-host=""
-          className="flex h-12 w-full cursor-pointer items-center justify-between rounded-full border border-black/10 bg-white/60 pr-4 pl-5 text-[15px] font-medium text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:bg-white/10 dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
+          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-black/10 bg-white/60 pr-4 pl-5 text-[15px] font-medium text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:bg-white/10 dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${size === 'sm' ? '!h-9 !w-full !min-w-[8.5rem] !rounded-full !border !border-border !bg-surface/75 !px-3.5 !text-xs !font-medium !backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_20px_-14px_rgba(0,0,0,0.5)] data-[size=sm]:!h-9' : size === 'md' ? '!h-10 !w-full !rounded-full !border !border-border !bg-surface/75 !px-4 !text-sm !font-medium !backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_20px_-14px_rgba(0,0,0,0.5)] data-[size=md]:!h-10' : 'h-12'} ${triggerClassName}`}
         >
           <GlassPopupAnchor popup={popup} />
           <SelectValue />
@@ -158,7 +168,8 @@ export function GlassSelect({ label, options, value, defaultValue, onValueChange
         data-glass-popup=""
         data-glass-skip=""
         sideOffset={12}
-        className="rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
+        style={{ pointerEvents: "auto" }}
+        className="pointer-events-auto rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900"
       >
         <GlassPopupSurface popup={popup} />
         {search ? (

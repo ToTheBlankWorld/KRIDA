@@ -10,7 +10,7 @@ import { formatDateTime } from "../../lib/format";
 import { sessionTiming } from "../../lib/session";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { GlassLinkButton } from "../ui/glass-link-button";
+import { LinkButton } from "../ui/link-button";
 import { Skeleton } from "../ui/skeleton";
 import { Card, CardHeader } from "../ui/panel";
 import { EndSessionDialog } from "./EndSessionDialog";
@@ -86,9 +86,9 @@ export function PcSessionCard({ pcId, pcName }: { pcId: string; pcName: string }
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <GlassLinkButton variant="ghost" size="sm">
+              <LinkButton variant="ghost" size="sm">
                 <Link to="/sessions">Session board</Link>
-              </GlassLinkButton>
+              </LinkButton>
               <Button variant="secondary" size="sm" onClick={() => setExtending(true)}>
                 Extend
               </Button>

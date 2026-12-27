@@ -166,9 +166,10 @@ export function StartSessionDialog({
           )}
         </Field>
 
-        <div className="krida-select-stretch">
+        <div className="krida-glass-select">
           <GlassSelect
             label="Booked length"
+            size="md"
             value={minutes === "" ? "open" : minutes}
             onValueChange={(next) => setMinutes(next === null || next === "open" ? "" : next)}
             options={DURATIONS.map((value) => ({
@@ -177,7 +178,7 @@ export function StartSessionDialog({
             }))}
             className="w-full"
           />
-          <p className="mt-1 px-1 text-xs leading-relaxed text-muted">
+          <p className="mt-1.5 px-1 text-xs leading-relaxed text-muted">
             The desk can extend an open rental at any time.
           </p>
         </div>

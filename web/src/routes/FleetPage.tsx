@@ -84,6 +84,7 @@ export function FleetPage() {
   return (
     <>
       <PageHeader
+        index="01 / Monitor"
         title="Fleet"
         description="Each gaming PC that has enrolled an agent with this server. Status is decided by the heartbeat, not by the last event alone."
       />

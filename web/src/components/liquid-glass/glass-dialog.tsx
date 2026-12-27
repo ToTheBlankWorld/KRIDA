@@ -1,47 +1,12 @@
-'use client'
-
-// GlassDialog — a pane of glass that rises over the whole page. The page dims and waits behind
-// it; the pane comes up in the middle of the screen, a little past its size, then settled, in
-// Card's glass frosted further, so what is on it reads over a page of text, and bends the page it
-// covers. Closing lets it sink back, faster than it came.
-// Inside, it is laid out as Apple's alerts are (Human Interface Guidelines, Alerts): the title and
-// the message lead, further in from the edge than the buttons; the buttons are capsules, side by
-// side and of one width, the main one trailing; three of them, or two that do not fit, stack,
-// the main one on top and Cancel at the bottom; and the pane's corners are the buttons' corners
-// grown by the space around them, so the two curves run together.
-//
-//   <GlassDialog>
-//     <GlassDialogTrigger>Rename</GlassDialogTrigger>
-//     <GlassDialogContent>
-//       <GlassDialogTitle>Rename Board</GlassDialogTitle>
-//       <GlassDialogDescription>Everyone on the team will see the new name.</GlassDialogDescription>
-//       <GlassDialogFooter>
-//         <GlassDialogClose>Cancel</GlassDialogClose>
-//         <GlassDialogClose variant="solid" onClick={save}>Save</GlassDialogClose>
-//       </GlassDialogFooter>
-//     </GlassDialogContent>
-//   </GlassDialog>
-//
-// The trigger is a GlassButton (`asChild` puts it on your own element); without one, open it
-// yourself with `open` / `onOpenChange` or a controller (`createDialogController`).
-// `inline` on the content keeps the dialog and its dim inside the positioned box around it
-// (an app preview) instead of over the page; pair it with `modal="trap-focus"`.
-// `alert` on GlassDialog makes it an alert dialog, for a question that must be answered
-// ("Delete this board?"): a press outside does not close it, the pane is narrower, and focus
-// starts on its first Close part, the least destructive answer. `createConfirm()` asks it from code:
-// `if (await ask()) remove()`, with `controller={ask.controller}` on the dialog and
-// `value="confirm"` on the Close part that agrees.
-// UI SDK owns the behaviour (the top layer, the inert page, the focus trap, Escape, the outside
-// press, ARIA); the kit's engine owns the material. Command-Period cancels, as Escape does. Needs @ui-sdk/core and @ui-sdk/react.
-// Without WebGL2 it is a plain frosted panel. COPY VERBATIM. MIT — https://github.com/bilalgursen/liquid-glass
-
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger, type AlertDialogProps } from '@ui-sdk/react/alert-dialog'
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger, type DialogProps } from '@ui-sdk/react/dialog'
-import { Children, createContext, useContext, useMemo, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
+import { Children, createContext, useContext, useEffect, useMemo, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
 
+import { announceGlass } from './engine'
 import { GlassButton, type GlassButtonProps } from './glass-button'
 import { GlassCard, type GlassCardProps } from './glass-card'
 import type { GlassOptics } from './glass-layer'
+import { usePanelDark } from './glass-surface'
 
 export { createAlertDialogController, createConfirm } from '@ui-sdk/react/alert-dialog'
 export { createDialogController } from '@ui-sdk/react/dialog'
@@ -66,7 +31,7 @@ export type GlassDialogContentProps = {
   className?: string
   /** How dark the page goes behind the dialog, 0–1 (default 0.3). `0` leaves it as it is, and so does `modal={false}`. */
   dim?: number
-  /** The pane's glass: how much tint covers the page (0–1, default 0.6: white on a light page, black on a dark one). */
+  /** The pane's glass: how much tint covers the page (0–1, default 0.6: white on a light page; on a dark one the controls' grey, 0.7). */
   tint?: number
   /** The pane's glass: how much the page is frosted, in px like CSS `blur()` (default 10.25). */
   blur?: number
@@ -88,14 +53,14 @@ const DIM = 0.3
 /**
  * The pane's own glass, tuned over a page of text, and the glass of every surface that opens
  * over the page (GlassPopup's surfaces have the same values): Card's saturation with a 60% tint
- * (white, or black on a dark page), a 10.25 px frost that lets 11% of the sharp page through
+ * (white, or the controls' own grey on a dark page: PANEL_DARK), a 10.25 px frost that lets 11% of the sharp page through
  * and is a little heavier at the rim, a bend that stays close to the edge, in the frame of a
  * frosted Card (`frame`): the light on its rim, the dark line outside it, and its corners.
  */
 const TINT = 0.6
 const BLUR = 10.25
 const PANE: GlassOptics = { frame: true, borderColor: '#000000', borderAlpha: 0, frostMix: 0.89, frostEdge: 1.15, bendDepth: 0.7, bendCurve: 12 }
-const PANE_DARK = { tintColor: '#000000', borderColor: '#ffffff', borderAlpha: 0 }
+const PANE_DARK = { borderColor: '#ffffff', borderAlpha: 0 }
 /**
  * The pane's way in and out. It only fades and grows about its own middle, so the page the glass
  * pictured behind it is the page behind it at every size. In: up from 92% on a spring
@@ -137,6 +102,8 @@ const Parts = createContext(DIALOG)
 const Modal = createContext<DialogProps['modal']>(true)
 
 export function GlassDialog(props: GlassDialogProps) {
+  // The program of its glass is ready before it opens.
+  useEffect(() => announceGlass('frame', 'bend', 'pass'), [])
   if (props.alert) {
     const { alert: _, children, ...options } = props
     return (
@@ -169,10 +136,11 @@ export function GlassDialogTrigger({ children, asChild = false, className, mater
  * 28rem wide at most (20rem for an alert); it is never a scroll box itself (the glass is drawn a little past its
  * edge), so long content scrolls in an element of its own inside (`min-h-0 overflow-y-auto`).
  */
-export function GlassDialogContent({ children, className = '', dim = DIM, tint = TINT, blur = BLUR, optics, inline = false, onKeyDown, ...rest }: GlassDialogContentProps) {
+export function GlassDialogContent({ children, className = '', dim = DIM, tint, blur = BLUR, optics, inline = false, onKeyDown, ...rest }: GlassDialogContentProps) {
   const modal = useContext(Modal)
   const parts = useContext(Parts)
   const { Backdrop: DialogBackdrop, Content: DialogContent } = parts
+  const panel = usePanelDark()
   // Yours over the pane's own; a line colour or opacity of yours draws that line inside the frame, on dark glass too.
   const glass = useMemo<GlassOptics>(() => {
     const lined = optics?.borderColor !== undefined || optics?.borderWidth !== undefined
@@ -181,9 +149,9 @@ export function GlassDialogContent({ children, className = '', dim = DIM, tint =
       ...(optics?.borderColor !== undefined ? { borderColor: optics.borderColor } : null),
       ...(optics?.borderAlpha !== undefined ? { borderAlpha: optics.borderAlpha } : null),
     })
-    return { ...PANE, ...line(0.08), ...optics, dark: { ...PANE_DARK, ...line(0.79), ...optics?.dark } }
+    return { ...PANE, ...line(0.08), ...optics, dark: { ...PANE_DARK, tintColor: panel.color, tint: tint ?? panel.tint, ...line(0.79), ...optics?.dark } }
   },
-    [optics],
+    [optics, tint, panel],
   )
   const place = inline ? 'absolute z-50' : 'fixed'
   const within = inline ? 'max-h-[calc(100%-2rem)]' : 'max-h-[calc(100dvh-2rem)]'
@@ -211,7 +179,7 @@ export function GlassDialogContent({ children, className = '', dim = DIM, tint =
         render={
           <GlassCard
             surface="liquid"
-            tint={tint}
+            tint={tint ?? TINT}
             blur={blur}
             optics={glass}
             className={`group/glass ${place} inset-0 m-auto flex h-fit ${within} ${WIDTH[parts === ALERT ? 'alert' : 'dialog']} ${PANE_LAYOUT} overflow-visible! text-[15px] outline-none ${MOTION} ${className}`}

@@ -1,8 +1,6 @@
-'use client'
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { GlassViewHandle, GlassViewSpec, GlassViewStats } from './runtime'
+import type { GlassViewHandle, GlassViewSpec } from './runtime'
 
 /**
  * Registers a canvas with the shared glass renderer. The spec is read fresh every
@@ -24,7 +22,7 @@ export function useGlassCanvas(spec: GlassViewSpec) {
     let disposed = false
     // The renderer loads lazily: it is the control's own chunk, fetched when one is on the page.
     import('./runtime')
-      .then(({ getGlassRuntime }) => getGlassRuntime())
+      .then(({ getGlassRuntime }) => getGlassRuntime(specRef.current))
       .then((runtime) => runtime.createView(canvas, () => specRef.current, (gone) => !disposed && setFailed(gone)))
       .then((view) => {
         if (disposed) view.dispose()
@@ -47,7 +45,5 @@ export function useGlassCanvas(spec: GlassViewSpec) {
   })
 
   const invalidate = useCallback(() => handle.current?.invalidate(), [])
-  /** Running totals of GPU passes for this canvas (zero until the renderer is up). */
-  const stats = useCallback((): GlassViewStats => handle.current?.stats() ?? { renders: 0, ms: 0 }, [])
-  return { canvasRef, invalidate, stats, failed }
+  return { canvasRef, invalidate, failed }
 }

@@ -1,17 +1,11 @@
 import type * as React from "react";
 import type { ReactNode } from "react";
-import { Input as GlisseInput } from "glisse";
 
 import { cn } from "cn";
 
 /**
- * KRIDA's text field, drawn by Glisse's Liquid Glass Input.
- *
- * Call sites keep the familiar `onChange(event)` shape while Glisse speaks
- * `onValueChange(value)`; the adapter hands back a value-only change object so
- * existing `event.target.value` handlers continue to work unchanged. File
- * inputs stay native (Glisse has no file control) and use the matching glass
- * surface class from index.css.
+ * KRIDA's text field: a ruled, squared native input.
+ * Keeps the call-site `onChange({ target: { value } })` shape used across the app.
  */
 export interface InputProps
   extends Omit<React.ComponentProps<"input">, "onChange" | "size"> {
@@ -28,50 +22,52 @@ function Input({
   className,
   type,
   invalid = false,
-  size,
+  size = "md",
   icon,
   trailing,
-  clearable,
+  clearable: _clearable,
   onChange,
   onValueChange,
   ...props
 }: InputProps) {
-  if (type === "file") {
-    return (
-      <input
-        type="file"
-        aria-invalid={invalid || undefined}
-        className={cn("glass-file-input", className)}
-        onChange={(event) => onChange?.({ target: { value: event.target.value } })}
-        {...props}
-      />
-    );
-  }
+  void _clearable;
+  const height = size === "sm" ? "h-8 text-xs" : size === "lg" ? "h-11 text-sm" : "h-10 text-sm";
+  const input = (
+    <input
+      type={type}
+      aria-invalid={invalid || undefined}
+      onChange={(event) => {
+        onChange?.({ target: { value: event.target.value } });
+        onValueChange?.(event.target.value);
+      }}
+      className={cn(
+        "field-shell w-full min-w-0 rounded-full border border-border bg-surface/75 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none backdrop-blur-md transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-focus/30 disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-critical",
+        height,
+        icon !== undefined && "pl-10",
+        trailing !== undefined && "pr-11",
+        className,
+      )}
+      {...props}
+    />
+  );
 
-  const value = props.value === undefined ? undefined : String(props.value);
-  const defaultValue =
-    props.defaultValue === undefined ? undefined : String(props.defaultValue);
-  const { value: _value, defaultValue: _defaultValue, ...rest } = props;
-  void _value;
-  void _defaultValue;
+  if (icon === undefined && trailing === undefined) return input;
 
   return (
-    <GlisseInput
-      {...rest}
-      value={value}
-      defaultValue={defaultValue}
-      type={type}
-      size={size}
-      icon={icon}
-      trailing={trailing}
-      clearable={clearable}
-      aria-invalid={invalid || undefined}
-      className={cn("w-full", className)}
-      onValueChange={(next: string) => {
-        onChange?.({ target: { value: next } });
-        onValueChange?.(next);
-      }}
-    />
+    <div className="relative w-full min-w-0">
+      {icon !== undefined && (
+        <span
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted [&>svg]:size-4"
+          aria-hidden="true"
+        >
+          {icon}
+        </span>
+      )}
+      {input}
+      {trailing !== undefined && (
+        <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center">{trailing}</span>
+      )}
+    </div>
   );
 }
 

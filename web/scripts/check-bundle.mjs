@@ -51,10 +51,30 @@ const KIB = 1024;
 // engine, so the measured tree is JS 626.5 KiB / entry 361.7 KiB / CSS 23.8 KiB.
 // The ceilings move 416 -> 680 JS, 244 -> 392 entry; CSS stays 28 KiB. Headroom
 // is ~8% for small follow-ups; another library-size jump needs its own decision.
+// D-095 replaces the glass layer with the "Night Broadcast" design system:
+// Glisse, Liquid Glass UI, @ui-sdk/* and their WebGL engine are removed, and
+// the new UI is built from Radix primitives, Lucide and local components.
+// Measured after the redesign: JS 255.3 KiB, CSS 15.5 KiB, entry 190.7 KiB.
+// The reviewed ceilings are reset to JS 300 KiB, CSS 22 KiB, entry 220 KiB —
+// roughly 15–18% headroom over the new measured build so presentation-only
+// follow-ups fit while another library-sized jump still needs a decision.
+// D-096 re-adopts Liquid Glass UI v4.0 at the owner's request: the 22 documented
+// components are installed verbatim from the official registry plus
+// @ui-sdk/core and @ui-sdk/react 0.1.0-beta.13, and wired into real screens.
+// Measured after D-096: JS 564.6 KiB, CSS 24.9 KiB, entry 363.3 KiB. The
+// ceilings move to 640 / 28 / 410 KiB (about 12-14% headroom); CSS returns to
+// the D-094 ceiling of 28 KiB.
+// D-097 completes the owner-directed blue restyle and universal Liquid Glass
+// pass: black/electric-blue dark and white/electric-blue light tokens, Geist
+// Variable + Geist Mono typography, the opensourceui.in ASCII Field backdrop
+// (motion/react, +~15 KiB gzip entry), and Liquid Glass material on every
+// button, switch, select, dropdown, menu, popover, toast and tab bar lens.
+// Measured after D-097: JS 562.7 KiB, CSS 25.5 KiB, entry 378.9 KiB. Budgets
+// stay at 640 / 28 / 410 KiB (JS and entry remain within the D-096 ceilings).
 const BUDGET = {
-  js: 680,
+  js: 640,
   css: 28,
-  entry: 392,
+  entry: 410,
 };
 
 if (!existsSync(DIST)) {

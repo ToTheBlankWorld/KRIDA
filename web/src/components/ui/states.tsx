@@ -1,31 +1,24 @@
 import { AlertTriangle, Inbox, Lock, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { Glass, Progress } from "glisse";
 
 import { ApiRequestError } from "../../lib/api/client";
 import { cn } from "../../lib/cn";
-import { GlassBackdrop } from "../GlassBackdrop";
 import { BrandMark } from "../Brand";
+import { AsciiFieldBackground } from "../background/AsciiFieldBackground";
 import { Button } from "./button";
 import { Skeleton } from "./skeleton";
 
-/** A centred panel used by the loading, empty and error states. */
-function Panel({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
+/** A ruled panel used by loading, empty and error states. */
+function Panel({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <Glass
+    <div
       className={cn(
-        "state-enter flex flex-col items-center justify-center gap-3 rounded-2xl px-6 py-12 text-center",
+        "state-enter flex flex-col items-center justify-center gap-3 rounded-[8px] border border-border bg-surface px-6 py-12 text-center",
         className,
       )}
     >
       {children}
-    </Glass>
+    </div>
   );
 }
 
@@ -45,7 +38,7 @@ export function LoadingState({
     >
       <div className="flex items-center justify-between gap-3">
         <Skeleton className="h-3 w-28" />
-        <span className="flex items-center gap-2 text-xs font-medium text-muted">
+        <span className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted">
           {label}
           <span className="loading-dots" aria-hidden="true">
             <span />
@@ -64,27 +57,29 @@ export function LoadingState({
   );
 }
 
-/**
- * Branded full-screen loader for the session check and lazy route chunks.
- *
- * The brand tile breathes inside a rotating ring while an indeterminate bar
- * sweeps beneath it; the label is the accessible status text.
- */
+/** Full-screen brand loader for the session check and lazy route chunks. */
 export function FullScreenLoader({ label = "Opening the console" }: { label?: string }) {
   return (
     <div
       role="status"
       className="opening-screen relative flex min-h-screen flex-col items-center justify-center gap-7 px-6 text-center text-text"
     >
-      <GlassBackdrop />
-      <Glass className="relative z-10 flex flex-col items-center gap-6 rounded-3xl px-10 py-9">
-        <span className="loader-orbit">
-          <BrandMark className="loader-brand size-14 rounded-xl" />
-        </span>
-        <div className="w-48">
-          <Progress aria-label={label} />
+      <AsciiFieldBackground
+        theme="auto"
+        accentColor="blue"
+        position="absolute"
+        quietCenter
+        quietCenterStrength={0.72}
+        opacity={0.9}
+        speed={0.7}
+        className="bg-bg"
+      />
+      <div className="relative z-10 flex flex-col items-center gap-6 rounded-[26px] border border-border-strong bg-surface/80 px-10 py-9 shadow-[0_28px_70px_-30px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+        <BrandMark className="size-14" />
+        <div className="loader-bar" aria-hidden="true">
+          <span />
         </div>
-        <p className="flex items-center gap-2 text-xs font-medium text-muted">
+        <p className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
           {label}
           <span className="loading-dots" aria-hidden="true">
             <span />
@@ -92,7 +87,7 @@ export function FullScreenLoader({ label = "Opening the console" }: { label?: st
             <span />
           </span>
         </p>
-      </Glass>
+      </div>
     </div>
   );
 }
@@ -110,9 +105,9 @@ export function EmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <Panel className="border-dashed bg-surface/60">
+    <Panel className="border-dashed">
       <span
-        className="grid size-10 place-items-center rounded-lg border border-border bg-surface-2/60 text-muted"
+        className="grid size-10 place-items-center rounded-[5px] border border-border bg-surface-2 text-muted"
         aria-hidden="true"
       >
         {icon ?? <Inbox className="size-5" />}
@@ -131,12 +126,8 @@ export function EmptyState({
 }
 
 /**
- * Shown when a query failed.
- *
- * The message is the server's own wording where the server gave one, because
- * "invalid_cursor" is more useful in a ticket than "something went wrong". A
- * `401` is not shown here: the layout has already redirected to the login
- * screen, and a second message would flash behind it.
+ * Shown when a query failed. The message is the server's own wording where the
+ * server gave one, because "invalid_cursor" is more useful in a ticket.
  */
 export function ErrorState({
   error,
@@ -154,8 +145,8 @@ export function ErrorState({
         ? error.message
         : "An unexpected error occurred.";
   return (
-    <Panel className="border-critical/35 bg-critical-soft/30">
-      <span className="grid size-10 place-items-center rounded-lg border border-critical/25 bg-critical-soft text-critical">
+    <Panel className="border-critical/40 bg-critical-soft/30">
+      <span className="grid size-10 place-items-center rounded-[5px] border border-critical/30 bg-critical-soft text-critical">
         <AlertTriangle className="size-5" aria-hidden="true" />
       </span>
       <div>
@@ -175,8 +166,8 @@ export function ErrorState({
 /** Shown when the server refused the request because of the operator's role. */
 export function PermissionDenied({ permission }: { permission: string }) {
   return (
-    <Panel className="border-dashed bg-surface/60">
-      <span className="grid size-10 place-items-center rounded-lg border border-warning/25 bg-warning-soft text-warning">
+    <Panel className="border-warning/40">
+      <span className="grid size-10 place-items-center rounded-[5px] border border-warning/30 bg-warning-soft text-warning">
         <Lock className="size-5" aria-hidden="true" />
       </span>
       <div>

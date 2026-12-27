@@ -99,7 +99,7 @@ export function GlassDropdownMenuTrigger({ children, asChild = false, className 
 }
 
 /** The list, centred on its control unless `align` says otherwise. Its children are items and separators; they arrive one after another (with `over`, together). */
-export function GlassDropdownMenuContent({ children, className = '', sideOffset, align = 'center', ...rest }: GlassDropdownMenuContentProps) {
+export function GlassDropdownMenuContent({ children, className = '', style, sideOffset, align = 'center', ...rest }: GlassDropdownMenuContentProps) {
   const popup = useContext(GlassPopupContext)
   const over = useContext(OverContext)
   const centered = over === 'center'
@@ -109,7 +109,8 @@ export function GlassDropdownMenuContent({ children, className = '', sideOffset,
       data-glass-skip=""
       sideOffset={sideOffset ?? (over ? 0 : 12)}
       align={align}
-      className={`group/glass min-w-44 rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${over && sideOffset === undefined ? (centered ? OVER_CENTER : OVER_EDGE) : ''} ${className}`}
+      style={{ pointerEvents: 'auto', ...style }}
+      className={`group/glass pointer-events-auto min-w-44 rounded-3xl p-1.5 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${over && sideOffset === undefined ? (centered ? OVER_CENTER : OVER_EDGE) : ''} ${className}`}
       {...rest}
       {...(centered ? { side: 'bottom' as const } : null)}
     >

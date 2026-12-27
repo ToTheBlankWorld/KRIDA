@@ -1,0 +1,768 @@
+{
+  "generatedAt": "2026-12-26T20:06:32.794Z",
+  "routes": [
+    {
+      "route": "login",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": []
+    },
+    {
+      "route": "overview",
+      "path": "/",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alerts",
+      "path": "/alerts",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alert-detail",
+      "path": "/alerts/018f0000-0000-7000-8000-000000001281",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "sessions",
+      "path": "/sessions",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "fleet",
+      "path": "/pcs",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "pc-detail",
+      "path": "/pcs/018f0000-0000-7000-8000-000000000258",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "inventory",
+      "path": "/inventory",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "events",
+      "path": "/events",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "audit",
+      "path": "/audit",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "settings",
+      "path": "/settings",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "administration",
+      "path": "/administration",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "not-found",
+      "path": "/this-screen-does-not-exist",
+      "theme": "dark",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "login",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": []
+    },
+    {
+      "route": "overview",
+      "path": "/",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alerts",
+      "path": "/alerts",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alert-detail",
+      "path": "/alerts/018f0000-0000-7000-8000-000000001281",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "sessions",
+      "path": "/sessions",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "fleet",
+      "path": "/pcs",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "pc-detail",
+      "path": "/pcs/018f0000-0000-7000-8000-000000000258",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "inventory",
+      "path": "/inventory",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "events",
+      "path": "/events",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "audit",
+      "path": "/audit",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "settings",
+      "path": "/settings",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "administration",
+      "path": "/administration",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "not-found",
+      "path": "/this-screen-does-not-exist",
+      "theme": "dark",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "login",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": []
+    },
+    {
+      "route": "overview",
+      "path": "/",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alerts",
+      "path": "/alerts",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alert-detail",
+      "path": "/alerts/018f0000-0000-7000-8000-000000001281",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "sessions",
+      "path": "/sessions",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "fleet",
+      "path": "/pcs",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "pc-detail",
+      "path": "/pcs/018f0000-0000-7000-8000-000000000258",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "inventory",
+      "path": "/inventory",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "events",
+      "path": "/events",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "audit",
+      "path": "/audit",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "settings",
+      "path": "/settings",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "administration",
+      "path": "/administration",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "not-found",
+      "path": "/this-screen-does-not-exist",
+      "theme": "light",
+      "viewport": "desktop",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "login",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": []
+    },
+    {
+      "route": "overview",
+      "path": "/",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alerts",
+      "path": "/alerts",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "alert-detail",
+      "path": "/alerts/018f0000-0000-7000-8000-000000001281",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "sessions",
+      "path": "/sessions",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "fleet",
+      "path": "/pcs",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "pc-detail",
+      "path": "/pcs/018f0000-0000-7000-8000-000000000258",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "inventory",
+      "path": "/inventory",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "events",
+      "path": "/events",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "audit",
+      "path": "/audit",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "settings",
+      "path": "/settings",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "administration",
+      "path": "/administration",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "route": "not-found",
+      "path": "/this-screen-does-not-exist",
+      "theme": "light",
+      "viewport": "mobile",
+      "overflow": 0,
+      "violations": [],
+      "errors": []
+    }
+  ],
+  "overlays": [
+    {
+      "overlay": "command-palette",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "mobile-navigation",
+      "theme": "dark",
+      "viewport": "mobile",
+      "violations": []
+    },
+    {
+      "overlay": "command-palette",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "mobile-navigation",
+      "theme": "light",
+      "viewport": "mobile",
+      "violations": []
+    },
+    {
+      "overlay": "acknowledge-alert-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "start-session-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "session-detail-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "end-session-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "register-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "import-csv-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "event-report-drawer",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "save-policy-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "rule-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "new-operator-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "token-reveal-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "deactivate-operator-dialog",
+      "theme": "dark",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "acknowledge-alert-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "start-session-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "session-detail-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "end-session-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "register-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "import-csv-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "event-report-drawer",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "save-policy-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "rule-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "new-operator-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "token-reveal-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    },
+    {
+      "overlay": "deactivate-operator-dialog",
+      "theme": "light",
+      "viewport": "desktop",
+      "violations": []
+    }
+  ],
+  "flows": [
+    {
+      "name": "GlassSearch quick lookup opens a real PC",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "command palette opens a real PC",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "floor quick action filters the alert queue to one PC",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "alert acknowledge then resolve with reasons",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "session start, inspect, extend, verify and end",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "inventory register, edit, reassign, unassign, retire, restore and CSV import",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "events sheet and audit date filter",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "CSV exports and import template deliver real files",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "settings policy confirmation and alert rule edit",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "administration creates an operator and token, then deactivates the operator",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "theme toggle, change password and sign out",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "GlassSearch quick lookup opens a real PC",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "command palette opens a real PC",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "floor quick action filters the alert queue to one PC",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "alert acknowledge then resolve with reasons",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "session start, inspect, extend, verify and end",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "inventory register, edit, reassign, unassign, retire, restore and CSV import",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "events sheet and audit date filter",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "CSV exports and import template deliver real files",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "settings policy confirmation and alert rule edit",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "administration creates an operator and token, then deactivates the operator",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "theme toggle, change password and sign out",
+      "theme": "light",
+      "ok": true
+    },
+    {
+      "name": "mobile: drawer navigates to alerts and closes",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "mobile: search icon opens the command palette and finds a PC",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "mobile: start and end a session on a phone",
+      "theme": "dark",
+      "ok": true
+    },
+    {
+      "name": "mobile: theme toggles on a phone and persists",
+      "theme": "dark",
+      "ok": true
+    }
+  ],
+  "errors": []
+}

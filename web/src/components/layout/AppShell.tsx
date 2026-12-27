@@ -7,6 +7,7 @@ import {
   Menu as MenuIcon,
   Monitor,
   Moon,
+  MoreHorizontal,
   Package,
   ScrollText,
   ShieldAlert,
@@ -16,60 +17,39 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { Link } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { useIsFetching, useQuery } from "@tanstack/react-query";
-import {
-  Glass,
-  Menu,
-  Progress,
-  ScrollArea,
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  TabBar,
-} from "glisse";
 
 import { api } from "../../lib/api/client";
 import type { Permission } from "../../lib/api/schemas";
-import { cn } from "../../lib/cn";
-import { formatRelative, shortId } from "../../lib/format";
+import { formatRelative } from "../../lib/format";
 import { useAuth } from "../../app/auth";
 import { queryKeys } from "../../app/query";
 import { useTheme } from "../../app/theme";
 import { useLive } from "../../app/live";
-import { BrandMark } from "../Brand";
-import { GlassBackdrop } from "../GlassBackdrop";
+import { BrandLockup } from "../Brand";
+import { GlassBadge } from "../liquid-glass/glass-badge";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from "../liquid-glass/glass-dropdown-menu";
+import { GlassLayer } from "../liquid-glass/glass-layer";
+import { GlassLens } from "../liquid-glass/glass-lens";
 import { ChangePasswordDialog } from "../administration/ChangePasswordDialog";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip } from "../ui/app-tooltip";
-
-// Heavy Liquid Glass surfaces in the shell are loaded on demand so the WebGL
-// engine and web-transition code do not sit in the first-load entry chunk.
-const GlobalSearch = lazy(() =>
-  import("../search/GlobalSearch").then((module) => ({ default: module.GlobalSearch })),
-);
-const VenueServerCard = lazy(() =>
-  import("./VenueServerCard").then((module) => ({ default: module.VenueServerCard })),
-);
+import { GlobalSearch } from "../search/GlobalSearch";
+import { VenueServerCard } from "./VenueServerCard";
 
 interface NavEntry {
   to: string;
   label: string;
   icon: typeof LayoutDashboard;
-  /** The entry is shown when the operator holds at least one of these. */
   permissions: readonly Permission[];
   end?: boolean;
 }
@@ -83,13 +63,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Monitor",
     entries: [
-      {
-        to: "/",
-        label: "Overview",
-        icon: LayoutDashboard,
-        permissions: ["view_fleet"],
-        end: true,
-      },
+      { to: "/", label: "Overview", icon: LayoutDashboard, permissions: ["view_fleet"], end: true },
       { to: "/alerts", label: "Alerts", icon: ShieldAlert, permissions: ["view_fleet"] },
       { to: "/sessions", label: "Sessions", icon: Timer, permissions: ["view_fleet"] },
       { to: "/pcs", label: "Fleet", icon: Monitor, permissions: ["view_fleet"] },
@@ -106,12 +80,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Configure",
     entries: [
-      {
-        to: "/settings",
-        label: "Settings",
-        icon: SlidersHorizontal,
-        permissions: ["view_fleet"],
-      },
+      { to: "/settings", label: "Settings", icon: SlidersHorizontal, permissions: ["view_fleet"] },
       {
         to: "/administration",
         label: "Administration",
@@ -140,9 +109,7 @@ export function breadcrumbs(pathname: string): string[] {
   return parts.map((part) => {
     const known = CRUMB_LABELS[part];
     if (known !== undefined) return known;
-    // A UUID is shown by its first block; a full identifier pushes the crumb
-    // past the width of the bar and identifies nothing more usefully.
-    return /^[0-9a-f-]{20,}$/i.test(part) ? `#${shortId(part)}` : part;
+    return /^[0-9a-f-]{20,}$/i.test(part) ? `#${part.slice(0, 8)}` : part;
   });
 }
 
@@ -159,11 +126,7 @@ function entryIsActive(pathname: string, entry: NavEntry): boolean {
   return pathname === entry.to || pathname.startsWith(`${entry.to}/`);
 }
 
-/**
- * The desk clock, isolated so its once-per-second tick re-renders one small
- * element instead of the whole shell. It shows the browser's local venue time;
- * the server remains the authority for every stored timestamp.
- */
+/** The desk clock, isolated so its once-per-second tick re-renders one element. */
 function VenueClock() {
   const [now, setNow] = useState(() => new Date());
 
@@ -183,7 +146,7 @@ function VenueClock() {
     <time
       dateTime={now.toISOString()}
       aria-label={`Venue time ${time}`}
-      className="numeric hidden items-center gap-1.5 rounded-full border border-border/60 bg-surface/50 px-3 py-1.5 text-[11px] font-medium text-text backdrop-blur-xl xl:inline-flex"
+      className="numeric hidden items-center gap-1.5 border-l border-border pl-3 font-mono text-[11px] font-medium tracking-[0.04em] text-muted xl:inline-flex"
     >
       <Clock3 className="size-3.5 text-accent" aria-hidden="true" />
       {time}
@@ -191,7 +154,7 @@ function VenueClock() {
   );
 }
 
-/** The glass sidebar panel shared by the desktop layout and the mobile drawer. */
+/** Solid navigation rail shared by the desktop sidebar and the mobile drawer. */
 function SidebarPanel({
   groups,
   pathname,
@@ -199,7 +162,8 @@ function SidebarPanel({
   serverHealthy,
   version,
   protocol,
-  desktop = false,
+  onClose,
+  closeRef,
 }: {
   groups: NavGroup[];
   pathname: string;
@@ -207,84 +171,94 @@ function SidebarPanel({
   serverHealthy: boolean;
   version: string | undefined;
   protocol: number | undefined;
-  desktop?: boolean;
+  onClose?: () => void;
+  closeRef?: RefObject<HTMLButtonElement | null>;
 }) {
+  const activeTo =
+    groups.flatMap((group) => group.entries).find((entry) => entryIsActive(pathname, entry))
+      ?.to ?? null;
+
   return (
-    <Sidebar
-      collapsible="none"
-      className={cn("h-full", desktop && "krida-desktop-sidebar")}
-    >
-      <SidebarHeader>
-        <div className="flex items-center gap-3 px-2 pb-1 pt-1">
-          <BrandMark className="size-10" />
-          <div className="min-w-0 flex-1">
-            <span className="type-title block text-[19px] leading-none text-text">KRIDA</span>
-            <span className="mt-1.5 block text-[11px] font-medium leading-none text-muted">
-              Venue operations
-            </span>
-          </div>
-        </div>
-      </SidebarHeader>
-
-      <SidebarContent>
-        <ScrollArea className="min-h-0 flex-1">
-          <nav aria-label="Main">
-            {groups.map((group) => (
-              <SidebarGroup key={group.label}>
-                <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {group.entries.map((entry) => {
-                      const Icon = entry.icon;
-                      return (
-                        <SidebarMenuItem key={entry.to}>
-                          <SidebarMenuButton
-                            isActive={entryIsActive(pathname, entry)}
-                            render={
-                              <Link
-                                to={entry.to}
-                                onClick={onNavigate}
-                                aria-current={
-                                  entryIsActive(pathname, entry) ? "page" : undefined
-                                }
-                              />
-                            }
-                          >
-                            <Icon className="size-4 shrink-0" aria-hidden="true" />
-                            <span>{entry.label}</span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      );
-                    })}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </SidebarGroup>
-            ))}
-          </nav>
-        </ScrollArea>
-      </SidebarContent>
-
-      <SidebarFooter>
-        <Suspense
-          fallback={
-            <div
-              className="mx-2 mb-2 h-[86px] rounded-2xl border border-border/40 bg-surface/30"
-              aria-hidden="true"
-            />
-          }
+    <>
+      <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+        <Link
+          to="/"
+          onClick={onNavigate}
+          className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          <VenueServerCard
-            serverHealthy={serverHealthy}
-            version={version}
-            protocol={protocol}
-          />
-        </Suspense>
-      </SidebarFooter>
-    </Sidebar>
+          <BrandLockup />
+          <span className="sr-only">— Overview</span>
+        </Link>
+        {onClose !== undefined && (
+          <Button ref={closeRef} variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close navigation">
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4">
+        <nav
+          aria-label="Main"
+          data-glass-host=""
+          className="shell-nav flex flex-col gap-3"
+        >
+          {/* The rail is a vertical glass tab bar: the track is glass and the
+              selection travels as a liquid lens between entries. */}
+          <GlassLayer surface="hybrid" tint={0.3} swell={false} pull={false} />
+          <GlassLens value={activeTo} orientation="vertical" surface="hybrid" />
+          {groups.map((group, groupIndex) => (
+            <div key={group.label}>
+              <p className="mb-1.5 flex items-center gap-2 px-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
+                <span className="text-muted">0{groupIndex + 1}</span>
+                {group.label}
+                <span className="ml-1 h-px flex-1 bg-border" aria-hidden="true" />
+              </p>
+              <div className="flex flex-col gap-0.5">
+                {group.entries.map((entry, entryIndex) => {
+                  const Icon = entry.icon;
+                  const active = entryIsActive(pathname, entry);
+                  return (
+                    <Link
+                      key={entry.to}
+                      to={entry.to}
+                      onClick={onNavigate}
+                      aria-current={active ? "page" : undefined}
+                      data-glass-option=""
+                      className="shell-nav-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    >
+                      {active && (
+                        <span
+                          data-glass-highlight=""
+                          aria-hidden="true"
+                          className="shell-nav-highlight"
+                        />
+                      )}
+                      <Icon className="relative z-10 size-4 shrink-0" aria-hidden="true" />
+                      <span className="relative z-10">{entry.label}</span>
+                      <span className="shell-nav-index relative z-10" aria-hidden="true">
+                        0{groupIndex + 1}.{entryIndex + 1}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      <div className="shrink-0 border-t border-border p-3">
+        <VenueServerCard
+          serverHealthy={serverHealthy}
+          version={version}
+          protocol={protocol}
+        />
+      </div>
+    </>
   );
 }
 
-/** The application frame: glass sidebar, top bar and the routed screen. */
+/** The application frame: solid control rail, utility band and routed screen. */
 export function AppShell({ children }: { children: ReactNode }) {
   const { session, can, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -305,9 +279,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     retry: false,
   });
 
-  // A navigation on a phone should leave the drawer closed behind it.
-  const closeOnNavigate = () => setMenuOpen(false);
-
   const dismissDrawer = () => {
     setMenuOpen(false);
     menuButton.current?.focus();
@@ -315,8 +286,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!menuOpen) return;
-    // Move focus into the modal drawer and keep Tab inside it; the page behind
-    // the overlay is inert to pointer input and should be inert to Tab too.
     drawerClose.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -349,6 +318,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [menuOpen]);
 
   const crumbs = breadcrumbs(location.pathname);
+  const parentGroup = NAV_GROUPS.find((group) =>
+    group.entries.some((entry) => entryIsActive(location.pathname, entry)),
+  )?.label;
+  const trail =
+    crumbs.length === 1 && crumbs[0] === "Overview"
+      ? ["Monitor", "Overview"]
+      : [parentGroup ?? "Venue", ...crumbs];
   const live = LIVE_COPY[liveState];
   const groups = useMemo(
     () =>
@@ -371,120 +347,109 @@ export function AppShell({ children }: { children: ReactNode }) {
     primaryEntries.find((entry) => entryIsActive(location.pathname, entry))?.to ?? null;
 
   const themeLabel = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  const liveBadgeClass =
+    live.tone === "success"
+      ? "border border-success/40 bg-success-soft text-success"
+      : live.tone === "warning"
+        ? "border border-warning/40 bg-warning-soft text-warning"
+        : live.tone === "info"
+          ? "border border-info/40 bg-info-soft text-info"
+          : "border border-border-strong bg-surface-2 text-muted";
+  const liveLabel =
+    lastMessageAt === null
+      ? `Live channel: ${live.label.toLowerCase()}`
+      : `${live.label}. Last update ${formatRelative(lastMessageAt.toISOString())}${
+          reconnects > 0 ? `, ${reconnects} reconnects` : ""
+        }`;
 
   return (
-    <div className="relative isolate min-h-screen text-text">
-      <GlassBackdrop />
+    <div className="relative min-h-screen bg-bg text-text">
       <div className="top-progress" data-active={fetching > 0} aria-hidden="true">
-        {fetching > 0 && <Progress aria-label="Refreshing data" aria-hidden="true" />}
+        {fetching > 0 && <span />}
       </div>
       <a
         href="#main"
-        className="sr-only rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60]"
+        className="sr-only rounded-[4px] bg-accent px-3 py-2 text-sm font-semibold text-accent-text focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100]"
       >
         Skip to content
       </a>
 
-      <SidebarProvider
-        breakpoint={0}
-        shortcut={false}
-        defaultOpen
-        className="krida-shell relative z-10 min-h-screen"
-      >
+      {/* Desktop rail */}
+      <aside className="shell-sidebar fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col lg:flex">
         <SidebarPanel
-          desktop
           groups={groups}
           pathname={location.pathname}
           serverHealthy={serverHealthy}
           version={version}
           protocol={protocol}
         />
+      </aside>
 
-        {/* Mobile drawer: the same sidebar, presented as a modal dialog so
-            focus is trapped and Escape closes it. */}
-        {menuOpen && (
-          <div className="fixed inset-0 z-40 md:hidden">
-            <button
-              type="button"
-              tabIndex={-1}
-              className="drawer-overlay absolute inset-0 bg-black/65 backdrop-blur-[2px]"
-              aria-label="Close navigation"
-              onClick={dismissDrawer}
+      {/* Mobile navigation drawer */}
+      {menuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button
+            type="button"
+            tabIndex={-1}
+            className="drawer-overlay absolute inset-0"
+            aria-label="Close navigation"
+            onClick={dismissDrawer}
+          />
+          <div
+            ref={drawer}
+            id="mobile-navigation"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation"
+            className="drawer-panel absolute inset-y-0 left-0 flex w-[min(86vw,324px)] flex-col"
+          >
+            <SidebarPanel
+              groups={groups}
+              pathname={location.pathname}
+              onNavigate={() => setMenuOpen(false)}
+              onClose={dismissDrawer}
+              closeRef={drawerClose}
+              serverHealthy={serverHealthy}
+              version={version}
+              protocol={protocol}
             />
-            <Glass
-              ref={drawer}
-              id="mobile-navigation"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Navigation"
-              className="krida-mobile-drawer drawer-panel overflow-hidden rounded-r-2xl border-r border-border/60"
-            >
-              <div className="absolute right-2 top-3 z-20">
-                <Button
-                  ref={drawerClose}
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={dismissDrawer}
-                  aria-label="Close navigation"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
-              <SidebarProvider
-                breakpoint={0}
-                shortcut={false}
-                defaultOpen
-                className="h-full min-h-0"
-              >
-                <SidebarPanel
-                  groups={groups}
-                  pathname={location.pathname}
-                  onNavigate={closeOnNavigate}
-                  serverHealthy={serverHealthy}
-                  version={version}
-                  protocol={protocol}
-                />
-              </SidebarProvider>
-            </Glass>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Glisse renders SidebarInset as <main>; the routed screen below is a
-            plain div carrying the skip-link target so there is one main landmark. */}
-        <SidebarInset className="krida-inset min-w-0">
-          <header className="shell-topbar sticky top-0 z-20 border-b border-border/50 bg-bg/55 backdrop-blur-2xl">
-            <div className="flex h-14 items-center gap-3 px-4 lg:px-10">
-              {/* The hidden wrapper is plain DOM: Tailwind's `md:hidden` utility
-                  loses to Glisse's unlayered `.lg-button { display: flex }`. */}
-              <div className="md:hidden">
-                <Button
-                  ref={menuButton}
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => setMenuOpen(true)}
-                  aria-label="Open navigation"
-                  aria-expanded={menuOpen}
-                  aria-controls="mobile-navigation"
-                >
-                  <MenuIcon className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
+      <div className="flex min-h-screen min-w-0 flex-col lg:pl-[248px]">
+        <header className="shell-topbar sticky top-0 z-20">
+          <div className="flex h-16 items-center gap-2 px-3 sm:gap-3 sm:px-5 lg:px-8">
+            <Button
+              ref={menuButton}
+              variant="ghost"
+              size="icon"
+              className="lg:hidden"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open navigation"
+              aria-expanded={menuOpen}
+              aria-controls="mobile-navigation"
+            >
+              <MenuIcon className="size-5" aria-hidden="true" />
+            </Button>
 
+            <div className="hidden min-w-0 flex-1 items-center sm:flex">
               <nav aria-label="Breadcrumb" className="min-w-0">
-                <ol className="flex items-center gap-2 text-[12.5px] text-muted">
-                  {crumbs.map((crumb, index) => (
-                    <li key={`${crumb}-${index}`} className="flex items-center gap-2">
+                <ol className="flex min-w-0 items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  {trail.map((crumb, index) => (
+                    <li key={`${crumb}-${index}`} className="flex min-w-0 items-center gap-2">
                       {index > 0 && (
                         <span aria-hidden="true" className="text-border-strong">
                           /
                         </span>
                       )}
                       <span
-                        className={cn(
-                          "truncate",
-                          index === crumbs.length - 1 && "font-semibold text-text",
-                        )}
-                        aria-current={index === crumbs.length - 1 ? "page" : undefined}
+                        className={
+                          index === trail.length - 1
+                            ? "whitespace-nowrap text-text"
+                            : "whitespace-nowrap"
+                        }
+                        aria-current={index === trail.length - 1 ? "page" : undefined}
                       >
                         {crumb}
                       </span>
@@ -492,109 +457,163 @@ export function AppShell({ children }: { children: ReactNode }) {
                   ))}
                 </ol>
               </nav>
-
-              <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
-                <div className="hidden lg:block">
-                  <Suspense fallback={null}>
-                    <GlobalSearch />
-                  </Suspense>
-                </div>
-
-                <VenueClock />
-
-                <Tooltip
-                  label={
-                    lastMessageAt === null
-                      ? `Live channel: ${live.label.toLowerCase()}`
-                      : `${live.label}. Last update ${formatRelative(lastMessageAt.toISOString())}${
-                          reconnects > 0 ? `, ${reconnects} reconnects` : ""
-                        }`
-                  }
-                >
-                  <span tabIndex={0} className="inline-flex rounded-full">
-                    <Badge tone={live.tone} dot>
-                      {live.label}
-                    </Badge>
-                  </span>
-                </Tooltip>
-
-                <Tooltip label={themeLabel}>
-                  <Button
-                    variant="secondary"
-                    size="icon-sm"
-                    onClick={toggleTheme}
-                    aria-label={themeLabel}
-                  >
-                    {theme === "dark" ? (
-                      <Sun className="size-4" aria-hidden="true" />
-                    ) : (
-                      <Moon className="size-4" aria-hidden="true" />
-                    )}
-                  </Button>
-                </Tooltip>
-
-                {session !== null && (
-                  <Menu
-                    aria-label="Account menu"
-                    icon={
-                      <span className="brand-tile grid size-6 place-items-center rounded-full text-[11px] font-bold">
-                        {session.user.display_name.slice(0, 1)}
-                      </span>
-                    }
-                    items={[
-                      {
-                        label: `${session.user.display_name} - ${session.user.role}`,
-                        disabled: true,
-                      },
-                      "separator",
-                      {
-                        label: "Change password",
-                        icon: <KeyRound className="size-3.5" aria-hidden="true" />,
-                        onSelect: () => setPasswordOpen(true),
-                      },
-                      {
-                        label: "Sign out",
-                        icon: <LogOut className="size-3.5" aria-hidden="true" />,
-                        destructive: true,
-                        onSelect: () => {
-                          void logout().then(() => navigate("/login", { replace: true }));
-                        },
-                      },
-                    ]}
-                  />
-                )}
-              </div>
             </div>
-          </header>
+            <div className="min-w-0 flex-1 sm:hidden">
+              <span className="type-display block truncate text-[21px] leading-none text-text">
+                {crumbs[crumbs.length - 1]}
+              </span>
+            </div>
 
-          <div
-            id="main"
-            tabIndex={-1}
-            className="relative mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 outline-none lg:px-10 lg:py-8"
-          >
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <GlobalSearch />
+
+              <VenueClock />
+
+              <Tooltip label={liveLabel}>
+                <span tabIndex={0} className="inline-flex rounded-full">
+                  <GlassBadge
+                    dotColor="currentColor"
+                    speed={0}
+                    className={`krida-live-badge inline-flex h-8 w-[42px] items-center justify-center rounded-full font-mono text-[10px] font-semibold uppercase tracking-[0.07em] ${liveBadgeClass}`}
+                  >
+                    {live.label}
+                  </GlassBadge>
+                </span>
+              </Tooltip>
+
+              <Tooltip label={themeLabel}>
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={(event) => {
+                    const box = event.currentTarget.getBoundingClientRect();
+                    toggleTheme({
+                      x: box.left + box.width / 2,
+                      y: box.top + box.height / 2,
+                    });
+                  }}
+                  aria-label={themeLabel}
+                  className="size-9 lg:size-10"
+                >
+                  {theme === "dark" ? (
+                    <Sun className="theme-toggle-icon size-4" aria-hidden="true" />
+                  ) : (
+                    <Moon className="theme-toggle-icon size-4" aria-hidden="true" />
+                  )}
+                </Button>
+              </Tooltip>
+
+              {session !== null && (
+                <GlassDropdownMenu>
+                  <GlassDropdownMenuTrigger
+                    aria-label={`Account menu — ${session.user.display_name}`}
+                    className="!size-9 !px-0 !text-[17px] !font-bold !leading-none lg:!size-10"
+                  >
+                    {session.user.display_name.slice(0, 1).toUpperCase()}
+                  </GlassDropdownMenuTrigger>
+                  <GlassDropdownMenuContent align="end" className="w-64">
+                    <div
+                      data-glass-item=""
+                      className="truncate px-3.5 pb-1.5 pt-2"
+                    >
+                      <span className="block truncate text-[13px] font-semibold">
+                        {session.user.display_name}
+                      </span>
+                      <span className="mt-0.5 block truncate font-mono text-[10px] uppercase tracking-[0.1em] opacity-60">
+                        {session.user.role} · {session.user.email}
+                      </span>
+                    </div>
+                    <GlassDropdownMenuSeparator />
+                    <GlassDropdownMenuItem onSelect={() => setPasswordOpen(true)}>
+                      <KeyRound className="size-4" aria-hidden="true" />
+                      Change password
+                    </GlassDropdownMenuItem>
+                    <GlassDropdownMenuItem
+                      destructive
+                      onSelect={() => {
+                        void logout().then(() => navigate("/login", { replace: true }));
+                      }}
+                    >
+                      <LogOut className="size-4" aria-hidden="true" />
+                      Sign out
+                    </GlassDropdownMenuItem>
+                  </GlassDropdownMenuContent>
+                </GlassDropdownMenu>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main id="main" tabIndex={-1} className="shell-main min-w-0 flex-1 outline-none">
+          <div className="mx-auto w-full max-w-[1480px] px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
             <div key={location.pathname} className="page-enter">
               {children}
             </div>
           </div>
+        </main>
+      </div>
 
-          {/* Phone-first primary navigation: a floating glass tab bar. */}
-          <div className="krida-mobile-tabbar">
-            <TabBar
-              aria-label="Primary"
-              value={activeTab}
-              onValueChange={(next) => navigate(next)}
-              items={primaryEntries.map((entry) => {
-                const Icon = entry.icon;
-                return {
-                  value: entry.to,
-                  label: entry.label,
-                  icon: <Icon className="size-4" aria-hidden="true" />,
-                };
-              })}
-            />
-          </div>
-        </SidebarInset>
-      </SidebarProvider>
+      {/* Mobile / tablet primary dock: a floating Liquid Glass tab bar. The
+          same DOM also carries the role=tablist contract on desktop so keyboard
+          and test semantics never depend on CSS. */}
+      <nav className="mobile-dock" aria-label="Primary mobile">
+        <div
+          role="tablist"
+          aria-label="Primary"
+          data-glass-host=""
+          className="mobile-dock-track"
+        >
+          <GlassLayer surface="hybrid" tint={0.3} swell={false} pull={false} />
+          <GlassLens
+            value={menuOpen ? "more" : activeTab}
+            orientation="horizontal"
+            surface="hybrid"
+          />
+          {primaryEntries.map((entry) => {
+            const Icon = entry.icon;
+            const selected = activeTab === entry.to;
+            return (
+              <button
+                key={entry.to}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => navigate(entry.to)}
+                className="mobile-dock-tab focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+              >
+                {selected && (
+                  <span
+                    data-glass-highlight=""
+                    aria-hidden="true"
+                    className="mobile-dock-highlight"
+                  />
+                )}
+                <Icon className="relative z-10 size-[18px]" aria-hidden="true" />
+                <span className="relative z-10">{entry.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={menuOpen}
+            tabIndex={menuOpen ? 0 : -1}
+            onClick={() => setMenuOpen(true)}
+            className="mobile-dock-tab focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+          >
+            {menuOpen && (
+              <span
+                data-glass-highlight=""
+                aria-hidden="true"
+                className="mobile-dock-highlight"
+              />
+            )}
+            <MoreHorizontal className="relative z-10 size-[18px]" aria-hidden="true" />
+            <span className="relative z-10">More</span>
+          </button>
+        </div>
+      </nav>
 
       {passwordOpen && (
         <ChangePasswordDialog

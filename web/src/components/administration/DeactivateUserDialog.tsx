@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Dialog as GlisseDialog } from "glisse";
 import { useState } from "react";
 
 import { queryKeys } from "../../app/query";
@@ -7,6 +6,7 @@ import { api, ApiRequestError } from "../../lib/api/client";
 import type { UserSummary } from "../../lib/api/schemas";
 import { toast } from "../../lib/toast";
 import { Button } from "../ui/button";
+import { Dialog } from "../ui/app-dialog";
 
 /**
  * Confirms deactivating an operator.
@@ -42,15 +42,14 @@ export function DeactivateUserDialog({
   });
 
   return (
-    <GlisseDialog
+    <Dialog
       open
-      dismissible={!deactivate.isPending}
       onOpenChange={(open) => {
         if (!deactivate.isPending) onOpenChange(open);
       }}
       title="Deactivate operator"
       description={`${user.display_name} (${user.email})`}
-      actions={
+      footer={
         <>
           <Button
             variant="secondary"
@@ -63,6 +62,7 @@ export function DeactivateUserDialog({
           <Button
             variant="danger"
             size="sm"
+            loading={deactivate.isPending}
             onClick={() => {
               setError(null);
               deactivate.mutate();
@@ -74,7 +74,7 @@ export function DeactivateUserDialog({
         </>
       }
     >
-      <p className="text-sm leading-relaxed text-text">
+      <p className="text-[13px] leading-relaxed text-text">
         This signs the operator out on every device immediately. The account stays in the list and
         its email address cannot be used for a new account.
       </p>
@@ -83,6 +83,6 @@ export function DeactivateUserDialog({
           {error}
         </p>
       )}
-    </GlisseDialog>
+    </Dialog>
   );
 }

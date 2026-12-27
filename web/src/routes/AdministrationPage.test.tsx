@@ -125,7 +125,8 @@ describe("administration page", () => {
     const dialog = await screen.findByRole("dialog", { name: "New operator" });
     await user.type(within(dialog).getByLabelText("Display name"), "New Person");
     await user.type(within(dialog).getByLabelText("Email"), "New@Venue.local");
-    await user.selectOptions(within(dialog).getByLabelText("Role"), "manager");
+    await user.click(within(dialog).getByRole("combobox", { name: "Role" }));
+    await user.click(await screen.findByRole("option", { name: "Manager" }));
     await user.type(within(dialog).getByLabelText("Initial password"), "a-long-initial-password");
     await user.click(within(dialog).getByRole("button", { name: "Create operator" }));
 

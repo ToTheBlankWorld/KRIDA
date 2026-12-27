@@ -1,4 +1,4 @@
-import { Modal as GlisseModal } from "glisse";
+import { X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -6,25 +6,20 @@ import {
   useInsertionEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
+
+import { cn } from "../../lib/cn";
+import { Button } from "./button";
 
 /**
- * KRIDA's dialog, drawn by Glisse's Liquid Glass Modal.
+ * KRIDA's controlled dialog, built on Radix Dialog.
  *
- * A native modal `<dialog>` in the top layer: the browser supplies focus
- * containment, inertness of the page behind and Escape handling. This wrapper
- * keeps two console behaviours on top:
- *
- * - the opener is captured before the modal takes focus and focused again when
- *   the dialog closes or unmounts, so a closed dialog never drops focus onto
- *   `<body>`;
- * - the optional description is wired to `aria-describedby` so a screen reader
- *   announces what the decision is about, not only its title.
- *
- * `trigger` keeps working for uncontrolled dialogs; controlled dialogs pass
- * `open` / `onOpenChange` and render only while open.
+ * Radix supplies the focus trap, inert background and Escape handling. On top
+ * of that this wrapper captures the opener before opening and restores focus to
+ * it after close, so a dialog mounted from state (with no Radix Trigger) never
+ * drops focus onto `<body>`.
  */
 export function Dialog({
   open,
@@ -48,7 +43,6 @@ export function Dialog({
   const controlled = open !== undefined;
   const [uncontrolled, setUncontrolled] = useState(false);
   const isOpen = controlled ? open : uncontrolled;
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   const descriptionId = useId();
@@ -69,56 +63,54 @@ export function Dialog({
 
   useEffect(() => () => restoreFocus(), [restoreFocus]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null || !isOpen) return;
-    if (description !== undefined) dialog.setAttribute("aria-describedby", descriptionId);
-    else dialog.removeAttribute("aria-describedby");
-  }, [description, descriptionId, isOpen]);
-
   const handleOpenChange = useCallback(
     (next: boolean) => {
       if (!controlled) setUncontrolled(next);
       onOpenChange?.(next);
-      if (!next) {
-        // Defer one task so the close has applied before focus moves back.
-        window.setTimeout(restoreFocus, 0);
-      }
+      if (!next) window.setTimeout(restoreFocus, 0);
     },
     [controlled, onOpenChange, restoreFocus],
   );
 
-  const widthStyle = {
-    "--lg-dialog-width": size === "lg" ? "44rem" : "30rem",
-  } as CSSProperties;
-
   return (
-    <>
+    <DialogPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
       {trigger !== undefined && (
-        <span
-          className="contents"
-          onClick={(event) => {
-            if (!event.defaultPrevented) handleOpenChange(true);
-          }}
-        >
-          {trigger}
-        </span>
+        <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
       )}
-      <GlisseModal
-        ref={dialogRef}
-        open={isOpen}
-        onOpenChange={handleOpenChange}
-        title={title}
-        footer={footer}
-        style={widthStyle}
-      >
-        {description !== undefined && (
-          <p id={descriptionId} className="mb-3 text-xs leading-relaxed text-muted">
-            {description}
-          </p>
-        )}
-        {children}
-      </GlisseModal>
-    </>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-[70]" />
+        <DialogPrimitive.Content
+          aria-describedby={description === undefined ? undefined : descriptionId}
+          className={cn(
+            "dialog-panel dialog-content fixed left-1/2 top-1/2 z-[80] flex max-h-[88vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden text-sm text-text outline-none focus:outline-none",
+            size === "lg" ? "max-w-[44rem]" : "max-w-[30rem]",
+          )}
+        >
+          <div className="krida-dialog-head">
+            <span className="mt-0.5 h-8 w-1.5 shrink-0 bg-highlight" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <DialogPrimitive.Title className="type-title text-[27px] leading-none text-text">
+                {title}
+              </DialogPrimitive.Title>
+              {description !== undefined && (
+                <DialogPrimitive.Description
+                  id={descriptionId}
+                  className="mt-2 text-xs leading-relaxed text-muted"
+                >
+                  {description}
+                </DialogPrimitive.Description>
+              )}
+            </div>
+            <DialogPrimitive.Close asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Close" className="-mr-1 -mt-1">
+                <X className="size-4" aria-hidden="true" />
+              </Button>
+            </DialogPrimitive.Close>
+          </div>
+          <div className="krida-dialog-body min-h-0 flex-1 overflow-y-auto">{children}</div>
+          {footer !== undefined && <div className="krida-dialog-foot">{footer}</div>}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

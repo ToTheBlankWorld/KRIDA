@@ -1,46 +1,8 @@
-'use client'
-
-// GlassTabBar — a floating tab bar: a capsule of glass with the main sections of an
-// app on it, an icon over a word each.
-//
-//   const [tab, setTab] = useState('home')
-//   <GlassTabBar
-//     aria-label="Sections"
-//     value={tab}
-//     onValueChange={setTab}
-//     items={[
-//       { value: 'home', label: 'Home', icon: <HomeIcon /> },
-//       { value: 'search', label: 'Search', icon: <SearchIcon /> },
-//     ]}
-//   >
-//     <GlassTabBarPanel value="home">…</GlassTabBarPanel>
-//     <GlassTabBarPanel value="search">…</GlassTabBarPanel>
-//   </GlassTabBar>
-//
-// Press a tab and the selection comes to it and lifts into a lens; drag, and the lens follows,
-// longer and thinner the faster it goes. The bar swells under the press, and dragged past either
-// end it stretches after the pointer and springs back when let go. The motion is moerat's Liquid
-// Glass's, in `glass-tab-bar-motion.ts`, and so is the way the lens bends (`tabLens` in the engine's
-// shader); the bar's glass, its light, rim and shadow, is this kit's.
-//
-// Two glasses: the bar is a GlassLayer, a surface that holds still but for that stretch, and the
-// lens a view of its own over it. It bends two pictures, each its own way: the page with the bar as
-// it was drawn on that very frame, and the tabs in the selected colour. Both are moved on the engine's frame.
-//
-// The lens has two glasses, `lens`: `frosted`, lit from above to go with a frosted bar, with a fine
-// line and a soft shadow round it, and `liquid`, the kit's own clear glass with its bright rim.
-// A bar of `hybrid` or `frosted` lifts the first, a `liquid` one the second, unless you say.
-//
-// Behaviour comes from UI SDK's Tabs: one tab stop, the arrow keys, Home and End, and each tab
-// tied to its panel. Needs @ui-sdk/core and @ui-sdk/react. Without WebGL2 or with reduced motion
-// the pill simply moves to the chosen tab. Colours: `--tab-bar-accent` is the chosen tab's.
-// COPY VERBATIM. MIT.
-
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
 import { useEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
 import { drawAround, drawDom } from './dom-snapshot'
-import { getGlassEngine, rgbCss, surfaceColorOf, type GlassView, type Rgb } from './engine'
+import { getGlassEngine, rgbCss, settled, surfaceColorOf, type GlassView, type Rgb } from './engine'
 import { GlassLayer, stretchGlass, type GlassOptics } from './glass-layer'
 import { paintOptions } from './glass-lens'
 import { DEFAULT_SURFACE, faceOf, useGlassSurface, type GlassSurface } from './glass-surface'
@@ -130,7 +92,8 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
 
     // What the lens shows: the page behind the bar and the tabs, each pictured once a press.
     const page = { canvas: document.createElement('canvas'), stale: true }
-    const labels = { canvas: document.createElement('canvas'), stale: true }
+    /** (`shown`: they have been handed to the engine since they were taken.) */
+    const labels = { canvas: document.createElement('canvas'), stale: true, shown: false }
     let surface: Rgb = [1, 1, 1]
     let pillColor = ''
     const dprNow = () => Math.min(window.devicePixelRatio || 1, 2)
@@ -168,16 +131,15 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
       })
     }
     const takeLabels = () => {
-      labels.stale = false
+      labels.stale = labels.shown = false
       const st = getComputedStyle(pill)
       const accent = st.color
       pillColor = st.backgroundColor
       const lc = fit(labels.canvas, size.w, size.h)
-      const none = document.createElement('canvas').getContext('2d')!
       // The tabs are read as they are laid out, not as the bar is stretched on this frame.
       const { translate, scale } = host.style
       host.style.translate = host.style.scale = ''
-      paintOptions(lc, none, host, accent, () => accent, () => {
+      paintOptions(lc, null, host, accent, () => accent, () => {
         labels.stale = true
         again()
       })
@@ -282,7 +244,7 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
           surface,
           edgeClear: 0,
           refraction: {
-            paint: (back, front) => {
+            paint: (back, front, kept) => {
               if (page.stale || liveRef.current) takePage()
               if (labels.stale) takeLabels()
               back.translate(PAD.x, PAD.top)
@@ -294,7 +256,7 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
               back.translate(-w / 2, -tall / 2)
               back.drawImage(page.canvas, -bar.x - PAD.x - ROOM, -bar.y - PAD.bottom - ROOM, w + 2 * (PAD.x + ROOM), tall + 2 * (PAD.bottom + ROOM))
               const glass = host.querySelector<HTMLCanvasElement>(':scope > canvas')
-              if (glass && glass !== canvas && glass.width > 1) back.drawImage(glass, parseFloat(glass.style.left), parseFloat(glass.style.top), parseFloat(glass.style.width), parseFloat(glass.style.height))
+              if (glass && glass !== canvas && glass.width > 1) back.drawImage(settled(glass), parseFloat(glass.style.left), parseFloat(glass.style.top), parseFloat(glass.style.width), parseFloat(glass.style.height))
               back.restore()
               if (up < 1) {
                 back.globalAlpha = 1 - up
@@ -304,7 +266,10 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
                 back.fill()
                 back.globalAlpha = 1
               }
-              // The labels are bent by themselves: the lens magnifies them, and not the bar.
+              // The labels are bent by themselves: the lens magnifies them, and not the bar. They
+              // stay where they are while it moves: painted once a press, and not once a frame.
+              if (kept && labels.shown) return 'back'
+              labels.shown = true
               front.translate(PAD.x, PAD.top)
               front.drawImage(labels.canvas, 0, 0, w, tall)
             },
@@ -440,7 +405,8 @@ function useTabBar(hostRef: RefObject<HTMLDivElement | null>, pillRef: RefObject
     })
     ro.observe(host)
     engine.add(view)
-    engine.prepare()
+    // (At rest the lens is not drawn, and says so itself: a press on another tab may come at any time.)
+    engine.prepare(['tab', 'lit'])
     stretchGlass(host, 1, 1, STRETCH)
 
     return () => {

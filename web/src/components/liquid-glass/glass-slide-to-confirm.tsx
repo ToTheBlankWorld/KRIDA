@@ -1,41 +1,3 @@
-'use client'
-
-// GlassSlideToConfirm — a slide-to-confirm track whose thumb is a liquid glass lens.
-// Drag the thumb to the end to run one deliberate action; let go early and it springs back:
-//
-//   <GlassSlideToConfirm pendingLabel="Sending" successLabel="Sent" onConfirm={send}>
-//     Slide to send $240
-//   </GlassSlideToConfirm>
-//
-//   idle      ( › )  Slide to send $240       the thumb rests as clear glass (`hybrid`); the label
-//                                             is dim and a band of light keeps crossing it, at
-//                                             rest and under the glass alike (`shimmer`)
-//   drag      ███═( › )  to send $240         clear glass: it bends the fill and the label
-//                                             it passes and stretches with its speed; its
-//                                             icon takes the fill's text colour; the fill trails it
-//                                             on a bridge that thins as they pull apart,
-//                                             and the track swells around it like a membrane.
-//                                             The end confirms as the thumb reaches it, finger
-//                                             still down; against the start the wall gives a little
-//   pending              Sending ((◌))        the track draws in to a ring around the thumb; the
-//                                             chevron gives way to a spinner
-//   success                 Sent  ( ✓ )       the glass takes the fill's colour and the
-//                                             chevron's stroke bends into a check. It stays
-//                                             confirmed, unless `resetAfter` is set: then the
-//                                             track opens first, the label leaving with its edge,
-//                                             and the thumb flies home after it, squashing a little
-//                                             as it lands against the start
-//
-// Keyboard: arrow keys move the thumb in tenths, End confirms, Home returns, and holding
-// Space or Enter glides it to the end. Colour the fill with `fillClassName`. Without WebGL2
-// or with reduced motion the thumb is a plain white disc that follows the finger. COPY VERBATIM. MIT.
-//
-// The value, the keys and ARIA are UI SDK's Slider: a native range input, unseen over the whole
-// track, takes the focus, and a phone's screen reader moves it with its own gestures. The drag,
-// the hold and everything that moves are ours. The value says where the slide was sent (a step, the
-// end, back to the start), not every pixel of the way; how far along the thumb is on this frame, in
-// per cent, is on the root as `data-glass-value` (`pullPage` of glass-sweep reads it).
-
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { Slider, SliderThumb } from '@ui-sdk/react/slider'
@@ -391,6 +353,27 @@ export function GlassSlideToConfirm({
       bands = [band.animate({ transform: [from, to] }, timing), lit.animate({ transform: [to, from] }, timing)]
     }
     /**
+     * The spinner turns from the moment the slide is on the page, so that it comes in already
+     * turning. Nobody sees it before the action runs, but the browser draws a frame for every step
+     * of an animation, seen or not. So until then it goes at a rate of 0, still running as far as
+     * the page can tell (no event says it ended); back at full rate and given the start it had, it
+     * is where it would have been. `null`: to be told again (a slide that was not displayed begins
+     * it anew when it is).
+     */
+    let turning: boolean | null = null
+    const turn = (on: boolean) => {
+      turning = on
+      for (const one of spinner.firstElementChild?.getAnimations?.() ?? [])
+        one.ready.then(
+          () => {
+            const began = one.startTime
+            one.playbackRate = on ? 1 : 0
+            one.startTime = began
+          },
+          () => {},
+        )
+    }
+    /**
      * The band in the glass's picture of the track. The picture cannot see a mask, so the band is
      * left out of it and painted here: the lit label, cut to where the band is now, and only ahead
      * of the fill, which covers the label behind the thumb.
@@ -453,6 +436,7 @@ export function GlassSlideToConfirm({
     }
 
     const measure = () => {
+      rested = false
       W = root.offsetWidth
       h = root.offsetHeight
       d = thumb.offsetWidth
@@ -653,6 +637,15 @@ export function GlassSlideToConfirm({
      */
     let early: DOMRect | null = null
     let active = false
+    /**
+     * The last step moved nothing and every spring is where it was going: until something it reads
+     * changes (whoever changes it calls `wake` or `measure`, and a render makes a new `live`), a step
+     * would write to the page what is there already. The engine steps every glass of the page on
+     * every frame of any of them.
+     */
+    let rested = false
+    let read: typeof live.current | null = null
+    let calm = false
     const tick = (dt: number, still: boolean) => {
       early = active && lensOn ? root.getBoundingClientRect() : null
       active = step(dt, still)
@@ -660,6 +653,9 @@ export function GlassSlideToConfirm({
     }
     /** One step of every spring. Driven by the glass engine, or by our own loop without WebGL2. */
     const step = (dt: number, still: boolean) => {
+      if (rested && live.current === read && still === calm) return false
+      read = live.current
+      calm = still
       let goal = locked ? travel : 0
       if (input === 'drag') {
         // The finger may pass the start: the thumb follows it there ever less. It never passes
@@ -752,11 +748,15 @@ export function GlassSlideToConfirm({
         const g = stepSpring(popY, 0, SPRINGS.hoverY, dt)
         marking = a || b || c || e || f || g
       }
+      const turns = now === 'pending' || spin.x > 0
+      if (turns !== turning) turn(turns)
       write()
       syncShimmer()
       // While the glass is clear over a shimmering label, its picture is taken on every frame: the band moves in it.
       const glinting = shimmering && lensOn && press.x > 0.05
-      return moving || closing || marking || freed || glinting || (input === 'hold' && !still)
+      const going = moving || closing || marking || freed || glinting || (input === 'hold' && !still)
+      rested = !going
+      return going
     }
 
     let raf = 0
@@ -769,6 +769,7 @@ export function GlassSlideToConfirm({
       else last = 0
     }
     const wake = () => {
+      rested = false
       if (engine) engine.wake()
       else if (!raf) raf = requestAnimationFrame(loop)
     }
@@ -885,6 +886,7 @@ export function GlassSlideToConfirm({
       // fill's text colour only while the glass is held or travels, never at rest.
       drawn: () => {
         if (!lensOn || 'glassMoving' in root.dataset) return
+        rested = false
         root.dataset.glassMoving = ''
         if (input !== 'none' || press.x > 0.05) root.dataset.glassTraveling = ''
       },
@@ -1031,6 +1033,7 @@ export function GlassSlideToConfirm({
     const ro = new ResizeObserver(() => {
       measure()
       write()
+      turning = null
       if (lensOn) view.dirty = true
       wake()
     })
@@ -1045,9 +1048,10 @@ export function GlassSlideToConfirm({
     }, HINT_EVERY)
     measure()
     write()
-    // (The resting glass is drawn by the engine's second program: started on ahead of its first frame.)
-    if (live.current.rests !== 'liquid') engine?.prepare()
+    // The glass the thumb rests as (see `parts` on GlassView), and the clear glass it is while it is held.
+    view.parts = live.current.rests === 'liquid' ? [] : ['face', 'lit']
     engine?.add(view)
+    engine?.prepare([])
 
     return () => {
       engine?.remove(view)

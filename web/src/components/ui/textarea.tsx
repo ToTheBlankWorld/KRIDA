@@ -1,10 +1,7 @@
 import type * as React from "react";
 import { cn } from "cn";
 
-/**
- * Multiline text input. Glisse has no textarea, so this keeps the native
- * element and wears the same glass surface as Glisse's fields (index.css).
- */
+/** Multiline text input on the same ruled field surface as Input. */
 function Textarea({
   className,
   invalid = false,
@@ -14,7 +11,7 @@ function Textarea({
     <textarea
       data-slot="textarea"
       aria-invalid={invalid || undefined}
-      className={cn("glass-textarea", className)}
+      className={cn("krida-textarea field-shell", className)}
       {...props}
     />
   );

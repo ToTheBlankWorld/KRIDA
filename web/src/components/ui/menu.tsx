@@ -1,20 +1,20 @@
 import type { ReactNode } from "react";
 
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "./dropdown-menu";
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from "../liquid-glass/glass-dropdown-menu";
 
 /**
- * A dropdown menu built on the shadcn/ui DropdownMenu primitive.
+ * Compatibility wrapper over Liquid Glass UI's `GlassDropdownMenu`.
  *
- * `aria-haspopup` and arrow-key navigation come from Radix; the item classes
- * keep a visible focus state so a keyboard user can see which entry is about to
- * be activated.
+ * The old Radix dropdown is retired: menus now swell out of their trigger as
+ * one body of liquid glass. Screens with a dedicated pill trigger use the
+ * Glass* primitives directly; this wrapper exists for callers that pass their
+ * own trigger element.
  */
 export function Menu({
   trigger,
@@ -26,15 +26,15 @@ export function Menu({
   /** Overrides the trigger's accessible name; omit when the trigger has visible text. */
   label?: string;
   children: ReactNode;
-  align?: "start" | "end";
+  align?: "start" | "center" | "end";
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild aria-label={label}>
+    <GlassDropdownMenu>
+      <GlassDropdownMenuTrigger asChild aria-label={label}>
         {trigger}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align={align}>{children}</DropdownMenuContent>
-    </DropdownMenu>
+      </GlassDropdownMenuTrigger>
+      <GlassDropdownMenuContent align={align}>{children}</GlassDropdownMenuContent>
+    </GlassDropdownMenu>
   );
 }
 
@@ -48,21 +48,23 @@ export function MenuItem({
   danger?: boolean;
 }) {
   return (
-    <DropdownMenuItem
-      variant={danger ? "destructive" : "default"}
-      onSelect={() => {
-        onSelect();
-      }}
-    >
+    <GlassDropdownMenuItem destructive={danger} onSelect={onSelect}>
       {children}
-    </DropdownMenuItem>
+    </GlassDropdownMenuItem>
   );
 }
 
 export function MenuSeparator() {
-  return <DropdownMenuSeparator />;
+  return <GlassDropdownMenuSeparator />;
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {
-  return <DropdownMenuLabel>{children}</DropdownMenuLabel>;
+  return (
+    <div
+      data-glass-item=""
+      className="truncate px-3.5 pb-1 pt-2 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] opacity-60"
+    >
+      {children}
+    </div>
+  );
 }

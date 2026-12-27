@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 
 function TooltipProvider({
-  delayDuration = 350,
+  delayDuration = 300,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (
@@ -35,7 +35,7 @@ function TooltipContent({
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          "tooltip-content z-50 inline-flex w-fit max-w-xs items-center gap-1.5 rounded-lg border border-border-strong/60 bg-surface-2 px-2.5 py-1.5 text-xs font-medium text-text shadow-xl",
+          "tooltip-content z-[70] inline-flex w-fit max-w-xs items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-text",
           className,
         )}
         {...props}

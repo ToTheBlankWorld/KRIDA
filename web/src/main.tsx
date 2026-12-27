@@ -1,14 +1,16 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import "@fontsource-variable/archivo/wdth.css";
+import "@fontsource-variable/geist/wght.css";
 import "@fontsource-variable/geist-mono";
-// Glisse inserts its stylesheet once, first in <head>, so KRIDA's own CSS below
-// still wins ties. Importing it here installs the glass styles before the first
-// route chunk mounts.
-import "glisse";
 import { App } from "./app/App";
+import { setGlassTempo } from "./components/liquid-glass/engine";
 import "./styles/index.css";
+
+// Use Liquid Glass UI's quick timings page-wide: selects, menus, dropdowns
+// and popovers open in 250 ms and close in 200 ms instead of their slower
+// default, which keeps the console responsive over long shifts.
+setGlassTempo("quick");
 
 const container = document.getElementById("root");
 if (container === null) {

@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { RadioGroup, Slider } from "glisse";
 import { useState } from "react";
 
 import { queryKeys } from "../../app/query";
 import { useTheme } from "../../app/theme";
 import { api, ApiRequestError } from "../../lib/api/client";
 import type { AlertRule, Severity } from "../../lib/api/schemas";
+import { cn } from "../../lib/cn";
 import { toast } from "../../lib/toast";
 import { Switch as GlassSwitch } from "../liquid-glass/controls/Switch";
 import { Button } from "../ui/button";
@@ -36,14 +36,54 @@ function sliderValue(value: number | null, fallback: number, max: number): numbe
   return Math.min(max, Math.max(0, value ?? fallback));
 }
 
+function SeverityChoice({
+  label,
+  value,
+  onChange,
+  describedBy,
+}: {
+  label: string;
+  value: Severity;
+  onChange: (value: Severity) => void;
+  describedBy?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      aria-describedby={describedBy}
+      className="segmented flex w-full"
+    >
+      {SEVERITIES.map((option) => {
+        const checked = option.value === value;
+        return (
+          <label
+            key={option.value}
+            className={cn(
+              "segmented-item relative flex-1 cursor-pointer justify-center",
+              checked && "bg-accent text-accent-text",
+              "focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus",
+            )}
+          >
+            <input
+              type="radio"
+              name={label}
+              value={option.value}
+              checked={checked}
+              onChange={() => onChange(option.value)}
+              className="sr-only"
+            />
+            {option.label}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
- * Edits one alert rule.
- *
- * A rule is the venue's calibration of one alert kind: how severe it is, how long
- * the condition must hold before it fires, and how long the engine stays quiet
- * afterwards. Changing a rule never changes what was already raised — the alerts
- * in the queue keep the severity they were created with, which is why the
- * previous value is shown rather than silently replaced.
+ * Edits one alert rule: both severities, verification/cooldown seconds and the
+ * enabled flag. Existing alerts keep the severity they were raised with.
  */
 export function RuleDialog({
   rule,
@@ -54,7 +94,7 @@ export function RuleDialog({
 }) {
   const queryClient = useQueryClient();
   const { theme } = useTheme();
-  const accent = theme === "dark" ? "#57c7ff" : "#0b5fd0";
+  const accent = theme === "dark" ? "#60a5fa" : "#1d5fd1";
   const [severity, setSeverity] = useState<Severity>(rule.severity);
   const [sessionSeverity, setSessionSeverity] = useState<Severity>(rule.session_severity);
   const [verification, setVerification] = useState(String(rule.verification_secs));
@@ -131,20 +171,13 @@ export function RuleDialog({
           label="Severity outside a session"
           description="The severity a new alert of this kind is created with when no customer session is running on the PC."
         >
-          {({ id, describedBy }) => (
-            <div
-              id={id}
-              className="rounded-2xl border border-border/60 bg-bg/35 px-3.5 py-3"
-            >
-              <RadioGroup
-                aria-label="Severity outside a session"
-                aria-describedby={describedBy}
-                value={severity}
-                onValueChange={(next) => setSeverity(next as Severity)}
-                items={[...SEVERITIES]}
-                orientation="horizontal"
-              />
-            </div>
+          {({ describedBy }) => (
+            <SeverityChoice
+              label="Severity outside a session"
+              value={severity}
+              onChange={setSeverity}
+              describedBy={describedBy}
+            />
           )}
         </Field>
 
@@ -152,20 +185,13 @@ export function RuleDialog({
           label="Severity during a session"
           description="The severity a new alert of this kind is created with while a customer session is live on the PC."
         >
-          {({ id, describedBy }) => (
-            <div
-              id={id}
-              className="rounded-2xl border border-border/60 bg-bg/35 px-3.5 py-3"
-            >
-              <RadioGroup
-                aria-label="Severity during a session"
-                aria-describedby={describedBy}
-                value={sessionSeverity}
-                onValueChange={(next) => setSessionSeverity(next as Severity)}
-                items={[...SEVERITIES]}
-                orientation="horizontal"
-              />
-            </div>
+          {({ describedBy }) => (
+            <SeverityChoice
+              label="Severity during a session"
+              value={sessionSeverity}
+              onChange={setSessionSeverity}
+              describedBy={describedBy}
+            />
           )}
         </Field>
 
@@ -193,15 +219,15 @@ export function RuleDialog({
                   className="w-full"
                 />
               </div>
-              <Slider
+              <input
+                type="range"
                 aria-label="Verification seconds slider"
-                aria-describedby={describedBy}
                 min={0}
                 max={VERIFICATION_MAX_SECS}
                 step={5}
                 value={sliderValue(verificationSecs, rule.verification_secs, VERIFICATION_MAX_SECS)}
-                onValueChange={(next) => setVerification(String(next))}
-                className="min-w-0 flex-1"
+                onChange={(event) => setVerification(event.target.value)}
+                className="h-2 min-w-0 flex-1 accent-accent"
               />
             </div>
           )}
@@ -231,28 +257,30 @@ export function RuleDialog({
                   className="w-full"
                 />
               </div>
-              <Slider
+              <input
+                type="range"
                 aria-label="Cooldown seconds slider"
-                aria-describedby={describedBy}
                 min={0}
                 max={COOLDOWN_MAX_SECS}
                 step={30}
                 value={sliderValue(cooldownSecs, rule.cooldown_secs, COOLDOWN_MAX_SECS)}
-                onValueChange={(next) => setCooldown(String(next))}
-                className="min-w-0 flex-1"
+                onChange={(event) => setCooldown(event.target.value)}
+                className="h-2 min-w-0 flex-1 accent-accent"
               />
             </div>
           )}
         </Field>
 
-        <div className="rounded-2xl border border-border/60 bg-bg/35 px-3.5 py-3">
+        <div className="rounded-[10px] border border-border bg-bg/50 px-1 py-1">
           <GlassSwitch
             checked={enabled}
             onChange={setEnabled}
             label="Enabled"
             description="A disabled rule raises nothing; existing alerts are unaffected."
+            theme={theme}
             color={accent}
             size="md"
+            labelSide="left"
           />
         </div>
 

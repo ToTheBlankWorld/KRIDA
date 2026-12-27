@@ -2,14 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, ArrowRight, Download, FilterX } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { Sheet } from "glisse";
-import type { SheetSnapPoint } from "glisse";
 
 import { PageHeader } from "../components/PageHeader";
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
 import { Button } from "../components/ui/button";
-import { GlassLinkButton } from "../components/ui/glass-link-button";
+import { Drawer } from "../components/ui/drawer";
+import { LinkButton } from "../components/ui/link-button";
 import { TableSkeleton } from "../components/ui/loading-skeletons";
 import { EmptyState, ErrorState } from "../components/ui/states";
 import { Table, Tbody, Td, Th, Thead, Tr } from "../components/ui/data-table";
@@ -74,15 +73,16 @@ export function EventsPage() {
     <>
       <PageHeader
         title="Events"
+        index="02 / Records"
         description="The raw reports agents sent, kept as evidence. Filters compose; the page is keyset-paginated so a busy minute cannot skip a row."
         actions={
           canExport ? (
-            <GlassLinkButton variant="secondary" size="sm">
+            <LinkButton variant="secondary" size="sm">
               <a href={eventsExportPath(filters)} download>
                 <Download className="size-3.5" aria-hidden="true" />
                 Export CSV
               </a>
-            </GlassLinkButton>
+            </LinkButton>
           ) : undefined
         }
       />
@@ -217,60 +217,49 @@ export function EventsPage() {
   );
 }
 
-/** One event's full report, as the agent sent it: a sheet that drags up over the table. */
+/** One event's full report, as the agent sent it: an inspection sheet from the right. */
 function EventDialog({ event, onClose }: { event: EventRecord; onClose: () => void }) {
-  const [snap, setSnap] = useState<SheetSnapPoint | null>(0.62);
   return (
-    <Sheet
+    <Drawer
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
       title="Event report"
-      closeButton
-      handle
-      fullWidth
-      snapPoints={[0.62, 0.94]}
-      activeSnapPoint={snap}
-      setActiveSnapPoint={setSnap}
-      aria-label={`Event report: ${event.kind} on ${event.pc_name}`}
+      description={`${event.kind} on ${event.pc_name} at ${formatDateTime(event.occurred_at)}.`}
     >
-      <div className="mx-auto w-full max-w-3xl px-5 pb-8 pt-1 sm:px-7">
-        <p className="mb-4 text-xs leading-relaxed text-muted">
-          <span className="numeric text-text">{event.kind}</span> on {event.pc_name} at{" "}
-          {formatDateTime(event.occurred_at)}. Drag the handle or swipe down to dismiss.
-        </p>
-        <dl className="mb-4 grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2">
-          <div>
-            <dt className="text-muted">Event</dt>
-            <dd className="numeric mt-0.5 break-all text-text">{event.id}</dd>
-          </div>
-          <div>
-            <dt className="text-muted">Received</dt>
-            <dd className="mt-0.5 text-text">{formatDateTime(event.received_at)}</dd>
-          </div>
-          <div>
-            <dt className="text-muted">Device</dt>
-            <dd className="numeric mt-0.5 break-all text-text">{event.device_id ?? "-"}</dd>
-          </div>
-          <div>
-            <dt className="text-muted">PC</dt>
-            <dd className="mt-0.5 text-text">
-              <Link
-                to={`/pcs/${event.pc_id}`}
-                className="text-muted hover:text-text focus-visible:underline"
-              >
-                {event.pc_name}
-              </Link>
-            </dd>
-          </div>
-        </dl>
-        <p className="mb-1 text-xs font-medium text-muted">Payload</p>
-        <pre className="max-h-80 overflow-auto rounded-xl border border-border bg-surface-2 p-3 text-[11px] leading-relaxed text-text">
-          {JSON.stringify(event.payload, null, 2)}
-        </pre>
-      </div>
-    </Sheet>
+      <dl className="mb-4 grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2">
+        <div>
+          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">Event</dt>
+          <dd className="numeric mt-1 break-all text-text">{event.id}</dd>
+        </div>
+        <div>
+          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">Received</dt>
+          <dd className="mt-1 text-text">{formatDateTime(event.received_at)}</dd>
+        </div>
+        <div>
+          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">Device</dt>
+          <dd className="numeric mt-1 break-all text-text">{event.device_id ?? "-"}</dd>
+        </div>
+        <div>
+          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">PC</dt>
+          <dd className="mt-1 text-text">
+            <Link
+              to={`/pcs/${event.pc_id}`}
+              className="text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              {event.pc_name}
+            </Link>
+          </dd>
+        </div>
+      </dl>
+      <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-muted">
+        Payload
+      </p>
+      <pre className="max-h-[50vh] overflow-auto rounded-[6px] border border-border bg-bg p-3 font-mono text-[11px] leading-relaxed text-text">
+        {JSON.stringify(event.payload, null, 2)}
+      </pre>
+    </Drawer>
   );
 }
 

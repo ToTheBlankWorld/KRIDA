@@ -1,18 +1,3 @@
-'use client'
-
-// GlassBadge — a small tinted glass drop with text flowing through it ("New ▪ New ▪ …").
-// The text is drawn beneath the glass, so the rim bends the letters as they pass; what
-// sits behind the badge (a card corner) shows through, softly blurred.
-//
-//   <div className="relative">
-//     <Card />
-//     <GlassBadge className="absolute -top-2 -right-2">New</GlassBadge>
-//   </div>
-//
-// Colour: the badge's own CSS background (default blue) and text colour. Hovering the
-// badge's positioned parent speeds the flow up. Reduced motion: still, centred text.
-// Without WebGL2 a CSS marquee runs instead. COPY VERBATIM. MIT.
-
 import { useEffect, useRef } from 'react'
 
 import { drawAround, drawDom } from './dom-snapshot'
@@ -230,6 +215,7 @@ export function GlassBadge({ children, dotColor, speed = 0.4, tint = 0.82, class
     }
     parent?.addEventListener('pointerenter', enter)
     parent?.addEventListener('pointerleave', leave)
+    view.parts = []
     engine.add(view)
     return () => {
       engine.remove(view)

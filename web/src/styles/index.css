@@ -1,27 +1,19 @@
 @import "tailwindcss";
 
-/* Liquid Glass UI follows the operating system's `prefers-color-scheme` with
-   `dark:` utilities. KRIDA stores the operator's theme on `<html data-theme>`
-   (and can differ from the OS), so bind the dark variant to that attribute.
-   Without this, dark-theme glass controls keep their light-theme label colour. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
- * Design tokens - KRIDA "floor control" system.
+ * KRIDA "Night Broadcast" design system.
  *
- * KRIDA runs at a gaming venue's front desk, beside rows of gaming PCs in a
- * dim room. The console is styled like an arena operations desk: deep ink-navy
- * surfaces, crisp off-white type, one electric sky-blue accent for primary
- * actions and focus, and amber/coral/emerald reserved for live floor status.
- * Light mode is the daylight production desk: cool paper surfaces with ink
- * text and a deep blue accent.
+ * A broadcast control desk in black and electric blue, dressed with Liquid
+ * Glass controls: obsidian and midnight-blue surfaces with one luminous blue
+ * accent in dark mode, white and blue in light mode. Hard rules, squared
+ * geometry and Geist typography carry the hierarchy while buttons, selects,
+ * menus, tabs and toasts use the vendored Liquid Glass v4 material.
  *
- * Archivo Variable carries both roles through its width axis: normal width for
- * body text, condensed 84-90% for headings and scoreboard numerals. Geist Mono
- * is kept for IDs and tabular data. Tailwind utilities bind to these variables
- * through `@theme inline`, so `bg-surface` follows `data-theme` without a
- * `dark:` variant at every call site. `contrast.test.ts` enforces WCAG AA for
- * both themes.
+ * Tailwind utilities bind to these variables through `@theme inline`, so
+ * `bg-surface` and `text-accent` follow `data-theme` everywhere.
+ * `contrast.test.ts` reads the hex declarations below and enforces WCAG AA.
  */
 @theme inline {
   --color-bg: var(--krida-bg);
@@ -35,6 +27,8 @@
   --color-accent-strong: var(--krida-accent-strong);
   --color-accent-text: var(--krida-accent-text);
   --color-accent-soft: var(--krida-accent-soft);
+  --color-highlight: var(--krida-highlight);
+  --color-on-highlight: var(--krida-on-highlight);
   --color-critical: var(--krida-critical);
   --color-critical-soft: var(--krida-critical-soft);
   --color-warning: var(--krida-warning);
@@ -46,110 +40,97 @@
   --color-focus: var(--krida-focus);
 
   --font-sans: var(--krida-font-sans);
+  --font-display: var(--krida-font-display);
   --font-mono: var(--krida-font-mono);
 
-  /* A notification pops in from the bottom-right. The global reduced-motion
-     rule below turns every animation into an instant final state for anyone
-     who asked. */
-  --animate-toast-pop: toast-pop 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-toast-pop: toast-pop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
-  --animate-fade-in: fade-in 220ms ease-out both;
-
-  @keyframes toast-pop {
-    0% {
-      opacity: 0;
-      transform: translateY(20px) scale(0.94);
-    }
-    100% {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  @keyframes pulse-soft {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.4;
-    }
-  }
-
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
+  --animate-fade-in: fade-in 180ms ease-out both;
 }
 
 :root {
   color-scheme: dark;
 
-  --krida-font-sans: "Archivo Variable", "Archivo", "Segoe UI Variable Text", "Segoe UI",
-    system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --krida-font-sans: "Geist Variable", "Geist", "Segoe UI Variable Text",
+    "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --krida-font-display: "Geist Variable", "Geist", "Segoe UI Variable Display",
+    "Segoe UI", system-ui, sans-serif;
   --krida-font-mono: "Geist Mono Variable", "Geist Mono", "Cascadia Code", "Cascadia Mono",
     "SFMono-Regular", Consolas, monospace;
 
-  --krida-bg: #070b13;
-  --krida-surface: #0e1522;
-  --krida-surface-2: #162131;
-  --krida-border: #223147;
-  --krida-border-strong: #3a4e6b;
-  --krida-text: #edf3fb;
-  --krida-muted: #94a6bf;
-  --krida-accent: #57c7ff;
-  --krida-accent-strong: #8ad9ff;
-  --krida-accent-text: #04141f;
-  --krida-accent-soft: #102a3d;
-  --krida-critical: #ff7a7a;
-  --krida-critical-soft: #35161b;
-  --krida-warning: #ffbe5c;
-  --krida-warning-soft: #33260f;
-  --krida-info: #8fb7ff;
-  --krida-info-soft: #132743;
-  --krida-success: #4fe0a3;
-  --krida-success-soft: #0f2b23;
-  --krida-focus: #57c7ff;
+  --krida-bg: #03060d;
+  --krida-surface: #0a101c;
+  --krida-surface-2: #111b2e;
+  --krida-border: #1e2d47;
+  --krida-border-strong: #33507a;
+  --krida-text: #f4f7ff;
+  --krida-muted: #9db0cc;
+  --krida-accent: #60a5fa;
+  --krida-accent-strong: #8ac2ff;
+  --krida-accent-text: #03101f;
+  --krida-accent-soft: #10243f;
+  --krida-highlight: #60a5fa;
+  --krida-on-highlight: #03101f;
+  --krida-critical: #ff7373;
+  --krida-critical-soft: #3b181a;
+  --krida-warning: #ffc24d;
+  --krida-warning-soft: #3a2a0d;
+  --krida-info: #86bcff;
+  --krida-info-soft: #142a46;
+  --krida-success: #45e0b2;
+  --krida-success-soft: #0e2f28;
+  --krida-focus: #8ac2ff;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --krida-bg: #eef2f7;
+  --krida-bg: #ffffff;
   --krida-surface: #ffffff;
-  --krida-surface-2: #e3eaf3;
-  --krida-border: #d0dae8;
-  --krida-border-strong: #8fa2bb;
-  --krida-text: #0c1626;
-  --krida-muted: #4f6078;
-  --krida-accent: #0b5fd0;
-  --krida-accent-strong: #084aa5;
+  --krida-surface-2: #eef4fd;
+  --krida-border: #d4e0f0;
+  --krida-border-strong: #8ba3c4;
+  --krida-text: #050c18;
+  --krida-muted: #475a75;
+  --krida-accent: #1d5fd1;
+  --krida-accent-strong: #1649a6;
   --krida-accent-text: #ffffff;
-  --krida-accent-soft: #dbeafe;
+  --krida-accent-soft: #dde9ff;
+  --krida-highlight: #1d5fd1;
+  --krida-on-highlight: #ffffff;
   --krida-critical: #b3261e;
-  --krida-critical-soft: #fbe4e2;
-  --krida-warning: #8a5600;
-  --krida-warning-soft: #fdf0d5;
-  --krida-info: #1c5aa8;
-  --krida-info-soft: #e0edfb;
-  --krida-success: #0f6b46;
-  --krida-success-soft: #d9f3e6;
-  --krida-focus: #0b5fd0;
+  --krida-critical-soft: #f8dfdc;
+  --krida-warning: #805000;
+  --krida-warning-soft: #f7ebc8;
+  --krida-info: #1856a3;
+  --krida-info-soft: #deebfa;
+  --krida-success: #0c6b52;
+  --krida-success-soft: #d9f0e6;
+  --krida-focus: #1d5fd1;
 }
 
 html {
-  scroll-padding-top: 4.5rem;
+  scroll-padding-top: 5rem;
   -webkit-tap-highlight-color: transparent;
 }
 
 html,
 body,
 #root {
-  height: 100%;
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--krida-bg);
+  color: var(--krida-text);
+  font-family: var(--krida-font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 button,
@@ -158,23 +139,22 @@ input,
 select,
 textarea,
 [role="button"],
+[role="tab"],
 [role="switch"] {
   touch-action: manipulation;
 }
 
-body {
-  margin: 0;
-  background: var(--krida-bg);
-  color: var(--krida-text);
-  font-family: var(--krida-font-sans);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
+button:not(:disabled),
+a[href],
+[role="button"],
+[role="tab"],
+summary {
+  cursor: pointer;
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--krida-accent) 28%, transparent);
-  color: var(--krida-text);
+  background: var(--krida-highlight);
+  color: var(--krida-on-highlight);
 }
 
 * {
@@ -182,14 +162,17 @@ body {
   scrollbar-color: var(--krida-border-strong) transparent;
 }
 
-/* Shared keyframes. All motion is suppressed by the reduced-motion rule at
-   the bottom of this file. One easing family (smooth deceleration) keeps the
-   whole console feeling like one product rather than a collection of
-   unrelated effects. */
+:where(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--krida-focus);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- motion */
+
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -200,18 +183,7 @@ body {
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes fade-down {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -222,7 +194,7 @@ body {
 @keyframes slide-in-left {
   from {
     opacity: 0;
-    transform: translateX(-14px);
+    transform: translateX(-12px);
   }
   to {
     opacity: 1;
@@ -233,7 +205,7 @@ body {
 @keyframes slide-in-right {
   from {
     opacity: 0;
-    transform: translateX(22px);
+    transform: translateX(18px);
   }
   to {
     opacity: 1;
@@ -252,14 +224,12 @@ body {
   }
 }
 
-@keyframes nav-pop {
+@keyframes fade-in {
   from {
     opacity: 0;
-    transform: translateY(-50%) scaleY(0.2);
   }
   to {
     opacity: 1;
-    transform: translateY(-50%) scaleY(1);
   }
 }
 
@@ -272,7 +242,7 @@ body {
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.95);
+    transform: translateY(12px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -287,7 +257,7 @@ body {
   }
   to {
     opacity: 0;
-    transform: translateY(8px) scale(0.97);
+    transform: translateY(6px) scale(0.985);
   }
 }
 
@@ -318,10 +288,19 @@ body {
   }
 }
 
-@keyframes pop-in {
+@keyframes drawer-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes palette-in {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.95);
+    transform: translateY(-10px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -329,14 +308,25 @@ body {
   }
 }
 
-@keyframes pop-out {
+@keyframes pop-in {
   from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.98);
+  }
+  to {
     opacity: 1;
     transform: none;
   }
-  to {
+}
+
+@keyframes toast-pop {
+  from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.97);
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
@@ -349,12 +339,25 @@ body {
   }
 }
 
-@keyframes shimmer {
-  from {
-    background-position: 200% 0;
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
   }
-  to {
-    background-position: -200% 0;
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes progress-slide {
+  0% {
+    transform: translateX(-110%) scaleX(0.45);
+  }
+  50% {
+    transform: translateX(90%) scaleX(0.7);
+  }
+  100% {
+    transform: translateX(300%) scaleX(0.35);
   }
 }
 
@@ -367,35 +370,14 @@ body {
   }
 }
 
-@keyframes loader-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.07);
-  }
-}
-
-@keyframes halo-pulse {
-  0% {
-    opacity: 0.65;
-    transform: scale(0.92);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(2);
-  }
-}
-
 @keyframes live-ping {
   0% {
-    opacity: 0.6;
+    opacity: 0.65;
     transform: scale(1);
   }
   100% {
     opacity: 0;
-    transform: scale(2.6);
+    transform: scale(2.4);
   }
 }
 
@@ -420,7 +402,7 @@ body {
   }
   40% {
     opacity: 1;
-    transform: translateY(-4px);
+    transform: translateY(-3px);
   }
 }
 
@@ -433,119 +415,246 @@ body {
   }
 }
 
-@keyframes progress-slide {
-  0% {
-    transform: translateX(-110%) scaleX(0.45);
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
   }
   50% {
-    transform: translateX(90%) scaleX(0.7);
-  }
-  100% {
-    transform: translateX(300%) scaleX(0.35);
+    opacity: 0.45;
   }
 }
 
-@keyframes signal-flow {
+@keyframes ticker-in {
+  from {
+    transform: translateY(100%);
+  }
   to {
-    stroke-dashoffset: -22;
+    transform: translateY(0);
   }
 }
 
-@keyframes floor-boot {
+@keyframes theme-icon-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: rotate(-75deg) scale(0.7);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: rotate(0deg) scale(1);
   }
 }
 
-@keyframes floor-ring {
+@keyframes theme-wash {
   0% {
-    opacity: 0.65;
-    transform: scale(1);
+    opacity: 0;
   }
-  75%,
+  28% {
+    opacity: 0.9;
+  }
   100% {
     opacity: 0;
-    transform: scale(1.42);
   }
 }
 
+/* -------------------------------------------------------------- components */
+
 @layer components {
+  .theme-toggle-icon {
+    transform-origin: center;
+    animation: theme-icon-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  /* Applied for one short beat around a theme swap; colors ease instead of
+     hard-cutting and a soft accent wash expands from the toggle. */
+  html.theme-crossfade *,
+  html.theme-crossfade *::before,
+  html.theme-crossfade *::after {
+    transition-property:
+      background-color, border-color, color, fill, stroke, box-shadow, outline-color !important;
+    transition-duration: 360ms !important;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  }
+
+  html.theme-crossfade::after {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    pointer-events: none;
+    content: "";
+    background: radial-gradient(
+      circle at var(--theme-origin-x, 50vw) var(--theme-origin-y, 50vh),
+      color-mix(in srgb, var(--krida-highlight) 28%, transparent),
+      transparent 48vmax
+    );
+    animation: theme-wash 560ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
   .numeric {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
   }
 
-  /* Condensed display type uses Archivo's width axis. It is reserved for
-     page titles, status headlines, section titles and scoreboard numbers so
-     the console has a broadcast-scoreboard voice without a second family. */
   .type-display {
-    font-family: var(--krida-font-sans);
-    font-stretch: 84%;
-    font-weight: 700;
-    letter-spacing: -0.035em;
-    line-height: 1.02;
+    font-family: var(--krida-font-display);
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: -0.03em;
+    line-height: 0.92;
   }
 
   .type-title {
-    font-family: var(--krida-font-sans);
-    font-stretch: 90%;
-    font-weight: 650;
-    letter-spacing: -0.02em;
+    font-family: var(--krida-font-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: -0.015em;
+    line-height: 1.04;
   }
 
   .type-stat {
-    font-family: var(--krida-font-sans);
-    font-stretch: 78%;
+    font-family: var(--krida-font-display);
     font-weight: 700;
-    letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
-    line-height: 1;
+    letter-spacing: -0.04em;
+    line-height: 0.86;
   }
 
-  /* The shared surface: an ink panel with a crisp hairline border, a quiet
-     top highlight and a tight shadow. No blur or decorative gradient; hierarchy
-     comes from spacing, type and the status colour rail. */
+  .eyebrow {
+    font-family: var(--krida-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--krida-muted);
+  }
+
+  /* Solid, ruled surface. No blur, no glass, no luminous halo. */
   .panel {
     border: 1px solid var(--krida-border);
-    border-radius: 0.75rem;
+    border-radius: 8px;
     background: var(--krida-surface);
-    box-shadow:
-      inset 0 1px 0 0 color-mix(in srgb, var(--krida-text) 4%, transparent),
-      0 1px 2px rgb(0 0 0 / 0.18);
-  }
-
-  [data-theme="light"] .panel {
-    box-shadow:
-      inset 0 1px 0 0 #ffffff,
-      0 1px 2px rgb(12 22 38 / 0.06);
+    box-shadow: 0 1px 0 0 color-mix(in srgb, var(--krida-text) 5%, transparent);
   }
 
   .panel-inset {
     border: 1px solid var(--krida-border);
-    border-radius: 0.625rem;
-    background: color-mix(in srgb, var(--krida-bg) 62%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--krida-bg) 55%, var(--krida-surface));
   }
 
-  /* Brand tile: a flat accent square with a machined inner edge. The glyph
-     inherits `currentColor` (`--krida-accent-text` in every theme). */
+  /* A compact block of broadcast colour, used for identity and active marks. */
+  .krida-block {
+    background: var(--krida-highlight);
+    color: var(--krida-on-highlight);
+  }
+
   .brand-tile {
     color: var(--krida-accent-text);
     background: var(--krida-accent);
-    box-shadow:
-      inset 0 1px 0 0 color-mix(in srgb, white 32%, transparent),
-      inset 0 -1px 0 0 color-mix(in srgb, black 18%, transparent);
+    border-radius: 4px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--krida-accent-text) 16%, transparent);
+  }
+
+  [data-theme="light"] .brand-tile {
+    color: var(--krida-on-highlight);
+    background: var(--krida-highlight);
+  }
+
+  /* Registration ticks: the small corner marks that give boards their edge. */
+  .reg-marks {
+    position: relative;
+  }
+
+  .reg-marks::before,
+  .reg-marks::after {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-color: var(--krida-accent);
+    border-style: solid;
+    pointer-events: none;
+    content: "";
+  }
+
+  .reg-marks::before {
+    top: -1px;
+    left: -1px;
+    border-width: 2px 0 0 2px;
+  }
+
+  .reg-marks::after {
+    right: -1px;
+    bottom: -1px;
+    border-width: 0 2px 2px 0;
+  }
+
+  /* Liquid Glass controls: lift their quietest text tone to KRIDA's theme-aware
+     muted ink so both themes clear WCAG AA on every surface. */
+  .text-neutral-500,
+  .text-neutral-400 {
+    color: var(--krida-muted) !important;
+  }
+
+  .krida-glass-select .text-current\/50,
+  .krida-search .text-current\/50 {
+    color: var(--krida-muted) !important;
+  }
+
+  .krida-slide [data-disabled] {
+    opacity: 0.78 !important;
+  }
+
+  .krida-slide [data-glass-slide="label"] {
+    color: var(--krida-text) !important;
+  }
+
+  .krida-slide [data-glass-slide="label"] [data-glass-slide="band"] {
+    color: var(--krida-text) !important;
+  }
+
+  /* Keep the login email's native input inset inside its glass pill, and let
+     Chrome's autofill paint a rounded theme surface instead of a square blue block. */
+  .krida-glass-email:-webkit-autofill,
+  .krida-glass-email:-webkit-autofill:hover,
+  .krida-glass-email:-webkit-autofill:focus,
+  .krida-glass-email:-webkit-autofill:active {
+    -webkit-text-fill-color: var(--krida-text) !important;
+    caret-color: var(--krida-text);
+    border-radius: 9999px;
+    box-shadow: 0 0 0 100px var(--krida-surface) inset !important;
+    transition: background-color 9999s ease-out 0s;
+  }
+
+  /* The Live badge is a status light, not a ticker: keep the fallback copy
+     centred and still so all four letters read in the compact topbar. */
+  .krida-live-badge [data-glass-fallback] {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+
+  .krida-live-badge [data-glass-marquee] {
+    width: 100% !important;
+    animation: none !important;
+  }
+
+  .krida-live-badge [data-glass-marquee] > :not(:first-child) {
+    display: none;
+  }
+
+  .krida-live-badge [data-glass-marquee] > :first-child {
+    width: 100%;
+    justify-content: center;
   }
 
   .field-shell {
     background: var(--krida-surface);
+    color: var(--krida-text);
   }
 
-  /* Keep browser autofill inside the palette instead of the default blue. */
+  .field-shell::placeholder {
+    color: color-mix(in srgb, var(--krida-muted) 74%, transparent);
+  }
+
   .field-shell:-webkit-autofill,
   .field-shell:-webkit-autofill:hover,
   .field-shell:-webkit-autofill:focus {
@@ -554,16 +663,44 @@ body {
     caret-color: var(--krida-text);
   }
 
-  /* The autofill fill replaces the ring in box-shadow, so focus draws an outline. */
   .field-shell:-webkit-autofill:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--krida-accent) 50%, transparent);
-    outline-offset: 0;
+    outline: 2px solid var(--krida-focus);
+    outline-offset: 2px;
   }
 
-  /* Segmented LED-style availability meter used by the overview status board. */
+  .krida-textarea {
+    width: 100%;
+    min-height: 6rem;
+    border: 1px solid var(--krida-border);
+    border-radius: 18px;
+    padding: 12px 14px;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    resize: vertical;
+    transition:
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .krida-textarea:hover {
+    border-color: var(--krida-border-strong);
+  }
+
+  .krida-textarea:focus-visible {
+    border-color: var(--krida-accent);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--krida-focus) 24%, transparent);
+  }
+
+  .krida-textarea[aria-invalid="true"] {
+    border-color: var(--krida-critical);
+  }
+
+  /* Segmented LED-style availability meter. Each segment is a flat block. */
   .level-meter {
     position: relative;
-    height: 10px;
+    height: 14px;
     overflow: hidden;
     border-radius: 2px;
     background: var(--krida-surface-2);
@@ -575,370 +712,383 @@ body {
     transform-origin: left;
     background: repeating-linear-gradient(
       90deg,
-      currentColor 0 6px,
-      transparent 6px 9px
+      currentColor 0 8px,
+      transparent 8px 11px
     );
-    animation: grow-x 900ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+    animation: grow-x 720ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
   }
 
-  /* The sign-in floor schematic: a compact LAN map drawn from tokens so both
-     themes read correctly. Only the signal wires and the single alert station
-     move; the station tiles boot in once on load. */
-  .floor-station {
-    animation: floor-boot 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .floor-zone {
-    fill: color-mix(in srgb, var(--krida-bg) 42%, transparent);
-    stroke: var(--krida-border);
-    stroke-width: 1;
-  }
-
-  .floor-label {
-    fill: var(--krida-muted);
-    font-family: var(--krida-font-sans);
-    font-size: 9px;
-    font-stretch: 92%;
-    font-weight: 600;
-  }
-
-  .floor-id {
-    fill: var(--krida-muted);
-    font-family: var(--krida-font-mono);
-    font-size: 6.5px;
-  }
-
-  .floor-slot-bar {
-    fill: var(--krida-border-strong);
-    opacity: 0.65;
-  }
-
-  .floor-tile {
-    stroke-width: 1;
-  }
-
-  .floor-tile-online {
-    fill: color-mix(in srgb, var(--krida-success) 16%, var(--krida-surface));
-    stroke: color-mix(in srgb, var(--krida-success) 52%, var(--krida-border));
-  }
-
-  .floor-tile-session {
-    fill: color-mix(in srgb, var(--krida-accent) 22%, var(--krida-surface));
-    stroke: var(--krida-accent);
-  }
-
-  .floor-tile-alert {
-    fill: color-mix(in srgb, var(--krida-warning) 22%, var(--krida-surface));
-    stroke: var(--krida-warning);
-  }
-
-  .floor-tile-offline {
-    fill: color-mix(in srgb, var(--krida-bg) 55%, var(--krida-surface));
-    stroke: var(--krida-border);
-  }
-
-  .floor-led {
-    fill: var(--krida-border-strong);
-  }
-
-  .floor-led-online {
-    fill: var(--krida-success);
-  }
-
-  .floor-led-session {
-    fill: var(--krida-accent);
-  }
-
-  .floor-led-alert {
-    fill: var(--krida-warning);
-  }
-
-  .floor-housing {
-    fill: var(--krida-surface-2);
-    stroke: var(--krida-border-strong);
-    stroke-width: 1;
-  }
-
-  .floor-slot {
-    fill: var(--krida-bg);
-    stroke: var(--krida-border);
-    stroke-width: 0.75;
-  }
-
-  .floor-wire {
-    fill: none;
-    stroke: var(--krida-border-strong);
-    stroke-width: 1.2;
-  }
-
-  .floor-wire-live {
-    fill: none;
-    stroke: var(--krida-accent);
-    stroke-width: 1.5;
-    stroke-dasharray: 3 7;
-    animation: signal-flow 1.8s linear infinite;
-  }
-
-  .floor-wire-alert {
-    fill: none;
-    stroke: var(--krida-warning);
-    stroke-width: 1.4;
-    stroke-dasharray: 2 6;
-    animation: signal-flow 2.4s linear infinite;
-  }
-
-  .floor-alert-ring {
-    fill: none;
-    stroke: var(--krida-warning);
-    stroke-width: 1;
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: floor-ring 1.9s ease-out infinite;
-  }
-
-  .floor-caption {
-    fill: var(--krida-muted);
-    font-family: var(--krida-font-mono);
-    font-size: 7px;
-    letter-spacing: 0.08em;
-  }
-
-  /* Persistent layout wrappers animate with `backwards`, not `both`: once
-     they settle they must have no transform left, otherwise every one of them
-     stays a containing block/stacking context and clips or covers in-place
-     popups (Glisse Menu, context menus) opened inside a row or card. */
+  /* Entrance choreography. Persistent wrappers use `backwards` so their final
+     state never leaves a transform that traps popups or fixed children. */
   .page-enter {
-    animation: page-in 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation: page-in 300ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
-  /* Opening choreography: headers, panels, cards and rows rise in together
-     from a short distance. Delays stay under half a second so the screen is
-     usable immediately. */
   .page-header {
-    animation: rise-in 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation: rise-in 340ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
   .reveal {
-    animation: rise-in 500ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation: rise-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
   .reveal-right {
-    animation: slide-in-right 560ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation: slide-in-right 460ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
   .reveal-delay-1 {
-    animation-delay: 60ms;
-  }
-
-  .reveal-delay-2 {
-    animation-delay: 120ms;
-  }
-
-  .reveal-delay-3 {
-    animation-delay: 180ms;
-  }
-
-  .reveal-delay-4 {
-    animation-delay: 240ms;
-  }
-
-  .reveal-delay-5 {
-    animation-delay: 300ms;
-  }
-
-  .stagger > * {
-    animation: rise-in 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  }
-
-  .stagger > :nth-child(1) {
     animation-delay: 45ms;
   }
 
-  .stagger > :nth-child(2) {
+  .reveal-delay-2 {
     animation-delay: 90ms;
   }
 
-  .stagger > :nth-child(3) {
+  .reveal-delay-3 {
     animation-delay: 135ms;
   }
 
-  .stagger > :nth-child(4) {
+  .reveal-delay-4 {
     animation-delay: 180ms;
   }
 
-  .stagger > :nth-child(5) {
+  .reveal-delay-5 {
     animation-delay: 225ms;
   }
 
+  .stagger > * {
+    animation: rise-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+
+  .stagger > :nth-child(1) {
+    animation-delay: 30ms;
+  }
+
+  .stagger > :nth-child(2) {
+    animation-delay: 65ms;
+  }
+
+  .stagger > :nth-child(3) {
+    animation-delay: 100ms;
+  }
+
+  .stagger > :nth-child(4) {
+    animation-delay: 135ms;
+  }
+
+  .stagger > :nth-child(5) {
+    animation-delay: 170ms;
+  }
+
   .stagger > :nth-child(6) {
-    animation-delay: 270ms;
+    animation-delay: 205ms;
   }
 
   .stagger > :nth-child(7) {
-    animation-delay: 310ms;
+    animation-delay: 240ms;
   }
 
   .stagger > :nth-child(n + 8) {
-    animation-delay: 340ms;
+    animation-delay: 270ms;
   }
 
   .list-stagger > li {
-    animation: row-in 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation: row-in 300ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
   .list-stagger > li:nth-child(1) {
-    animation-delay: 50ms;
+    animation-delay: 30ms;
   }
-
   .list-stagger > li:nth-child(2) {
-    animation-delay: 95ms;
+    animation-delay: 60ms;
   }
-
   .list-stagger > li:nth-child(3) {
-    animation-delay: 140ms;
+    animation-delay: 90ms;
   }
-
   .list-stagger > li:nth-child(4) {
-    animation-delay: 185ms;
+    animation-delay: 120ms;
   }
-
   .list-stagger > li:nth-child(5) {
-    animation-delay: 230ms;
+    animation-delay: 150ms;
   }
-
   .list-stagger > li:nth-child(6) {
-    animation-delay: 275ms;
+    animation-delay: 180ms;
   }
-
-  .table-rows > tr {
-    animation: row-in 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  }
-
-  .table-rows > tr:nth-child(1) {
-    animation-delay: 35ms;
-  }
-
-  .table-rows > tr:nth-child(2) {
-    animation-delay: 70ms;
-  }
-
-  .table-rows > tr:nth-child(3) {
-    animation-delay: 105ms;
-  }
-
-  .table-rows > tr:nth-child(4) {
-    animation-delay: 140ms;
-  }
-
-  .table-rows > tr:nth-child(5) {
-    animation-delay: 175ms;
-  }
-
-  .table-rows > tr:nth-child(6) {
+  .list-stagger > li:nth-child(n + 7) {
     animation-delay: 210ms;
   }
 
+  .table-rows > tr {
+    animation: row-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+
+  .table-rows > tr:nth-child(1) {
+    animation-delay: 25ms;
+  }
+  .table-rows > tr:nth-child(2) {
+    animation-delay: 50ms;
+  }
+  .table-rows > tr:nth-child(3) {
+    animation-delay: 75ms;
+  }
+  .table-rows > tr:nth-child(4) {
+    animation-delay: 100ms;
+  }
+  .table-rows > tr:nth-child(5) {
+    animation-delay: 125ms;
+  }
+  .table-rows > tr:nth-child(6) {
+    animation-delay: 150ms;
+  }
   .table-rows > tr:nth-child(7) {
-    animation-delay: 245ms;
+    animation-delay: 175ms;
   }
-
   .table-rows > tr:nth-child(n + 8) {
-    animation-delay: 280ms;
+    animation-delay: 200ms;
   }
 
-  /* Shell entrance and navigation feedback. */
+  /* App shell ------------------------------------------------------------- */
   .shell-sidebar {
-    animation: slide-in-left 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    background: color-mix(in srgb, var(--krida-surface) 86%, var(--krida-bg));
+    border-right: 1px solid var(--krida-border);
+    animation: slide-in-left 320ms cubic-bezier(0.2, 0.2, 0.2, 1) backwards;
   }
 
   .shell-topbar {
-    animation: fade-down 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    background: color-mix(in srgb, var(--krida-bg) 82%, transparent);
+    border-bottom: 1px solid var(--krida-border);
+    backdrop-filter: blur(18px) saturate(1.35);
+    animation: fade-in 220ms ease-out backwards;
   }
 
-  .nav-indicator {
-    position: absolute;
-    left: 0;
-    top: 50%;
-    height: 18px;
-    width: 3px;
+  /* The grouped rail is a vertical glass tab bar: its selection travels as a
+     liquid-glass lens between entries (GlassLens), and the resting active
+     entry carries the flat highlight the lens takes over while it moves. */
+  .shell-nav {
+    border: 1px solid color-mix(in srgb, var(--krida-border) 70%, transparent);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--krida-bg) 46%, transparent);
+    padding: 8px 6px;
+  }
+
+  .shell-nav-link {
+    position: relative;
+    display: flex;
+    min-height: 42px;
+    align-items: center;
+    gap: 10px;
     border-radius: 9999px;
-    background: var(--krida-accent);
-    animation: nav-pop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    padding: 0 12px;
+    color: var(--krida-muted);
+    font-size: 13.5px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: color 140ms ease;
+  }
+
+  .shell-nav-link:hover {
+    color: var(--krida-text);
+  }
+
+  .shell-nav-link[aria-current="page"] {
+    color: var(--krida-accent);
+    font-weight: 600;
+  }
+
+  .shell-nav-highlight {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border: 1px solid color-mix(in srgb, var(--krida-accent) 30%, transparent);
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--krida-accent) 14%, transparent);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent),
+      0 8px 22px -14px color-mix(in srgb, var(--krida-accent) 65%, transparent);
+    backdrop-filter: blur(10px);
+    opacity: 1;
+    transition: opacity 140ms ease;
+    pointer-events: none;
+  }
+
+  [data-theme="light"] .shell-nav-highlight {
+    background: color-mix(in srgb, var(--krida-accent) 11%, transparent);
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 8px 20px -14px color-mix(in srgb, var(--krida-accent) 55%, transparent);
+  }
+
+  .shell-nav[data-glass-moving] .shell-nav-highlight {
+    opacity: 0;
+  }
+
+  .shell-nav-index {
+    margin-left: auto;
+    font-family: var(--krida-font-mono);
+    font-size: 10px;
+  }
+
+  .shell-main {
+    padding-bottom: calc(108px + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 1024px) {
+    .shell-main {
+      padding-bottom: 40px;
+    }
+  }
+
+  /* Mobile primary dock: a floating Liquid Glass tab bar whose lens slides to
+     the chosen section, then stays reachable above the safe area. */
+  .mobile-dock {
+    position: fixed;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    z-index: 30;
+  }
+
+  @media (min-width: 1024px) {
+    .mobile-dock {
+      display: none;
+    }
+  }
+
+  .mobile-dock-track {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    border: 1px solid var(--krida-border-strong);
+    border-radius: 30px;
+    background: color-mix(in srgb, var(--krida-surface) 80%, transparent);
+    padding: 6px;
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #ffffff 16%, transparent),
+      0 22px 48px -18px rgb(0 0 0 / 0.62);
+    backdrop-filter: blur(22px) saturate(1.45);
+  }
+
+  [data-theme="light"] .mobile-dock-track {
+    background: color-mix(in srgb, #ffffff 82%, transparent);
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 20px 44px -22px color-mix(in srgb, var(--krida-accent) 45%, transparent);
+  }
+
+  .mobile-dock-tab {
+    position: relative;
+    display: flex;
+    min-height: 54px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: 9999px;
+    color: var(--krida-muted);
+    font-family: var(--krida-font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    transition: color 140ms ease;
+  }
+
+  .mobile-dock-tab[aria-selected="true"] {
+    color: var(--krida-accent);
+  }
+
+  .mobile-dock-highlight {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border: 1px solid color-mix(in srgb, var(--krida-accent) 28%, transparent);
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--krida-accent) 15%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
+    opacity: 1;
+    transition: opacity 140ms ease;
+    pointer-events: none;
+  }
+
+  .mobile-dock-track[data-glass-moving] .mobile-dock-highlight {
+    opacity: 0;
   }
 
   .drawer-overlay {
-    animation: overlay-in 200ms ease-out both;
+    animation: overlay-in 180ms ease-out both;
+    background: color-mix(in srgb, #000 66%, transparent);
   }
 
   .drawer-panel {
-    animation: drawer-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    background: var(--krida-surface);
+    border-right: 1px solid var(--krida-border);
+    animation: drawer-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
     overscroll-behavior: contain;
   }
 
-  .dialog-content,
-  .menu-content {
+  .drawer-panel-right {
+    background: var(--krida-surface);
+    border-left: 1px solid var(--krida-border);
+    animation: drawer-in-right 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
     overscroll-behavior: contain;
   }
 
-  /* A thin indeterminate bar above the content while any query is in flight. */
   .top-progress {
     position: fixed;
     top: 0;
     right: 0;
     left: 0;
-    z-index: 50;
-    height: 2px;
+    z-index: 60;
+    height: 3px;
     overflow: hidden;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 180ms ease;
-  }
-
-  @media (min-width: 768px) {
-    .top-progress {
-      left: 236px;
-    }
+    transition: opacity 140ms ease;
   }
 
   .top-progress[data-active="true"] {
     opacity: 1;
   }
 
-  /* Glisse's Progress wants a 6 px, 360 px-wide bar of its own; inside the
-     fixed 2 px top rail it spans the whole strip. */
-  .top-progress .lg-progress {
-    width: 100%;
-    max-width: none;
-    height: 100%;
-    border-radius: 0;
-    background: transparent;
-  }
-
   .top-progress span {
     display: block;
-    height: 100%;
     width: 40%;
-    border-radius: 9999px;
-    background: var(--krida-accent);
-    animation: progress-slide 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+    height: 100%;
+    background: var(--krida-highlight);
+    animation: progress-slide 1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
   }
 
-  /* Progress bars fill in on open instead of snapping to their value. */
   .bar-fill {
     transform-origin: left;
-    animation: grow-x 900ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+    animation: grow-x 720ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
   }
 
   .state-enter {
-    animation: rise-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
 
   .opening-screen {
-    animation: fade-in 200ms ease-out both;
+    position: relative;
+    overflow: hidden;
+    background: var(--krida-bg);
+    animation: fade-in 160ms ease-out both;
   }
 
-  .live-ring {
-    animation: pulse-soft 2.4s ease-in-out infinite;
+  .loader-bar {
+    position: relative;
+    width: 200px;
+    height: 6px;
+    overflow: hidden;
+    background: var(--krida-surface-2);
+  }
+
+  .loader-bar span {
+    position: absolute;
+    inset-block: 0;
+    width: 36%;
+    background: var(--krida-highlight);
+    animation: loader-slide 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
   }
 
   .status-dot-online {
@@ -946,12 +1096,12 @@ body {
   }
 
   .status-dot-online::after {
-    content: "";
     position: absolute;
     inset: 0;
     border-radius: 9999px;
-    background: var(--krida-success);
-    animation: live-ping 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    background: currentColor;
+    animation: live-ping 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    content: "";
   }
 
   .badge-dot {
@@ -967,611 +1117,449 @@ body {
   .loading-dots span {
     width: 4px;
     height: 4px;
-    border-radius: 9999px;
+    border-radius: 1px;
     background: currentColor;
-    animation: dot-bounce 1.1s ease-in-out infinite;
+    animation: dot-bounce 1s ease-in-out infinite;
   }
 
   .loading-dots span:nth-child(2) {
-    animation-delay: 140ms;
+    animation-delay: 130ms;
   }
 
   .loading-dots span:nth-child(3) {
-    animation-delay: 280ms;
+    animation-delay: 260ms;
   }
 
-  /* Notification card + draining progress rail. The CSS animation pauses while
-     the pointer or keyboard focus rests on the toast, matching the store's
-     pause/resume contract. */
+  /* Forms and overlays ---------------------------------------------------- */
+  .dialog-overlay {
+    background: color-mix(in srgb, #000 68%, transparent);
+    animation: overlay-in 160ms ease-out both;
+  }
+
+  .dialog-content,
+  .menu-content {
+    overscroll-behavior: contain;
+  }
+
+  .dialog-panel {
+    border: 1px solid var(--krida-border-strong);
+    border-radius: 10px;
+    background: var(--krida-surface);
+    box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.62);
+    animation: dialog-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .dialog-panel[data-state="closed"],
+  .dialog-overlay[data-state="closed"] {
+    animation-duration: 130ms;
+    animation-timing-function: ease-in;
+  }
+
+  .menu-content[data-state="open"] {
+    animation: pop-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .menu-content[data-state="closed"] {
+    opacity: 0;
+    transition: opacity 100ms ease-in;
+  }
+
+  .tooltip-content {
+    border: 1px solid var(--krida-border-strong);
+    border-radius: 4px;
+    background: var(--krida-surface-2);
+    color: var(--krida-text);
+    box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.4);
+    animation: pop-in 120ms ease-out both;
+  }
+
+  .krida-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    border-bottom: 1px solid var(--krida-border);
+    padding: 16px 20px 14px;
+  }
+
+  .krida-dialog-body {
+    padding: 16px 20px 20px;
+  }
+
+  .krida-dialog-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    border-top: 1px solid var(--krida-border);
+    background: color-mix(in srgb, var(--krida-bg) 55%, var(--krida-surface));
+    padding: 12px 20px;
+    border-radius: 0 0 10px 10px;
+  }
+
+  .command-panel {
+    border: 1px solid var(--krida-border-strong);
+    border-radius: 10px;
+    background: var(--krida-surface);
+    box-shadow: 0 28px 80px -16px rgb(0 0 0 / 0.66);
+    animation: palette-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .command-row {
+    display: flex;
+    width: 100%;
+    min-height: 46px;
+    align-items: center;
+    gap: 10px;
+    border-radius: 5px;
+    padding: 6px 10px;
+    text-align: left;
+    color: var(--krida-text);
+    transition: background-color 110ms ease;
+  }
+
+  .command-row[data-active="true"] {
+    background: var(--krida-surface-2);
+    box-shadow: inset 3px 0 0 var(--krida-highlight);
+  }
+
+  [data-theme="light"] .command-row[data-active="true"] {
+    box-shadow: inset 3px 0 0 var(--krida-accent);
+  }
+
+  /* Toasts ---------------------------------------------------------------- */
   .toast {
-    transition:
-      transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
-      border-color 180ms ease;
+    border: 1px solid var(--krida-border-strong);
+    border-left-width: 4px;
+    border-radius: 6px;
+    background: var(--krida-surface);
+    color: var(--krida-text);
+    box-shadow: 0 18px 44px -16px rgb(0 0 0 / 0.58);
+    animation: toast-pop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
-  .toast:hover {
-    transform: translateY(-1px);
-  }
-
-  .toast-life-success,
-  .toast-life-info {
-    --toast-life: 5000ms;
-  }
-
-  .toast-life-error {
-    --toast-life: 9000ms;
-  }
-
-  .toast-progress {
+  .toast-rail {
     transform-origin: left;
-    animation: toast-progress var(--toast-life, 5s) linear forwards;
+    animation: toast-progress 6s linear both;
   }
 
-  .toast:hover .toast-progress,
-  .toast:focus-within .toast-progress {
+  .toast:hover .toast-rail,
+  .toast:focus-within .toast-rail {
     animation-play-state: paused;
   }
 
-  .loader-orbit {
-    position: relative;
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .loader-orbit::before {
-    content: "";
-    position: absolute;
-    inset: -12px;
-    border-radius: 9999px;
-    border: 2px solid color-mix(in srgb, var(--krida-accent) 22%, transparent);
-    border-top-color: var(--krida-accent);
-    border-right-color: color-mix(in srgb, var(--krida-accent) 62%, transparent);
-    animation: spin 900ms linear infinite;
-  }
-
-  .loader-orbit::after {
-    content: "";
-    position: absolute;
-    inset: -6px;
-    border-radius: 9999px;
-    border: 1px solid color-mix(in srgb, var(--krida-accent) 45%, transparent);
-    animation: halo-pulse 1.7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  }
-
-  .loader-orbit.loader-sm::before {
-    inset: -7px;
-  }
-
-  .loader-orbit.loader-sm::after {
-    display: none;
-  }
-
-  .loader-brand {
-    animation: loader-breathe 1.9s ease-in-out infinite;
-  }
-
+  /* Skeleton -------------------------------------------------------------- */
   .skeleton {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--krida-surface-2) 75%, transparent) 25%,
-      color-mix(in srgb, var(--krida-border-strong) 55%, transparent) 50%,
-      color-mix(in srgb, var(--krida-surface-2) 75%, transparent) 75%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 1.2s linear infinite;
+    background: var(--krida-surface-2);
+    border-radius: 4px;
+    animation: skeleton-pulse 1.5s ease-in-out infinite;
   }
 
-  .loader-bar {
-    animation: loader-slide 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  .krida-table th {
+    font-family: var(--krida-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--krida-muted);
   }
 
-  /* Radix overlays, drawers and popovers close with a shorter reverse motion
-     so dismissal feels deliberate rather than abrupt. */
-  .dialog-overlay[data-state="open"] {
-    animation: overlay-in 200ms ease-out both;
+  .krida-table td {
+    font-size: 13px;
   }
 
-  .dialog-overlay[data-state="closed"] {
-    animation: overlay-out 160ms ease-in both;
+  /* Login ----------------------------------------------------------------- */
+  .login-stage {
+    position: relative;
+    overflow: hidden;
+    background: var(--krida-bg);
+    border-right: 1px solid var(--krida-border);
   }
 
-  .dialog-content[data-state="open"] {
-    animation: dialog-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  .login-ascii-field {
+    mask-image: linear-gradient(to right, #000 0%, #000 78%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 78%, transparent 100%);
   }
 
-  .dialog-content[data-state="closed"] {
-    animation: dialog-out 170ms ease-in both;
+  .login-ascii-field-quiet {
+    mask-image: linear-gradient(to bottom, #000 0%, #000 68%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 68%, transparent 100%);
   }
 
-  .menu-content[data-state="open"],
-  [role="menu"][data-state="open"],
-  [role="listbox"][data-state="open"] {
-    transform-origin: top center;
-    animation: pop-in 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .menu-content[data-state="closed"],
-  [role="menu"][data-state="closed"],
-  [role="listbox"][data-state="closed"] {
-    animation: pop-out 130ms ease-in both;
-  }
-
-  .tooltip-content[data-state="open"],
-  [role="tooltip"][data-state="open"] {
-    transform-origin: bottom center;
-    animation: pop-in 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .tooltip-content[data-state="closed"],
-  [role="tooltip"][data-state="closed"] {
-    animation: pop-out 120ms ease-in both;
-  }
-}
-
-/* ---------------------------------------------------------------------------
- * Liquid Glass layer.
- *
- * Glisse supplies Apple's Liquid Glass controls and Liquid Glass UI supplies
- * the WebGL2-drawn glass surfaces and signature motion. The tokens below map
- * both libraries onto KRIDA's floor-control palette (per theme, so light mode
- * keeps its AA contrast), and the ambient backdrop gives the glass something
- * rich to bend: without it, clear glass reads as a faint outline over a flat
- * page. Glisse inserts its own stylesheet first in <head>; this block comes
- * after it and wins ties.
- * ------------------------------------------------------------------------- */
-
-:root {
-  --lg-fill: var(--krida-accent);
-  --lg-on: var(--krida-success);
-  --lg-off: var(--krida-border-strong);
-  --lg-destructive: var(--krida-critical);
-  --lg-foreground: var(--krida-text);
-  --lg-muted: var(--krida-muted);
-  --lg-glass: color-mix(in srgb, var(--krida-surface) 72%, transparent);
-  --lg-sidebar-glass: color-mix(in srgb, var(--krida-bg) 76%, transparent);
-  --lg-glass-active: color-mix(in srgb, var(--krida-surface-2) 84%, transparent);
-  --lg-selection: color-mix(in srgb, var(--krida-accent) 20%, transparent);
-  --lg-hover: color-mix(in srgb, var(--krida-text) 8%, transparent);
-  --lg-separator: color-mix(in srgb, var(--krida-border) 80%, transparent);
-  --lg-edge: color-mix(in srgb, var(--krida-text) 14%, transparent);
-  --lg-drop: rgb(0 0 0 / 0.28);
-  --lg-sidebar-width: 236px;
-  --lg-sidebar-selection: color-mix(in srgb, var(--krida-accent) 18%, transparent);
-  --lg-sidebar-selection-foreground: var(--krida-text);
-}
-
-[data-theme="light"] {
-  --lg-fill: var(--krida-accent);
-  --lg-on: var(--krida-success);
-  --lg-off: var(--krida-border-strong);
-  --lg-destructive: var(--krida-critical);
-  --lg-foreground: var(--krida-text);
-  --lg-muted: var(--krida-muted);
-  --lg-glass: color-mix(in srgb, white 68%, transparent);
-  --lg-sidebar-glass: color-mix(in srgb, var(--krida-bg) 72%, transparent);
-  --lg-glass-active: rgb(255 255 255 / 0.88);
-  --lg-selection: color-mix(in srgb, var(--krida-accent) 14%, transparent);
-  --lg-hover: color-mix(in srgb, var(--krida-text) 6%, transparent);
-  --lg-separator: color-mix(in srgb, var(--krida-border) 85%, transparent);
-  --lg-edge: color-mix(in srgb, var(--krida-text) 12%, transparent);
-  --lg-drop: rgb(12 22 38 / 0.12);
-  --lg-sidebar-selection: color-mix(in srgb, var(--krida-accent) 12%, transparent);
-  --lg-sidebar-selection-foreground: var(--krida-text);
-}
-
-/* Glisse fills primary buttons with --lg-fill and forces a white label. KRIDA's
-   accent is bright in dark mode, so the label takes the tested accent-text
-   token instead (the same pair contrast.test.ts checks). Destructive glass
-   uses the critical text on its soft surface, as the rest of the console does. */
-.lg-button[data-variant="filled"] {
-  color: var(--krida-accent-text);
-  font-weight: 600;
-}
-
-.lg-button[data-destructive]:not([data-variant="filled"]) {
-  color: var(--krida-critical);
-  background-color: var(--krida-critical-soft);
-}
-
-/* Keep the console's compact icons inside Glisse buttons; its stylesheet
-   otherwise enlarges every direct SVG to 20 px. */
-.lg-button > svg {
-  width: 1.125em;
-  height: 1.125em;
-}
-
-.lg-button[data-icon="only"] > svg {
-  width: 18px;
-  height: 18px;
-}
-
-.lg-button.krida-glass-ghost {
-  background-color: transparent;
-  box-shadow: none;
-}
-
-.lg-button.krida-glass-ghost:hover {
-  background-color: color-mix(in srgb, var(--krida-surface-2) 60%, transparent);
-}
-
-.lg-button.krida-glass-ghost:is(:active, [data-pressed]) {
-  background-color: color-mix(in srgb, var(--krida-surface-2) 78%, transparent);
-}
-
-/* Cards are a touch more translucent than controls so the backdrop colour
-   reads through without washing out dense tables on top. */
-.krida-card {
-  background-color: color-mix(in srgb, var(--krida-surface) 70%, transparent);
-}
-
-/* The shared `.panel` / `.panel-inset` surfaces (tables, skeleton frames,
-   status-in-card blocks) become panes of glass, so every screen picks up the
-   material without a class rename. */
-.panel {
-  border: 1px solid color-mix(in srgb, var(--krida-border) 72%, transparent);
-  border-radius: 1.25rem;
-  background: color-mix(in srgb, var(--krida-surface) 66%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
-  box-shadow:
-    inset 0 1px 0 0 color-mix(in srgb, var(--krida-text) 7%, transparent),
-    0 14px 36px -24px rgb(0 0 0 / 0.5);
-}
-
-[data-theme="light"] .panel {
-  background: color-mix(in srgb, white 62%, transparent);
-  box-shadow:
-    inset 0 1px 0 0 #ffffff,
-    0 14px 30px -24px rgb(12 22 38 / 0.22);
-}
-
-.panel-inset {
-  border: 1px solid color-mix(in srgb, var(--krida-border) 65%, transparent);
-  border-radius: 1rem;
-  background: color-mix(in srgb, var(--krida-bg) 42%, transparent);
-  -webkit-backdrop-filter: blur(12px) saturate(1.35);
-  backdrop-filter: blur(12px) saturate(1.35);
-}
-
-/* Glisse's sidebar is the desktop rail from md upward; on a phone the tested
-   modal drawer and the floating glass tab bar take over. The wrapper keeps
-   Glisse's own border-offset mechanism for the content beside the rail. */
-.krida-desktop-sidebar {
-  display: none !important;
-}
-
-.krida-mobile-tabbar {
-  display: flex;
-  justify-content: center;
-  padding: 0 1rem 1rem;
-}
-
-.krida-inset {
-  padding-bottom: 0.25rem;
-}
-
-/* Glisse's `.lg-glass` sets `position: relative` outside Tailwind's cascade
-   layers, so `absolute` on the drawer's Glass element loses. Pin it here. */
-.krida-mobile-drawer {
-  position: absolute !important;
-  inset-block: 0;
-  left: 0;
-  width: 18rem;
-  max-width: 88vw;
-}
-
-/* Liquid Glass layers bleed a few pixels past their control to compute the
-   blur; clip them at the viewport edge so a mobile tab bar never causes a
-   horizontal page scroll. `clip` (not `hidden`) keeps the sticky sidebar. */
-.lg-sidebar-wrapper.krida-shell {
-  overflow-x: clip;
-}
-
-/* Glisse caps a field at 360 px by default; KRIDA's fields fill their own
-   wrapper, which is where compact widths like the rule sliders are set. */
-.lg-input {
-  max-width: 100%;
-}
-
-@media (max-width: 767px) {
-  .lg-sidebar-wrapper.krida-shell > .lg-sidebar-inset.krida-inset {
-    border-inline-start-width: 0 !important;
-  }
-
-  /* The primary tab bar floats over the bottom edge on phones and small
-     tablets, so it is reachable without scrolling to the end of the page.
-     Content keeps 6rem of clearance so the last row is never hidden under it. */
-  .krida-inset.krida-inset {
-    padding-bottom: 6rem !important;
-  }
-
-  .krida-mobile-tabbar {
-    position: fixed;
-    inset-inline: 0;
-    bottom: 0;
-    z-index: 30;
+  .login-ticker {
     display: flex;
-    justify-content: center;
-    padding: 0 1rem calc(1rem + env(safe-area-inset-bottom));
-    pointer-events: none;
+    gap: 0;
+    overflow: hidden;
+    border-block: 1px solid var(--krida-border);
+    background: var(--krida-bg);
   }
 
-  .krida-mobile-tabbar > * {
-    pointer-events: auto;
+  .login-ticker-track {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 32px;
+    padding: 10px 32px 10px 0;
+    white-space: nowrap;
+    animation: login-marquee 28s linear infinite;
+  }
+
+  @keyframes login-marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-100%);
+    }
+  }
+
+  .login-panel {
+    border: 1px solid var(--krida-border-strong);
+    border-radius: 10px;
+    background: var(--krida-surface);
+    box-shadow: 0 28px 80px -30px rgb(0 0 0 / 0.45);
+  }
+
+  .login-rule {
+    height: 6px;
+    background: var(--krida-highlight);
+  }
+
+  /* Overview board -------------------------------------------------------- */
+  .board-shell {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--krida-border-strong);
+    border-radius: 12px;
+    background: var(--krida-surface);
+  }
+
+  /* GlassCard host: keep the broadcast board's radius and clip its marquee while
+     the kit's own tint/blur utilities supply the glass surface. */
+  .glass-board {
+    overflow: hidden;
+    border-radius: 12px;
+  }
+
+  .glass-board .board-banner {
+    background: color-mix(in srgb, var(--krida-bg) 62%, transparent);
+  }
+
+  .board-banner {
+    background: var(--krida-bg);
+    border-bottom: 1px solid var(--krida-border);
+  }
+
+  .board-status-rail {
+    width: 8px;
+    flex-shrink: 0;
+  }
+
+  .board-marquee {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    overflow: hidden;
+    background: var(--krida-highlight);
+    color: var(--krida-on-highlight);
+  }
+
+  .board-marquee-track {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 28px;
+    padding: 6px 28px 6px 0;
+    white-space: nowrap;
+    font-family: var(--krida-font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    animation: login-marquee 34s linear infinite;
+  }
+
+  .floor-cell {
+    position: relative;
+    display: flex;
+    min-height: 168px;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    overflow: hidden;
+    border: 1px solid var(--krida-border);
+    border-radius: 5px;
+    background: var(--krida-surface);
+    padding: 12px 10px 9px;
+    text-decoration: none;
+    color: var(--krida-text);
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .floor-cell:hover {
+    border-color: var(--krida-accent);
+    background: var(--krida-surface-2);
+    transform: translateY(-2px);
+  }
+
+  .floor-cell[data-state="offline"] {
+    background: color-mix(in srgb, var(--krida-bg) 62%, var(--krida-surface));
+    color: var(--krida-muted);
+  }
+
+  .floor-cell[data-state="alert"] {
+    border-color: color-mix(in srgb, var(--krida-warning) 68%, var(--krida-border));
+  }
+
+  .floor-cell-stripe {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 4px;
+    background: var(--krida-border-strong);
+  }
+
+  .floor-cell[data-state="online"] .floor-cell-stripe {
+    background: var(--krida-success);
+  }
+
+  .floor-cell[data-state="session"] .floor-cell-stripe {
+    background: var(--krida-highlight);
+  }
+
+  .floor-cell[data-state="alert"] .floor-cell-stripe {
+    background: var(--krida-warning);
+  }
+
+  [data-theme="light"] .floor-cell[data-state="session"] .floor-cell-stripe {
+    background: var(--krida-accent);
+  }
+
+  .floor-cell-number {
+    font-family: var(--krida-font-display);
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 0.82;
+    letter-spacing: 0;
+  }
+
+  .krida-meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    border: 1px solid var(--krida-border);
+    border-radius: 8px;
+    background: var(--krida-surface);
+    overflow: hidden;
+  }
+
+  .krida-meta-strip > * {
+    flex: 1 1 0;
+    min-width: 0;
+    border-right: 1px solid var(--krida-border);
+  }
+
+  .krida-meta-strip > *:last-child {
+    border-right: 0;
+  }
+
+  @media (max-width: 639px) {
+    .krida-meta-strip > * {
+      flex-basis: 50%;
+      border-bottom: 1px solid var(--krida-border);
+    }
+    .krida-meta-strip > *:nth-child(2n) {
+      border-right: 0;
+    }
+  }
+
+  .krida-filter-bar {
+    border: 1px solid var(--krida-border);
+    border-radius: 8px;
+    background: var(--krida-surface);
+  }
+
+  .segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    border: 1px solid var(--krida-border);
+    border-radius: 6px;
+    background: var(--krida-surface-2);
+    padding: 3px;
+  }
+
+  .segmented-item {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 6px;
+    border-radius: 4px;
+    padding: 0 12px;
+    color: var(--krida-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .segmented-item:hover {
+    color: var(--krida-text);
+  }
+
+  .segmented-item[aria-selected="true"],
+  .segmented-item[data-state="on"],
+  .segmented-item[aria-pressed="true"] {
+    background: var(--krida-accent);
+    color: var(--krida-accent-text);
+  }
+
+  .krida-rule {
+    height: 1px;
+    background: var(--krida-border);
+  }
+
+  .krida-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--krida-border);
+    border-radius: 3px;
+    padding: 2px 7px;
+    font-family: var(--krida-font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    line-height: 1.5;
+    text-transform: uppercase;
+    white-space: nowrap;
   }
 }
 
-@media (min-width: 768px) {
-  .krida-desktop-sidebar {
-    display: flex !important;
-  }
-
-  .krida-mobile-tabbar {
-    display: none;
-  }
-}
-
-/* Focus visibility on glass: Glisse draws its own rings; keep a consistent
-   KRIDA-coloured ring on the custom textarea and file input below. */
-
-/* The ambient backdrop every glass control refracts. It is fixed behind the
-   application, marked for Glisse's backdrop capture, and purely decorative. */
-.glass-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background:
-    radial-gradient(
-      58rem 38rem at 8% -12%,
-      color-mix(in srgb, var(--krida-accent) 30%, transparent),
-      transparent 62%
-    ),
-    radial-gradient(
-      46rem 34rem at 96% 4%,
-      color-mix(in srgb, #8b5cf6 24%, transparent),
-      transparent 64%
-    ),
-    radial-gradient(
-      52rem 40rem at 72% 112%,
-      color-mix(in srgb, var(--krida-success) 20%, transparent),
-      transparent 62%
-    ),
-    radial-gradient(
-      38rem 30rem at 34% 78%,
-      color-mix(in srgb, var(--krida-warning) 14%, transparent),
-      transparent 66%
-    ),
-    var(--krida-bg);
-}
-
-.glass-backdrop::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(color-mix(in srgb, var(--krida-text) 5%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--krida-text) 5%, transparent) 1px, transparent 1px);
-  background-size: 46px 46px;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 34%, black, transparent 78%);
-}
-
-[data-theme="light"] .glass-backdrop {
-  background:
-    radial-gradient(
-      58rem 38rem at 8% -12%,
-      color-mix(in srgb, var(--krida-accent) 18%, transparent),
-      transparent 62%
-    ),
-    radial-gradient(
-      46rem 34rem at 96% 4%,
-      color-mix(in srgb, #8b5cf6 14%, transparent),
-      transparent 64%
-    ),
-    radial-gradient(
-      52rem 40rem at 72% 112%,
-      color-mix(in srgb, var(--krida-success) 16%, transparent),
-      transparent 62%
-    ),
-    radial-gradient(
-      38rem 30rem at 34% 78%,
-      color-mix(in srgb, var(--krida-warning) 14%, transparent),
-      transparent 66%
-    ),
-    var(--krida-bg);
-}
-
-/* Glisse ships no textarea or file input; these match its field glass. */
-.glass-textarea {
-  width: 100%;
-  min-height: 5.5rem;
-  resize: vertical;
-  border-radius: 0.75rem;
-  border: 1px solid var(--krida-border);
-  padding: 0.625rem 0.75rem;
-  color: var(--krida-text);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  background-color: color-mix(in srgb, var(--krida-surface) 62%, transparent);
-  -webkit-backdrop-filter: blur(12px) saturate(1.5);
-  backdrop-filter: blur(12px) saturate(1.5);
-  box-shadow:
-    inset 0 1px 0 0 color-mix(in srgb, var(--krida-text) 6%, transparent),
-    0 1px 3px color-mix(in srgb, var(--krida-bg) 40%, transparent);
-  outline: none;
-  transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease;
-}
-
-.glass-textarea::placeholder {
-  color: color-mix(in srgb, var(--krida-muted) 75%, transparent);
-}
-
-.glass-textarea:hover {
-  border-color: var(--krida-border-strong);
-}
-
-.glass-textarea:focus-visible {
-  border-color: var(--krida-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--krida-focus) 45%, transparent);
-}
-
-.glass-textarea[aria-invalid="true"] {
-  border-color: var(--krida-critical);
-}
-
-.glass-textarea:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.glass-file-input {
-  width: 100%;
-  border-radius: 0.75rem;
-  border: 1px dashed var(--krida-border-strong);
-  padding: 0.75rem;
-  color: var(--krida-text);
-  font: inherit;
-  font-size: 13px;
-  background-color: color-mix(in srgb, var(--krida-surface) 55%, transparent);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
-  backdrop-filter: blur(12px) saturate(1.4);
-}
-
-.glass-file-input:focus-visible {
+/* Unlayered: the Liquid Glass stylesheet draws focus with the kit's fixed blue;
+   KRIDA's theme-aware focus token keeps 3:1 contrast on white as well as black. */
+html [data-glass-host]:focus-visible {
   outline: 2px solid var(--krida-focus);
   outline-offset: 2px;
-}
-
-/* Glisse's modal and dialog cards get a KRIDA-tinted edge so they sit in the
-   same palette as the shadcn surfaces they replace. */
-.lg-dialog-card,
-.lg-sheet-panel {
-  color: var(--krida-text);
-}
-
-/* Glass UI surfaces never receive pointer events through their canvas. */
-[data-glass-host] > canvas,
-[data-glass-host] > [aria-hidden="true"] {
-  pointer-events: none;
-}
-
-/* --- Glass layer interactions added with D-094 --------------------------- */
-
-/* Slow colour drift behind the glass. Liquid Glass reads the page behind it
-   on every frame, so moving colour gives clear controls something real to bend
-   while remaining purely decorative and hidden from assistive technology. */
-@keyframes glass-drift {
-  0% {
-    transform: translate3d(-2%, -1.5%, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(1.5%, 1%, 0) scale(1.05);
-  }
-  100% {
-    transform: translate3d(3%, 2.5%, 0) scale(1.1);
-  }
-}
-
-.glass-backdrop::after {
-  content: "";
-  position: absolute;
-  inset: -18%;
-  background:
-    radial-gradient(28rem 24rem at 18% 28%, color-mix(in srgb, var(--krida-accent) 36%, transparent), transparent 68%),
-    radial-gradient(30rem 26rem at 82% 22%, color-mix(in srgb, #8b5cf6 30%, transparent), transparent 68%),
-    radial-gradient(32rem 26rem at 68% 78%, color-mix(in srgb, var(--krida-success) 24%, transparent), transparent 68%),
-    radial-gradient(24rem 22rem at 32% 82%, color-mix(in srgb, var(--krida-warning) 18%, transparent), transparent 70%);
-  filter: blur(64px) saturate(1.25);
-  opacity: 0.55;
-  animation: glass-drift 26s ease-in-out infinite alternate;
-  will-change: transform;
-}
-
-[data-theme="light"] .glass-backdrop::after {
-  opacity: 0.42;
-}
-
-.krida-login-action {
-  display: flex;
-  width: 100%;
-}
-
-/* Liquid Glass trigger/select components bring their own unlayered Tailwind
-   sizing; these unlayered rules size them for the compact KRIDA chrome. */
-.krida-server-trigger {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin: 0 0 0.5rem;
-  padding: 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--krida-border) 72%, transparent);
-  border-radius: 1rem !important;
-  background: color-mix(in srgb, var(--krida-surface) 46%, transparent);
-  color: var(--krida-text);
-  text-align: left;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--krida-text) 8%, transparent),
-    0 12px 28px -22px rgb(0 0 0 / 0.55);
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease;
-}
-
-.krida-server-trigger:hover {
-  border-color: color-mix(in srgb, var(--krida-accent) 45%, transparent);
-  background: color-mix(in srgb, var(--krida-surface) 62%, transparent);
-}
-
-.krida-server-trigger > span {
-  display: block;
-  width: 100%;
-}
-
-.krida-select-stretch div.w-64 {
-  width: 100%;
-}
-
-.krida-date-reel-trigger {
-  display: inline-flex;
-  height: 2rem;
-  min-height: 2rem;
-  padding: 0 0.875rem;
-  gap: 0.375rem;
-  border: 1px solid color-mix(in srgb, var(--krida-border) 70%, transparent);
-  background: color-mix(in srgb, var(--krida-surface) 55%, transparent);
-  color: var(--krida-text);
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 9999px;
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease;
-}
-
-.krida-date-reel-trigger:hover {
-  border-color: color-mix(in srgb, var(--krida-accent) 45%, transparent);
-  background: color-mix(in srgb, var(--krida-surface-2) 70%, transparent);
-}
-
-.krida-date-reel-trigger > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-delay: 0s !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-delay: 0s !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .login-ticker-track,
+  .board-marquee-track {
+    animation: none !important;
+    transform: none !important;
   }
 }

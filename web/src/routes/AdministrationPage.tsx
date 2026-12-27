@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Plus, Users } from "lucide-react";
 import { useState } from "react";
-import type { CSSProperties } from "react";
 
 import { useAuth } from "../app/auth";
 import { queryKeys } from "../app/query";
+import { GlassButton } from "../components/liquid-glass/glass-button";
+import { GlassTabBar, type GlassTabBarItem } from "../components/liquid-glass/glass-tab-bar";
 import { PageHeader } from "../components/PageHeader";
-import { GlassTabBar } from "../components/liquid-glass/glass-tab-bar";
 import { CreateTokenDialog } from "../components/administration/CreateTokenDialog";
 import { CreateUserDialog } from "../components/administration/CreateUserDialog";
 import { DeactivateUserDialog } from "../components/administration/DeactivateUserDialog";
@@ -59,7 +59,7 @@ export function AdministrationPage() {
   const [section, setSection] = useState<"accounts" | "tokens">(
     canManageUsers ? "accounts" : "tokens",
   );
-  const items = [
+  const items: ReadonlyArray<GlassTabBarItem<"accounts" | "tokens">> = [
     ...(canManageUsers
       ? [{ value: "accounts" as const, label: "Operators", icon: <Users aria-hidden="true" /> }]
       : []),
@@ -77,6 +77,7 @@ export function AdministrationPage() {
   return (
     <>
       <PageHeader
+        index="03 / Configure"
         title="Administration"
         description="Operator accounts and one-time enrolment tokens for new gaming PCs. Account and token changes are recorded in the audit trail."
       />
@@ -84,7 +85,7 @@ export function AdministrationPage() {
       {!canManageUsers && !canManageDevices ? (
         <PermissionDenied permission="manage_users or manage_devices" />
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-5">
           {items.length > 1 && (
             <GlassTabBar
               aria-label="Administration sections"
@@ -92,7 +93,7 @@ export function AdministrationPage() {
               value={section}
               onValueChange={setSection}
               className="self-start"
-              style={{ "--lg-tab-width": "150px", width: 316 } as CSSProperties}
+              style={{ width: items.length * 150 + 16 }}
             />
           )}
           {canManageUsers && section === "accounts" && <AccountsCard />}
@@ -115,10 +116,15 @@ function AccountsCard() {
         title="Operator accounts"
         description="Accounts that can sign in to this server. Deactivation signs the operator out on every device immediately."
         actions={
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <GlassButton
+            size="sm"
+            material="tinted"
+            className="bg-accent font-semibold text-accent-text"
+            onClick={() => setCreating(true)}
+          >
             <Plus className="size-3.5" aria-hidden="true" />
             New operator
-          </Button>
+          </GlassButton>
         }
       />
       {users.isPending ? (
@@ -222,10 +228,15 @@ function TokensCard() {
         title="Enrolment tokens"
         description="Each token lets one new gaming PC register once. The secret is shown only at creation and cannot be retrieved later. The 200 most recent tokens are listed."
         actions={
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <GlassButton
+            size="sm"
+            material="tinted"
+            className="bg-accent font-semibold text-accent-text"
+            onClick={() => setCreating(true)}
+          >
             <Plus className="size-3.5" aria-hidden="true" />
             New token
-          </Button>
+          </GlassButton>
         }
       />
       {tokens.isPending ? (

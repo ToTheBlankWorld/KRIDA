@@ -1,9 +1,3 @@
-'use client'
-
-// Behaviour (keyboard steps, the label, screen-reader gestures, the hidden input a form
-// reads) comes from UI SDK's slider; the drag is the glass's own. Needs @ui-sdk/core and
-// @ui-sdk/react.
-
 import { scrubTo } from '@ui-sdk/core/number'
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Slider, SliderThumb, SliderTrack } from '@ui-sdk/react/slider'
@@ -132,9 +126,9 @@ export function RangeSlider({
       const pressing = stepSpring(s.press, pressTarget, Math.max(pressSpeed, 0.01), zeta, dt)
       return moving || pressing || Math.abs(s.stretch) > 1e-4
     },
-    draw(bg, _fg, tokens) {
+    draw(bg, _fg, tokens, _theme, paint = (painter, values) => void painter(bg, values)) {
       const s = sim.current
-      drawTrack(bg, {
+      paint(drawTrack, {
         x: MARGIN.x * unit,
         y: MARGIN.top * unit,
         length: areaW,

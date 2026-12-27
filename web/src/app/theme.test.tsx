@@ -8,7 +8,7 @@ function Probe() {
   return (
     <div>
       <span data-testid="theme">{theme}</span>
-      <button type="button" onClick={toggleTheme}>
+      <button type="button" onClick={() => toggleTheme()}>
         Toggle
       </button>
       <button type="button" onClick={() => setTheme("light")}>
@@ -55,7 +55,7 @@ describe("theme", () => {
   it("updates the browser chrome colour with the theme", async () => {
     const meta = document.createElement("meta");
     meta.name = "theme-color";
-    meta.content = "#070b13";
+    meta.content = "#080a0c";
     document.head.append(meta);
 
     render(
@@ -66,7 +66,7 @@ describe("theme", () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Force light" }));
-    expect(meta.getAttribute("content")).toBe("#eef2f7");
+    expect(meta.getAttribute("content")).toBe("#ffffff");
 
     meta.remove();
   });

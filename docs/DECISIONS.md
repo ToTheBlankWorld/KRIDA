@@ -3655,3 +3655,251 @@ test-visible labels, both themes and the existing accessibility guarantees.
   or dropping the Login Liquid Glass field would be the first candidates), or if
   Glisse adds portal support for its `Menu`. Recapture `docs/screenshots/` when
   visual churn settles.
+
+## D-095: "Night Broadcast" dashboard redesign - replace the glass layer
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-26)
+
+**Context.** The owner rejected the Glisse / Liquid Glass interface and asked for a
+complete redesign of the KRIDA venue console from scratch: a new visual identity,
+layout, typography, surfaces, navigation, components and motion, in dark and light
+themes on desktop and at 390 px. The redesign had to keep every route, URL filter
+contract, API call, mutation payload, Zod schema, permission gate and test-visible
+label, and had to deliver a complete token/component system with verified browser
+flows rather than a concept.
+
+**Decision.**
+
+- **Direction: "Night Broadcast".** A stadium scoreboard crossed with a broadcast
+  control desk. Carbon and cool-concrete grounds, 1-2 px rules, squared geometry
+  (radii capped at 10 px), oversized Barlow Condensed display type, IBM Plex Sans
+  body copy and Geist Mono for indices and telemetry. Floodlight lime is the single
+  brand signature on dark; light mode maps the accent role to deep pitch green and
+  keeps lime as a flat highlight block. Status colours (red, amber, sky, mint) are
+  reserved for state and always pair with text and square markers. No glass, blur,
+  glow, purple gradients or pill badges.
+- **Dependencies removed.** `glisse`, `@ui-sdk/core`, `@ui-sdk/react` and
+  `@fontsource-variable/archivo` were removed together with the vendored
+  `src/components/liquid-glass/` directory, `GlassBackdrop`, `LoginFloorMap` and
+  `glass-link-button`. Fonts are now `@fontsource-variable/ibm-plex-sans`,
+  `@fontsource/barlow-condensed` and `@fontsource-variable/geist-mono`, all bundled
+  same-origin through Webpack asset modules.
+- **Design system first.** `web/src/styles/index.css` now holds the complete token
+  palette (dark + light, checked by `contrast.test.ts`), type roles, a 4/8 px spacing
+  rhythm, radii, focus rings, motion keyframes and the component classes. Shared
+  primitives in `web/src/components/ui/` were rebuilt as solid ruled controls on
+  Radix primitives, Lucide icons and native form elements: buttons, link buttons,
+  inputs, textarea, selects, switches, panels, badges, stats, tables, pagination,
+  dialogs, drawers, tabs, dropdown menus, tooltips, popovers, toasts, skeletons and
+  empty/error/permission states.
+- **Shell and routes rebuilt.** A fixed 248 px grouped rail, utility band with
+  breadcrumb trail, Ctrl/Cmd+K command palette over pages and server-searched PCs,
+  venue clock, live channel, theme toggle, account menu and venue-server popover; on
+  mobile a five-item bottom dock plus a modal navigation drawer. Login was rebuilt as
+  a split editorial "front door" with an access panel. Overview became a status board
+  with marquee, giant status word, availability meter, telemetry strip and a venue
+  floor grouped by real PC location with Open/Alerts quick actions. Alerts, alert
+  detail, sessions, fleet, PC detail, inventory, events, audit, settings,
+  administration, 404 and all dialogs/drawers were moved onto the new system.
+  Settings was rebuilt (native minute fields + sliders, save-policy confirmation
+  dialog, rule table, reference accordions); Events uses a right-hand Drawer;
+  End Session requires the desk/equipment check before ending.
+- **Contracts preserved.** API client, schemas, auth/live providers, URL filters,
+  mutations and permissions were untouched. One quick-action bug was corrected:
+  Overview and Alert detail linked to `/alerts?pc=<id>` while the Alerts screen reads
+  `pc_id`; both now link to `/alerts?pc_id=<id>` so the filter applies.
+- **Verification harness added.** `web/scripts/ui-fixture.mjs` serves the production
+  `dist/` plus an in-memory contract API and minimal WebSocket hello; it is a QA
+  dependency only. `web/scripts/ui-qa.mjs` (Playwright-core + system Chrome +
+  axe-core) audits 13 screens x dark/light x 1440x900/390x844, 14 overlay types in
+  both themes, and 24 end-to-end flows, refreshing 72 WebP captures in
+  `docs/screenshots/` and writing `docs/ui-audit-report.json`.
+
+**Consequences.**
+
+- *Positive:* measured bundle falls from **626.5 / 23.8 / 361.7 KiB** gzip
+  (JS/CSS/entry) to **255.3 / 15.5 / 190.7 KiB**. Budgets in
+  `web/scripts/check-bundle.mjs` are reset to **300 / 22 / 220 KiB** (~15-18%
+  headroom). Final checks passed: typecheck, lint, 17 suites / 164 tests, production
+  build, bundle check. Browser QA: **0 axe violations** across 52 route states and
+  28 overlay states, 0 page overflow failures, 0 unexpected console/page errors,
+  **24/24 flows passed**. Gallery replaced with 72 captures; README and
+  `docs/UI_REDESIGN.md` rewritten for the new identity.
+- *Negative / not tested:* browser evidence is Chromium-only; Firefox/WebKit and an
+  NVDA/TalkBack pass remain **not tested**. The QA run uses the in-memory fixture, not
+  the Rust server, PostgreSQL or physical gaming PCs, so server/hardware behaviour is
+  not claimed as retested. All manual screen-reader and real-device touch checks
+  remain open.
+- *Neutral:* no backend, database, agent, deployment or API contract changed. The
+  fixture and QA script are dev-only and are not bundled into `web/dist`.
+- *Revisit if:* the owner wants a denser compact mode, additional display widths, or
+  a production-server-backed visual regression pass.
+
+## D-096: Liquid Glass UI v4 integrated into the Night Broadcast console
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-26)
+
+**Context.** The owner asked that KRIDA use the Liquid Glass UI component set documented
+at `liquidglass.onemorethink.dev/docs` wherever it is useful: button, action-button,
+tabs, tab-bar, badge, slide-to-confirm, card, slider, switch, checkbox, select,
+button-group, dropdown-menu, popover, menu, search, input, dialog, accordion, toast,
+date-reel and sweep. This supersedes D-095's "no glass" constraint, while keeping the
+Night Broadcast identity, routes, API contracts, permissions, test-facing labels, dark /
+light themes, 1440x900 and 390x844 layouts, WCAG AA and zero page overflow.
+
+**Decision.**
+
+- **Official v4 registry installed.** `liquid-glass.json` from the current official
+  registry was added with the shadcn CLI, vendoring 42 files under
+  `web/src/components/liquid-glass/` and adding `@ui-sdk/core` + `@ui-sdk/react`
+  `0.1.0-beta.13`. Night Broadcast tokens, typography, page grounds and layout remain;
+  the glass layer dresses individual controls and surfaces rather than replacing the
+  identity.
+- **All 22 requested controls wired into real workflows, not re-exported.**
+  `GlassButton` (Sessions start, Inventory Register, Administration New operator /
+  Create token); `GlassActionButton` + sweep (Login Sign in, Settings Save policy
+  confirmation); `GlassButtonGroup` (Overview header actions); `GlassTabs` (Settings
+  sections); `GlassTabBar` (Administration sections); `GlassBadge` (AppShell live
+  channel, static single-label mode); `GlassCard` (Overview status board, Login panel);
+  `RangeSlider` (Settings warning/grace minutes); `GlassSwitch` (Settings policy,
+  RuleDialog enabled); `GlassCheckbox` (Inventory attention, Settings enabled-only,
+  EndSession desk check); `GlassSelect` (StartSession booked length); `GlassSlideToConfirm`
+  (EndSession ending gesture); `GlassDropdownMenu` (Overview Jump-to, Inventory Data);
+  `GlassPopover` (VenueServerCard, Audit date filter); `GlassMenu` + `GlassDialog`
+  (AlertDetail overflow and acknowledge/resolve reason dialogs); `GlassSearch` (desktop
+  topbar quick search, keeping the mobile trigger and Ctrl/Cmd+K palette); `GlassInput`
+  (Login email); `GlassAccordion` (Settings reference); `GlassToaster` (toast host behind
+  the existing `toast.*` API); `GlassDateReel` (Audit from/to date wheels).
+- **Integration fixes.** Liquid Glass's hoisted style element previously declared
+  `@layer components` ahead of Tailwind's `base` once React moved it to the top of
+  `<head>`, reversing the cascade (base `a { color: inherit }` beat component colors).
+  Its single host rule now uses a dedicated `glass-host` layer in
+  `glass-layer.tsx`, keeping Tailwind's `base < components < utilities` order intact.
+  Quiet vendor ink (`text-neutral-500/400`, `text-current/50` in search/select) is overridden to
+  KRIDA's theme-aware `--krida-muted`, slide labels use `--krida-text`, the live badge
+  freezes to a single centred label, and the VenueServerCard trigger overrides the vendor
+  button's utility sizing so the rail readout is not clipped.
+- **QA harness and budgets.** `scripts/ui-qa.mjs` launches system Chrome with
+  `--disable-webgl2`, using Liquid Glass's documented deterministic no-WebGL2 fallback
+  after headless WebGL2 context loss caused intermittent hard-navigation hangs. Selectors,
+  settle waits and flows were updated for the new controls (including desktop
+  `GlassSearch`, glass dialogs, select options, date reels and slide-to-confirm); the
+  suite now covers 26 flows. `scripts/check-bundle.mjs` budgets are **640 / 28 / 410 KiB**
+  for JS / CSS / entry.
+
+**Consequences.**
+
+- *Positive:* all 22 requested Liquid Glass controls are used meaningfully inside the
+  existing Night Broadcast console. Final verification: `pnpm typecheck`, `pnpm lint`,
+  `pnpm test` (17 suites / 164 tests), `pnpm build`, `pnpm bundle:check` (564.6 KiB JS /
+  24.9 KiB CSS / 363.3 KiB entry gzip); browser QA **0 axe violations** across 52 route
+  states and 28 overlay states, 0 overflow failures, 0 console/page errors, **26/26
+  flows passed**. 72 screenshots and `docs/ui-audit-report.json` refreshed.
+- *Negative / not tested:* the glass layer raises the bundle from D-095's 255.3 / 15.5 /
+  190.7 KiB to 564.6 / 24.9 / 363.3 KiB gzip and adds the `@ui-sdk/*` runtime. Browser
+  evidence remains Chromium-only with WebGL2 disabled in QA; GPU-path visual/perf
+  behaviour, Firefox/WebKit and manual screen-reader passes are not claimed as retested.
+- *Neutral:* no backend, database, agent, deployment or API contract changed. The
+  in-memory fixture and QA script remain dev-only. D-095 remains the accepted identity
+  decision; D-096 layers glass controls onto it.
+- *Revisit if:* the official registry ships an upgrade, the WebGL2 engine is needed in
+  automated QA, bundle budgets tighten again, or a product surface would benefit from
+  swapping one of the current glass hosts back to a solid Night Broadcast primitive.
+
+## D-097: Blue Night Broadcast, ASCII Field backdrop, Geist typography and Liquid Glass everywhere
+
+**Status:** Accepted - **Post-1.0.0** (2026-12-27)
+
+**Context.** Following D-095/D-096 the owner asked for a final visual pass: replace the
+floodlight-lime signature with electric blue (black and blue in dark mode, white and blue
+in light mode); replace the sign-in CSS grid with the Opensource UI `ASCII Field` backdrop;
+switch to a more professional typeface; move every button, switch, select, dropdown,
+popover, menu and notification to the Liquid Glass UI material; use the Audit page's glass
+date pills as the reference for all filter selections; and add the Liquid Glass tab-bar
+lens animation when moving between sidebar/mobile sections. The working tree at the start
+of this pass already held D-095/D-096 plus an unfinished token change, a dangling
+`@fontsource/barlow-condensed` import and a vendored `AsciiFieldBackground` whose
+`motion/react` dependency was missing, so the frontend did not typecheck, lint or build.
+
+**Decision.**
+
+- **Black & blue / white & blue palette.** Dark tokens move to obsidian `#03060d` grounds,
+  `#0a101c` surfaces, `#111b2e` raised surfaces, `#60a5fa` accent/highlight and `#8ac2ff`
+  focus; light tokens move to a pure `#ffffff` ground/surface, `#eef4fd` raised surface and
+  `#1d5fd1` accent/highlight with white text on accent. `theme.tsx`, `theme-init.js`,
+  `index.html`, `favicon.svg` and `theme.test.tsx` follow the new theme colours. Status
+  colours remain reserved for state.
+- **Geist typography.** `@fontsource-variable/geist` replaces IBM Plex Sans; unused
+  `@fontsource-variable/inter` is removed, and the broken Barlow Condensed import is
+  deleted. Display, title and stat roles now use Geist Variable 800/700 with tight
+  tracking, and Geist Mono stays for telemetry and identifiers.
+- **ASCII Field backdrop.** `AsciiFieldBackground` is vendored under
+  `web/src/components/background/` with attribution to Opensource UI
+  (`opensourceui.in/components/ascii-field-background`, Bidyut Kundu), backed by the
+  `motion` package (`motion/react`). It renders behind the desktop sign-in stage (masked
+  at the edge, `theme="auto"`, `accentColor="blue"`, quiet centre) and behind the
+  full-screen boot loader. The `.login-grid` and `.opening-screen-grid` CSS grids are
+  removed.
+- **Every button is Liquid Glass.** `components/ui/button.tsx` and `link-button.tsx` are
+  rebuilt on `GlassLayer` + `GlassSwap` with pill geometry, variant mapping (primary =
+  tinted blue, secondary/outline = clear glass, ghost = light glass, danger/destructive =
+  tinted critical, link = text), size mapping and frosted CSS fallbacks. Call sites keep
+  their existing `Button`/`LinkButton` API (including refs and loading state), so every
+  header action, dialog footer, table action, pagination control, floor quick action and
+  empty-state action becomes glass without per-screen rewrites.
+- **Every select is GlassSelect.** `ui/toolbar.tsx`'s `Select` now renders `GlassSelect`
+  with a private empty-value sentinel (UI SDK treats `""` as unset), compact glass pill
+  triggers and portalled glass lists. This covers Alerts severity/kind/PC, Inventory
+  category/state, Events kind/PC, Sessions state, Fleet status, Health range, Create
+  operator role, Asset category/PC, Assign/Start/Extend/End session pickers and the booked
+  length. `GlassSelect` size `sm`/`md` triggers were restyled to match the Audit date
+  pills. `ui/tabs.tsx` now wraps `GlassTabs`; `ui/switch.tsx` wraps the liquid `Switch`.
+- **Every dropdown and menu is Liquid Glass.** The AppShell account menu, Inventory Data
+  menu and row action menus and Sessions row action menus now use `GlassDropdownMenu`
+  with glass pill triggers; `ui/menu.tsx` re-exports Glass primitives for compatibility.
+  Alert detail continues to use `GlassMenu`; Venue server and Audit dates continue to use
+  `GlassPopover`.
+- **Tab-bar lens on navigation.** The desktop sidebar is a vertical `GlassLayer` track
+  with `GlassLens` travelling between router links (links carry `data-glass-option`;
+  `GlassLens` was extended to accept it) and a resting blue glass highlight; the mobile
+  dock is a floating glass track with the same lens. `setGlassTempo("quick")` runs once at
+  startup so selects, menus, dropdowns and popovers use 250 ms open / 200 ms close.
+- **Popup usability over modal dialogs.** Radix Dialog sets `pointer-events: none` on
+  `<body>` while open, which made portalled UI SDK select/menu lists unclickable. Glass
+  popup contents now carry `pointer-events-auto` (class plus inline style) so selects and
+  menus inside dialogs work with a pointer.
+- **Inputs, focus and small polish.** Text inputs are rounded frosted pills and textareas
+  18 px corners to sit beside the glass controls; `[data-glass-host]` focus outlines use
+  KRIDA's theme-aware focus token instead of the vendor's fixed blue; the Venue server
+  trigger is a rounded glassy card; the restored Liquid Glass `LICENSE` file stays with
+  the vendored registry.
+- **Tests and QA harness.** `AdministrationPage.test.tsx` picks the role through the
+  combobox/option interaction instead of `selectOptions`; `ui-qa.mjs` gains a `pick()`
+  helper for the glass selects (PC, category, PC assignment, role, extension) and keeps
+  all 26 flows. `check-bundle.mjs` records the new measured build under the existing
+  640 / 28 / 410 KiB ceilings.
+
+**Consequences.**
+
+- *Positive:* `pnpm typecheck`, `pnpm lint`, `pnpm test` (17 suites / 164 tests),
+  `pnpm build` and `pnpm bundle:check` all pass. Measured gzip after D-097: **JS 562.7 KiB
+  / 640, CSS 25.5 KiB / 28, entry 378.9 KiB / 410** (`motion` adds roughly 15 KiB to the
+  entry with the D-095/096 redesign offsetting earlier growth). Browser QA against the
+  production build and in-memory fixture: **0 axe violations** across 52 route states and
+  28 overlay states, **0 overflow failures**, **0 console/page failures**, **26/26 flows
+  passed**; 72 WebP screenshots and `docs/ui-audit-report.json` refreshed.
+- *Negative / not tested:* the QA matrix runs Chromium with `--disable-webgl2` (the
+  documented deterministic fallback). A separate software-WebGL2 spot check confirmed the
+  sidebar lens, glass select/menu lists and account menu render and operate; SwiftShader
+  was slow (animations taking seconds and logging GPU stall warnings), so real-GPU
+  smoothness and frame rate are **not tested** here. Firefox/WebKit, Lighthouse and a
+  manual NVDA/TalkBack pass remain untested. Opensource UI describes free use for personal
+  and non-commercial projects with attribution; a commercial deployment should confirm
+  that licence separately.
+- *Neutral:* no API endpoint, Zod contract, mutation, permission gate, route, database
+  migration, agent or server behaviour changed. The old `ui/dropdown-menu.tsx` and
+  `ui/native-select.tsx` files remain in the tree but are no longer imported by any screen.
+- *Revisit if:* real-hardware GPU testing shows the glass engine is too heavy for a venue
+  desk PC (then reduce live glass surfaces or use `GlassSurfaceProvider` selectively), the
+  ASCII Field licence needs a commercial arrangement, or a future redesign replaces the
+  Night Broadcast identity.
