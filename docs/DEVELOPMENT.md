@@ -76,6 +76,7 @@ cargo test --workspace
 | Verify the agent MSI lifecycle (elevated, clean host) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\test-agent-msi.ps1 -MsiPath <msi>` |
 | Install/verify the server service (elevated) | `scripts\deploy\install-server.ps1`, `scripts\deploy\test-server-deployment.ps1`, `scripts\deploy\verify-ports.ps1` — see [DEPLOYMENT.md](DEPLOYMENT.md) |
 | Back up / restore the database | `scripts\deploy\backup-database.ps1`, `scripts\deploy\restore-database.ps1` — see [DEPLOYMENT.md](DEPLOYMENT.md) §7 |
+| One-click local stack (PostgreSQL + server + built dashboard + local agent) | double-click `start.bat` in the project root — see §4.6 |
 | Frontend install (from Stage 07) | `cmd /c "pnpm install"` inside `web/` |
 | Frontend typecheck | `cmd /c "pnpm typecheck"` |
 | Frontend lint | `cmd /c "pnpm lint"` |
@@ -424,6 +425,48 @@ $env:KRIDA_WEB_DIR = "web/dist"
 cargo run -p krida-server
 # then open http://127.0.0.1:8443/ — sign in with the owner created by krida-bootstrap
 ```
+
+### 4.6 One-click local stack (`start.bat`)
+
+`start.bat` in the repository root starts the whole development stack on Windows with a
+double-click and stops it again cleanly. It:
+
+1. checks that Docker Desktop is running and that `docker compose`, `cargo`, Node.js 22+
+   (`node`), `pnpm` and `curl.exe` are available;
+2. starts PostgreSQL 16 with `docker compose -f deploy/dev/docker-compose.yml up -d` and
+   waits for `krida-postgres-dev` to report healthy;
+3. runs `cargo build --workspace --release` (incremental when already built);
+4. runs `pnpm install --frozen-lockfile` if `web/node_modules` is missing and
+   `pnpm build` only when `web/dist/index.html` is missing or older than `web/src`,
+   `web/public`, the webpack/TypeScript config, `package.json`, `pnpm-lock.yaml` or
+   `index.html`;
+5. creates the local database `krida_local` inside `krida-postgres-dev` (separate from
+   the shared `krida` development database so an unknown existing owner password cannot
+   block startup) and starts `target/release/krida-server.exe` on
+   `http://127.0.0.1:8080` with `KRIDA_COOKIE_SECURE=false`,
+   `KRIDA_HEARTBEAT_SECS=5`, `KRIDA_OFFLINE_AFTER_SECS=15` and `KRIDA_WEB_DIR=web/dist`;
+6. on a fresh database, generates a random local owner password, writes it to the
+   git-ignored `target/dev-run/owner-password.txt` and runs `krida-bootstrap.exe` with
+   `owner@krida.local`; subsequent runs reuse the saved credentials;
+7. starts a local `target/release/krida-agent.exe console --data-dir target/dev-run/agent`
+   (unless `KRIDA_START_AGENT=0`). On first run it generates a local CA with
+   `krida-server init target/dev-run/pki`, logs in as the owner through the API, issues a
+   one-time enrolment token and writes `agent.toml` pointing at
+   `http://127.0.0.1:8080`; the agent then enrols and reports this PC's real devices.
+   The password is cleared from the process environment before the agent launches;
+8. opens `http://127.0.0.1:8080/` in the default browser and prints the dashboard URL,
+   server/agent PIDs, database container, login credentials and stop instructions.
+
+**Stopping.** While the launcher window is open, press any key: it stops the local agent,
+the KRIDA server and the PostgreSQL container (`docker compose ... stop`). If the window
+was closed, run `start.bat stop` from the project root; the same command also works after
+a crash. `start.bat help` lists `KRIDA_START_PORT` (default 8080) and
+`KRIDA_START_AGENT=0` (skip the local agent). State and logs are kept under the ignored
+`target/dev-run/` directory (`server.out.log`, `server.err.log`, `agent.out.log`,
+`agent.err.log`, `agent/agent.toml`, `pki/`). The script never starts a Windows service
+and never touches `%ProgramData%\KRIDA` or the installed `KRIDAAgent`. The local owner
+password is generated and stored only under `target/`; the loopback database credentials
+are the documented development-only values from `deploy/dev/docker-compose.yml`.
 
 For UI work where a rebuild per change is too slow, `cmd /c "pnpm dev"` starts the Node.js
 Webpack dev server at `http://127.0.0.1:3000` with hot reload and history fallback. It proxies

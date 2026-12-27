@@ -228,6 +228,27 @@ change and remain the production authorities.
 
 ## Run the dashboard locally
 
+### One-click local stack (Windows)
+
+Double-click `start.bat` in the project root (or run it from a terminal). It checks the
+prerequisites (Docker Desktop running, `cargo`, Node.js 22+, `pnpm`, `curl`), starts the
+development PostgreSQL container (`deploy/dev/docker-compose.yml`), runs
+`cargo build --workspace --release`, installs/builds the web dashboard with `pnpm` only
+when `web/dist` is missing or stale, creates the local database `krida_local`, starts
+`krida-server.exe` on `http://127.0.0.1:8080` serving `web/dist`, creates a local owner
+account on first run (the generated password is printed and stored in the git-ignored
+`target/dev-run/owner-password.txt`), starts a local `krida-agent.exe console` that enrols
+with a one-time token and reports this PC to the dashboard, opens the dashboard in the
+default browser and prints status and stop instructions.
+
+Press any key in the launcher window to stop the agent, server and PostgreSQL container.
+If the window was already closed, run `start.bat stop` from the project root (or use the
+`taskkill` / `docker compose ... stop` commands printed by the launcher). Set
+`KRIDA_START_PORT` to change port 8080 or `KRIDA_START_AGENT=0` to skip the local agent.
+Runtime logs and state live in the git-ignored `target/dev-run/` directory.
+
+### Manual dashboard build
+
 ```powershell
 cd web
 cmd /c "pnpm install"
